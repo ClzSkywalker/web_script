@@ -1,0 +1,1059 @@
+// ==UserScript==
+// @name         Universal Probe · 通用 Web 行为探针
+// @namespace    web_script.universal.probe
+// @version      1.0.0
+// @description  站点无关的只读行为探针：网络(fetch/XHR/beacon/WS/ES + 响应体捕获)、事件/存储/历史、DOM 监视、webpack chunk 信标扫描、点选元素探查(候选选择器+React handler)、区域 HTML 快照，输出 L1/L2/L3 分层报告供 AI 辅助脚本开发。全程只读旁路：不拦截改写、不模拟点击、不自行发起请求。
+// @author       web_script
+// @match        *://*/*
+// @run-at       document-start
+// @grant        unsafeWindow
+// @noframes
+// ==/UserScript==
+
+/*
+ * ============================== 使用说明（给开发者的备忘） ==============================
+ * 1. 定位：脚本开发期的“侦察工具”，风险等级等同手动看 DevTools。全程只读旁路：
+ *    - 只记录页面自身流量与状态变化，不拦截/改写任何请求；
+ *    - 不模拟点击（探查模式下用户点击会被拦截为“纯读取”，页面不会执行任何行为）；
+ *    - 不自行发起任何网络请求（响应捕获是对页面已收到响应的只读 clone）。
+ * 2. 分层报告（控制 token，按层复制给 AI）：
+ *    - L1 概览：事件计数 + URL 清单 + 环境自检（几百 token）
+ *    - L2 过滤：按 type 或关键词过滤事件（面板输入框 / __probe.l2(q)）
+ *    - L3 钻取：单事件完整详情（__probe.l3(序号)，序号 = 事件数组下标 i）
+ *    - 全部：L1 + 全量事件 + chunk 扫描 + 导出 dump + 快照（体积大，慎用）
+ * 3. 控制台 API：__probe.l1() / l2(q) / l3(i) / scan(/正则/) / exports(/正则/) / snap()
+ *    / inspect() / clear() / copy(text) / usePreset('名字') / panel()
+ *    注：ScriptCat 沙箱下若控制台看不到 __probe，请把 Console 顶部上下文切换到脚本所在上下文，
+ *    或直接用面板按钮（面板覆盖所有常用操作）。
+ * 4. 沙箱自检：面板状态行显示“钩子: OK/异常”。若显示异常（页面流量为 0 但页面明显有请求），
+ *    说明脚本运行在隔离环境、钩子未挂到页面真实上下文——请改用 Tampermonkey，或在脚本管理器中
+ *    将该脚本切换为页面注入模式。
+ * 5. 新站点调研：在下方 PRESETS 数组最前部插入新预设（match + beacons + domWatch 等），
+ *    或由 AI 直接下发预设片段粘贴进来；工具本体不需要改动。
+ * =====================================================================================
+ */
+
+(function () {
+    'use strict';
+
+    // ---------- 0. 运行环境解析（ScriptCat 沙箱优先，兼容 Tampermonkey / 页面直注） ----------
+    const HAS_UNSAFE = typeof unsafeWindow !== 'undefined' && unsafeWindow;
+    const PAGE = HAS_UNSAFE ? unsafeWindow : window; // 页面真实 window：钩子必须挂在这里
+    const IN_SANDBOX = HAS_UNSAFE && unsafeWindow !== window;
+
+    // ---------- 1. 预设配置（新增站点 = 在数组最前部加一段，不动工具本体） ----------
+    // 字段说明：
+    //   match         location.href 匹配规则（命中即启用该预设，按数组顺序先命中先用）
+    //   autoShowPanel 页面加载后是否自动弹出面板（通用站点建议 false，控制台 __probe.panel() 呼出）
+    //   eventFilter   dispatchEvent 事件名过滤正则（null = 只记录 CustomEvent）
+    //   storageFilter localStorage 键名过滤正则
+    //   respRules     响应体捕获规则 [{test, limit}]，只读 clone 页面已收到的响应
+    //   domWatch      DOM 监视 [{selector, label, listSelector?}]，listSelector 用于列出页签类子元素 id
+    //   snapshot      区域 HTML 快照 [{selector, label, limit}]
+    //   beacons       webpack chunk 信标正则（null = 跳过代码层扫描）
+    const PRESETS = [
+        {
+            // —— Torn 预设：等价复刻旧版 torncity/探针.js（M0.7）行为 ——
+            name: 'torn',
+            match: /https?:\/\/(www\.)?torn\.com\//i,
+            autoShowPanel: true,
+            eventFilter: /chat|dm|torn|panel|message|loader|profile|user/i,
+            storageFilter: /chat|dm|torn/i,
+            respRules: [{ test: /tchat|chat|dm/i, limit: 3000 }],
+            domWatch: [
+                { selector: '#chatRoot', label: '聊天 Dock', listSelector: '[id^="chat_panel_button:"]' },
+            ],
+            snapshot: [{ selector: '#chatRoot', label: '聊天 Dock', limit: 4000 }],
+            beacons: /initiateChat|profile-button-initiateChat|Start chat|openDm|openDM|open_dm|startDm|createDm|startChat|openChat|tchat\/dm/gi,
+        },
+        {
+            // —— 通用默认：全层观测、不做业务扫描、面板默认隐藏 ——
+            name: 'generic',
+            match: /.*/,
+            autoShowPanel: false,
+            eventFilter: null,
+            storageFilter: null,
+            respRules: null,
+            domWatch: [],
+            snapshot: [],
+            beacons: null,
+        },
+        // ★ 新站点调研时：在这里（generic 之前）插入新预设，或让 AI 下发预设片段直接粘贴。
+    ];
+
+    let cfg = PRESETS.find(p => p.match && p.match.test(location.href)) || PRESETS[PRESETS.length - 1];
+
+    // ---------- 2. 记录器（环形缓冲，满时丢最旧） ----------
+    const LOG = [];
+    const MAX_LOG = 800;
+    let T0 = Date.now();
+
+    function log(type, data) {
+        try {
+            if (LOG.length >= MAX_LOG) LOG.shift();
+            LOG.push({ t: Date.now(), type: type, data: data });
+        } catch (e) { /* 记录失败不影响页面 */ }
+    }
+
+    function safe(v, n) {
+        n = n || 300;
+        try {
+            if (v == null) return v;
+            let s = typeof v === 'string' ? v : JSON.stringify(v);
+            if (s == null) s = String(v);
+            return s.length > n ? s.slice(0, n) + '…(len=' + s.length + ')' : s;
+        } catch (e) { return '(不可序列化)'; }
+    }
+
+    function shortUrl(u) { try { return String(u).slice(0, 200); } catch (e) { return '?'; } }
+
+    function describeEl(el) {
+        try {
+            if (!el || !el.tagName) return String(el);
+            const id = el.id ? '#' + el.id : '';
+            let cls = '';
+            if (typeof el.className === 'string' && el.className) {
+                cls = '.' + el.className.trim().split(/\s+/).slice(0, 3).filter(Boolean).join('.');
+            }
+            return el.tagName.toLowerCase() + id + cls;
+        } catch (e) { return '?'; }
+    }
+
+    function matchResp(url) {
+        const rules = cfg.respRules;
+        if (!rules) return 0;
+        const s = String(url);
+        for (let i = 0; i < rules.length; i++) {
+            try { if (rules[i].test.test(s)) return rules[i].limit || 2000; } catch (e) {}
+        }
+        return 0;
+    }
+
+    // ---------- 3. 环境自检 ----------
+    const envCheck = { hasUnsafeWindow: !!HAS_UNSAFE, sandbox: IN_SANDBOX, pageWorldWrite: false, hooks: {}, trafficSeen: false };
+
+    function checkPageWorldWrite() {
+        if (!IN_SANDBOX) return true; // 无沙箱：window 即页面 window
+        try {
+            const marker = function __up_marker__() {};
+            PAGE.__up_marker = marker;
+            const back = PAGE.__up_marker;
+            let ok = false;
+            try { ok = back === marker || (back && back.name === '__up_marker__'); } catch (e) { ok = false; }
+            try { delete PAGE.__up_marker; } catch (e) { try { PAGE.__up_marker = undefined; } catch (e2) {} }
+            return !!ok;
+        } catch (e) { return false; }
+    }
+    envCheck.pageWorldWrite = checkPageWorldWrite();
+
+    // ---------- 4. 网络观测钩子（只记录，不改写请求内容） ----------
+    function installNetworkHooks() {
+        const out = envCheck.hooks;
+
+        // fetch
+        try {
+            const origFetch = PAGE.fetch;
+            if (typeof origFetch === 'function') {
+                PAGE.fetch = function (input, init) {
+                    let url = '', method = 'GET', body;
+                    try {
+                        url = typeof input === 'string' ? input : (input && input.url) || '';
+                        method = (init && init.method) || (input && input.method) || 'GET';
+                        body = init && init.body ? safe(init.body, 400) : undefined;
+                    } catch (e) {}
+                    log('fetch', { url: shortUrl(url), method: method, body: body });
+                    const p = origFetch.apply(this, arguments);
+                    try {
+                        const lim = matchResp(url);
+                        if (lim && p && typeof p.then === 'function') {
+                            p.then(function (r) {
+                                try {
+                                    r.clone().text().then(function (txt) {
+                                        log('fetch.resp', { url: shortUrl(url), status: r.status, body: safe(txt, lim) });
+                                    }).catch(function () {});
+                                } catch (e) {}
+                            }).catch(function () {});
+                        }
+                    } catch (e) {}
+                    return p;
+                };
+                out.fetch = true;
+            }
+        } catch (e) { out.fetch = false; }
+
+        // XHR
+        try {
+            const XO = PAGE.XMLHttpRequest.prototype;
+            const origOpen = XO.open, origSend = XO.send;
+            XO.open = function (method, url) {
+                try { this.__up = { method: method, url: String(url).slice(0, 300) }; } catch (e) {}
+                return origOpen.apply(this, arguments);
+            };
+            XO.send = function (body) {
+                try {
+                    log('xhr', {
+                        req: this.__up ? (this.__up.method + ' ' + this.__up.url) : '?',
+                        body: body ? safe(body, 400) : undefined,
+                    });
+                } catch (e) {}
+                try {
+                    const lim = this.__up ? matchResp(this.__up.url) : 0;
+                    if (lim) {
+                        this.addEventListener('load', function () {
+                            try {
+                                const isText = !this.responseType || this.responseType === 'text';
+                                const txt = isText ? this.responseText : '(非文本响应:' + this.responseType + ')';
+                                log('xhr.resp', { url: this.__up ? this.__up.url : '?', status: this.status, body: safe(txt, lim) });
+                            } catch (e) {}
+                        });
+                    }
+                } catch (e) {}
+                return origSend.apply(this, arguments);
+            };
+            out.xhr = true;
+        } catch (e) { out.xhr = false; }
+
+        // sendBeacon
+        try {
+            const NavProto = PAGE.Navigator && PAGE.Navigator.prototype;
+            if (NavProto && typeof NavProto.sendBeacon === 'function') {
+                const origBeacon = NavProto.sendBeacon;
+                NavProto.sendBeacon = function (url, data) {
+                    try { log('sendBeacon', { url: shortUrl(url), body: safe(data, 300) }); } catch (e) {}
+                    return origBeacon.call(this, url, data);
+                };
+                out.sendBeacon = true;
+            }
+        } catch (e) { out.sendBeacon = false; }
+
+        // EventSource
+        try {
+            const OrigES = PAGE.EventSource;
+            if (typeof OrigES === 'function') {
+                const NewES = function (url, esCfg) {
+                    log('eventsource.new', shortUrl(url));
+                    const es = new OrigES(url, esCfg);
+                    try {
+                        es.addEventListener('message', function (ev) {
+                            log('es.message', safe(ev && ev.data, 600));
+                        });
+                    } catch (e) {}
+                    return es;
+                };
+                NewES.prototype = OrigES.prototype;
+                PAGE.EventSource = NewES;
+                out.eventsource = true;
+            }
+        } catch (e) { out.eventsource = false; }
+
+        // WebSocket（含被动监听接收消息）
+        try {
+            const OrigWS = PAGE.WebSocket;
+            if (typeof OrigWS === 'function') {
+                const NewWS = function (url, protocols) {
+                    log('websocket.new', shortUrl(url));
+                    const ws = protocols === undefined ? new OrigWS(url) : new OrigWS(url, protocols);
+                    try {
+                        ws.addEventListener('message', function (ev) {
+                            log('ws.message', safe(ev && ev.data, 800));
+                        });
+                    } catch (e) {}
+                    try {
+                        const origSend = ws.send.bind(ws);
+                        ws.send = function (data) {
+                            try { log('websocket.send', safe(data, 400)); } catch (e) {}
+                            return origSend(data);
+                        };
+                    } catch (e) {}
+                    return ws;
+                };
+                NewWS.prototype = OrigWS.prototype;
+                PAGE.WebSocket = NewWS;
+                out.websocket = true;
+            }
+        } catch (e) { out.websocket = false; }
+    }
+
+    // ---------- 5. 事件 / 存储 / 历史钩子 ----------
+    function installStateHooks() {
+        const out = envCheck.hooks;
+
+        // dispatchEvent（CustomEvent 全记；具名事件按预设过滤）
+        try {
+            const origDispatch = PAGE.EventTarget.prototype.dispatchEvent;
+            PAGE.EventTarget.prototype.dispatchEvent = function (ev) {
+                try {
+                    const t = (ev && ev.type) || '';
+                    const isCustom = typeof PAGE.CustomEvent !== 'undefined' && ev instanceof PAGE.CustomEvent;
+                    const ef = cfg.eventFilter;
+                    if (isCustom || (ef && ef.test(t))) {
+                        log('dispatch', {
+                            target: describeEl(this),
+                            type: t,
+                            detail: isCustom ? safe(ev.detail, 500) : undefined,
+                        });
+                    }
+                } catch (e) {}
+                return origDispatch.apply(this, arguments);
+            };
+            out.dispatch = true;
+        } catch (e) { out.dispatch = false; }
+
+        // localStorage / sessionStorage
+        try {
+            const SProto = PAGE.Storage && PAGE.Storage.prototype;
+            if (SProto) {
+                const origSet = SProto.setItem, origRemove = SProto.removeItem;
+                SProto.setItem = function (k, v) {
+                    try { const f = cfg.storageFilter; if (f && f.test(String(k))) log('storage.set', { key: String(k), value: safe(v) }); } catch (e) {}
+                    return origSet.apply(this, arguments);
+                };
+                SProto.removeItem = function (k) {
+                    try { const f = cfg.storageFilter; if (f && f.test(String(k))) log('storage.remove', { key: String(k) }); } catch (e) {}
+                    return origRemove.apply(this, arguments);
+                };
+                out.storage = true;
+            }
+        } catch (e) { out.storage = false; }
+
+        // history / hash
+        try {
+            const H = PAGE.history;
+            if (H) {
+                const oPush = H.pushState, oRep = H.replaceState;
+                H.pushState = function (s, t2, u) {
+                    try { log('history.push', { url: u == null ? shortUrl(location.href) : shortUrl(u) }); } catch (e) {}
+                    return oPush.apply(this, arguments);
+                };
+                H.replaceState = function (s, t2, u) {
+                    try { log('history.replace', { url: u == null ? shortUrl(location.href) : shortUrl(u) }); } catch (e) {}
+                    return oRep.apply(this, arguments);
+                };
+                out.history = true;
+            }
+        } catch (e) { out.history = false; }
+        try {
+            PAGE.addEventListener('popstate', function () { log('history.pop', { url: shortUrl(location.href) }); }, true);
+            PAGE.addEventListener('hashchange', function () { log('history.hash', { url: shortUrl(location.href) }); }, true);
+        } catch (e) {}
+    }
+
+    // ---------- 6. DOM 监视（按预设选择器挂 MutationObserver） ----------
+    function attachDomWatch() {
+        (cfg.domWatch || []).forEach(function (w) {
+            try {
+                if (w.__attached) return;
+                const root = document.querySelector(w.selector);
+                if (!root) return;
+                w.__attached = true;
+                const mo = new MutationObserver(function (muts) {
+                    try {
+                        if (w.listSelector) {
+                            const ids = [];
+                            root.querySelectorAll(w.listSelector).forEach(function (b) {
+                                ids.push(b.id || describeEl(b));
+                            });
+                            const key = ids.join(',');
+                            if (w.__lastKey !== key) {
+                                w.__lastKey = key;
+                                log('dom.tabs', { label: w.label, tabs: key || '(空)' });
+                            }
+                        } else {
+                            let added = 0, removed = 0;
+                            const firstAdd = [];
+                            muts.forEach(function (m) {
+                                added += m.addedNodes.length;
+                                removed += m.removedNodes.length;
+                                m.addedNodes.forEach(function (n) {
+                                    if (firstAdd.length < 3 && n.nodeType === 1) firstAdd.push(describeEl(n));
+                                });
+                            });
+                            log('dom.watch', { label: w.label, added: added, removed: removed, firstAdd: firstAdd });
+                        }
+                    } catch (e) {}
+                });
+                mo.observe(root, { childList: true, subtree: true });
+                log('probe', 'DOM 监视已挂载: ' + w.label + ' → ' + w.selector);
+            } catch (e) {}
+        });
+    }
+
+    function startDomWatchLoop() {
+        let attempts = 0;
+        const timer = setInterval(function () {
+            attempts++;
+            attachDomWatch();
+            const all = (cfg.domWatch || []).every(w => w.__attached);
+            if (all || attempts >= 120) clearInterval(timer);
+        }, 800);
+    }
+
+    // ---------- 7. 区域 HTML 快照 ----------
+    function takeSnapshots() {
+        const arr = [];
+        (cfg.snapshot || []).forEach(function (s) {
+            try {
+                const els = document.querySelectorAll(s.selector);
+                if (!els.length) { arr.push({ label: s.label, selector: s.selector, error: '未找到元素' }); return; }
+                els.forEach(function (el, i) {
+                    if (arr.length >= 10) return;
+                    arr.push({
+                        label: s.label + (i ? '#' + (i + 1) : ''),
+                        selector: s.selector,
+                        html: safe(el.outerHTML, s.limit || 4000),
+                    });
+                });
+            } catch (e) {
+                arr.push({ label: s.label, selector: s.selector, error: String(e && e.message) });
+            }
+        });
+        return arr;
+    }
+
+    // ---------- 8. 代码探查（webpack chunk 信标扫描，只读已加载进内存的代码文本） ----------
+    function listChunkGlobals() {
+        const out = {};
+        try {
+            Object.getOwnPropertyNames(PAGE).forEach(function (k) {
+                if (/chunk/i.test(k)) {
+                    const v = PAGE[k];
+                    out[k] = Array.isArray(v) ? 'array(len=' + v.length + ')' : typeof v;
+                }
+            });
+        } catch (e) {}
+        return out;
+    }
+
+    function tryGrabRequire(chunk) {
+        try {
+            if (!chunk || typeof chunk.push !== 'function') return null;
+            let req = null;
+            chunk.push([['__up_probe__'], {}, function (r) { req = r; }]);
+            return req;
+        } catch (e) { return null; }
+    }
+
+    function collectFactories(chunk) {
+        const mods = [];
+        function scanObj(obj, depth) {
+            if (!obj || typeof obj !== 'object' || depth > 3) return;
+            Object.keys(obj).forEach(function (id) {
+                const f = obj[id];
+                if (typeof f === 'function' && mods.length < 8000) mods.push({ id: id, f: f });
+                else if (f && typeof f === 'object') scanObj(f, depth + 1);
+            });
+        }
+        if (Array.isArray(chunk)) {
+            chunk.forEach(function (entry) {
+                if (Array.isArray(entry)) {
+                    entry.forEach(function (part) {
+                        if (part && typeof part === 'object' && !Array.isArray(part)) scanObj(part, 0);
+                    });
+                } else if (entry && typeof entry === 'object') {
+                    scanObj(entry, 0);
+                }
+            });
+        } else if (chunk && typeof chunk === 'object') {
+            scanObj(chunk, 0);
+        }
+        return mods;
+    }
+
+    function hitPattern(pattern, src) {
+        try {
+            pattern.lastIndex = 0;
+            const m = pattern.exec(src);
+            pattern.lastIndex = 0;
+            return m;
+        } catch (e) { return null; }
+    }
+
+    function scanAllChunks(pattern) {
+        const result = { chunkGlobals: listChunkGlobals(), perChunk: {} };
+        if (!pattern) { result.skipped = '未配置信标（beacons），跳过 chunk 扫描；可用 __probe.scan(/正则/) 临时扫描'; return result; }
+        try {
+            Object.getOwnPropertyNames(PAGE).forEach(function (k) {
+                if (!/chunk/i.test(k)) return;
+                const chunk = PAGE[k];
+                const req = tryGrabRequire(chunk);
+                const mods = collectFactories(chunk);
+                const beacons = [];
+                let scanned = 0;
+                mods.forEach(function (m) {
+                    if (beacons.length >= 25) return;
+                    scanned++;
+                    let src = '';
+                    try { src = Function.prototype.toString.call(m.f); } catch (e) { return; }
+                    const hit = hitPattern(pattern, src);
+                    if (hit) {
+                        beacons.push({
+                            id: m.id,
+                            pattern: hit[0],
+                            snippet: src.slice(Math.max(0, hit.index - 150), hit.index + 250),
+                        });
+                    }
+                });
+                result.perChunk[k] = { requireOk: !!req, factoriesScanned: scanned, beacons: beacons };
+            });
+        } catch (e) { result.error = String(e && e.message); }
+        return result;
+    }
+
+    function dumpBeaconExports(pattern) {
+        const out = {};
+        if (!pattern) return { skipped: '未配置信标，跳过导出读取' };
+        try {
+            Object.getOwnPropertyNames(PAGE).forEach(function (k) {
+                if (!/chunk/i.test(k)) return;
+                const chunk = PAGE[k];
+                const req = tryGrabRequire(chunk);
+                if (!req) { out[k] = { error: 'require 不可用' }; return; }
+                const mods = collectFactories(chunk);
+                const dumped = [];
+                mods.forEach(function (m) {
+                    if (dumped.length >= 4) return;
+                    let src = '';
+                    try { src = Function.prototype.toString.call(m.f); } catch (e) { return; }
+                    if (!hitPattern(pattern, src)) return;
+                    try {
+                        const exp = req(m.id);
+                        const shape = {};
+                        Object.getOwnPropertyNames(exp || {}).slice(0, 40).forEach(function (name) {
+                            let v;
+                            try { v = exp[name]; } catch (e) { return; }
+                            if (typeof v === 'function') {
+                                let fsrc = '';
+                                try { fsrc = Function.prototype.toString.call(v); } catch (e) {}
+                                shape[name] = { type: 'function', src: fsrc.slice(0, 600) };
+                            } else if (v && typeof v === 'object') {
+                                shape[name] = { type: 'object', keys: Object.keys(v).slice(0, 25) };
+                            } else {
+                                shape[name] = { type: typeof v, value: safe(v, 80) };
+                            }
+                        });
+                        dumped.push({ id: m.id, exports: shape });
+                    } catch (e) {
+                        dumped.push({ id: m.id, error: 'require 失败: ' + (e && e.message) });
+                    }
+                });
+                out[k] = { dumped: dumped };
+            });
+        } catch (e) { out.error = String(e && e.message); }
+        return out;
+    }
+
+    // ---------- 9. 元素探查（点选 → 选择器建议 + React/Vue 信息；只读，不触发页面行为） ----------
+    let inspecting = false;
+    let INSPECTED = null;
+
+    function cssEscapeStr(s) {
+        try { return (window.CSS && CSS.escape) ? CSS.escape(s) : String(s).replace(/([^\w-])/g, '\\$1'); } catch (e) { return s; }
+    }
+
+    function cssPath(el) {
+        try {
+            const parts = [];
+            let node = el, depth = 0;
+            while (node && node.nodeType === 1 && depth < 6 && node !== document.documentElement) {
+                let part = node.tagName.toLowerCase();
+                if (node.id) { parts.unshift(part + '#' + cssEscapeStr(node.id)); break; }
+                const cls = typeof node.className === 'string'
+                    ? node.className.trim().split(/\s+/).filter(Boolean).slice(0, 2)
+                    : [];
+                if (cls.length) part += '.' + cls.map(cssEscapeStr).join('.');
+                const parent = node.parentElement;
+                if (parent) {
+                    const sibs = Array.prototype.filter.call(parent.children, function (c) { return c.tagName === node.tagName; });
+                    if (sibs.length > 1) part += ':nth-of-type(' + (sibs.indexOf(node) + 1) + ')';
+                }
+                parts.unshift(part);
+                node = parent;
+                depth++;
+            }
+            return parts.join(' > ');
+        } catch (e) { return '(生成失败)'; }
+    }
+
+    function buildSelectors(el) {
+        const out = [];
+        try {
+            if (el.id) out.push('#' + cssEscapeStr(el.id));
+            const aria = el.getAttribute && el.getAttribute('aria-label');
+            if (aria) out.push('[aria-label="' + aria.replace(/"/g, '\\"') + '"]');
+            const cls = typeof el.className === 'string' ? el.className.trim().split(/\s+/).filter(Boolean).slice(0, 3) : [];
+            if (cls.length) out.push(el.tagName.toLowerCase() + '.' + cls.map(cssEscapeStr).join('.'));
+            out.push(cssPath(el));
+        } catch (e) {}
+        return out.filter(Boolean);
+    }
+
+    function ancestorChain(el, max) {
+        const arr = [];
+        let n = el && el.parentElement;
+        while (n && arr.length < (max || 8)) {
+            arr.push({ el: describeEl(n), id: n.id || undefined });
+            n = n.parentElement;
+        }
+        return arr;
+    }
+
+    function inspectElement(el) {
+        const info = {
+            time: new Date().toISOString(),
+            el: describeEl(el),
+            tag: el.tagName ? el.tagName.toLowerCase() : undefined,
+            id: el.id || undefined,
+            classList: typeof el.className === 'string' ? el.className.trim().split(/\s+/).filter(Boolean).slice(0, 8) : undefined,
+            text: safe(el.textContent, 120),
+            aria: (el.getAttribute && (el.getAttribute('aria-label') || el.getAttribute('title'))) || undefined,
+            selectors: buildSelectors(el),
+            ancestors: ancestorChain(el, 8),
+        };
+        try {
+            const keys = Object.keys(el);
+            const pk = keys.find(function (k) { return k.indexOf('__reactProps$') === 0; });
+            const fk = keys.find(function (k) { return k.indexOf('__reactFiber$') === 0; });
+            if (pk && el[pk]) {
+                const p = el[pk];
+                const rp = { source: pk, keys: Object.keys(p).slice(0, 25) };
+                ['onClick', 'onMouseDown', 'onMouseUp', 'onSubmit'].forEach(function (n) {
+                    if (typeof p[n] === 'function') {
+                        let s = '';
+                        try { s = Function.prototype.toString.call(p[n]); } catch (e) {}
+                        rp[n] = s.slice(0, 600);
+                    }
+                });
+                info.reactProps = rp;
+            }
+            if (fk && el[fk]) {
+                const f = el[fk];
+                let compName;
+                try {
+                    compName = (f.return && f.return.type && (f.return.type.displayName || f.return.type.name))
+                        || (f.type && (f.type.displayName || f.type.name));
+                } catch (e) {}
+                let propKeys;
+                try { propKeys = f.memoizedProps ? Object.keys(f.memoizedProps).slice(0, 25) : undefined; } catch (e) {}
+                info.reactFiber = { component: compName || undefined, memoizedPropsKeys: propKeys };
+            }
+        } catch (e) {}
+        try { if (el.__vue__ || el.__vueParentComponent) info.vue = { detected: true }; } catch (e) {}
+        return info;
+    }
+
+    function inspectClick(e) {
+        try { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); } catch (e2) {}
+        setInspect(false);
+        try {
+            INSPECTED = inspectElement(e.target);
+            log('inspect', { el: INSPECTED.el, selectors: INSPECTED.selectors });
+        } catch (err) {
+            INSPECTED = { error: String(err && err.message) };
+        }
+        previewText(JSON.stringify(INSPECTED, null, 2));
+    }
+
+    function inspectCancel(e) { if (e && e.key === 'Escape') setInspect(false); }
+
+    function setInspect(on) {
+        inspecting = on;
+        try {
+            if (on) {
+                document.addEventListener('click', inspectClick, true);
+                document.addEventListener('keydown', inspectCancel, true);
+                setStatus('探查模式：点击页面任意元素（该点击不会传给页面），Esc 取消');
+            } else {
+                document.removeEventListener('click', inspectClick, true);
+                document.removeEventListener('keydown', inspectCancel, true);
+                setStatus('');
+            }
+        } catch (e) {}
+    }
+
+    // ---------- 10. 可点击元素信标扫描（泛化旧版“chat 按钮 dump”） ----------
+    function scanBeaconElements() {
+        const out = [];
+        if (!cfg.beacons) return out;
+        try {
+            const els = document.querySelectorAll('button, a, [role="button"], input[type="button"], input[type="submit"], [onclick]');
+            let checked = 0;
+            els.forEach(function (el) {
+                if (out.length >= 15 || checked >= 800) return;
+                checked++;
+                if (el.closest && el.closest('#universal-probe-panel')) return;
+                const sig = [
+                    el.getAttribute('aria-label') || '',
+                    el.getAttribute('title') || '',
+                    el.id || '',
+                    typeof el.className === 'string' ? el.className : '',
+                    safe(el.textContent, 60) || '',
+                ].join(' ');
+                if (!hitPattern(cfg.beacons, sig)) return;
+                const item = {
+                    el: describeEl(el),
+                    aria: el.getAttribute('aria-label') || el.getAttribute('title') || undefined,
+                    text: safe(el.textContent, 60),
+                    path: cssPath(el),
+                };
+                try {
+                    const pk = Object.keys(el).find(function (k) { return k.indexOf('__reactProps$') === 0; });
+                    if (pk && el[pk] && typeof el[pk].onClick === 'function') {
+                        item.reactHandler = Function.prototype.toString.call(el[pk].onClick).slice(0, 400);
+                    }
+                } catch (e) {}
+                out.push(item);
+            });
+        } catch (e) {}
+        return out;
+    }
+
+    // ---------- 11. 分层报告 ----------
+    function collectEvents(q) {
+        const matched = [];
+        LOG.forEach(function (e, i) {
+            if (q) {
+                if (q.indexOf('type:') === 0) {
+                    if (e.type !== q.slice(5)) return;
+                } else {
+                    const s = e.type + ' ' + safe(e.data, 400);
+                    if (s.indexOf(q) === -1) return;
+                }
+            }
+            matched.push({ i: i, ms: e.t - T0, type: e.type, data: e.data });
+        });
+        const total = matched.length;
+        if (matched.length > 400) matched.length = 400; // L2 上限防爆炸
+        return { events: matched, total: total, truncated: total > 400 };
+    }
+
+    function buildL1() {
+        const counts = {};
+        LOG.forEach(function (e) { counts[e.type] = (counts[e.type] || 0) + 1; });
+        const urls = [];
+        const seen = {};
+        let overflow = false;
+        LOG.forEach(function (e) {
+            const d = e.data || {};
+            const u = d.url || (typeof d === 'string' ? d.slice(0, 120) : (d.req ? String(d.req).split(' ')[1] : null));
+            if (!u) return;
+            const key = e.type + '|' + u;
+            if (seen[key]) return;
+            seen[key] = 1;
+            if (urls.length >= 120) { overflow = true; return; }
+            urls.push({ type: e.type, url: u });
+        });
+        return {
+            time: new Date().toISOString(),
+            url: location.href,
+            preset: cfg.name,
+            env: {
+                sandbox: envCheck.sandbox,
+                pageWorldWrite: envCheck.pageWorldWrite,
+                hooks: envCheck.hooks,
+                trafficSeen: envCheck.trafficSeen,
+            },
+            eventCount: LOG.length,
+            counts: counts,
+            urls: urls,
+            urlsOverflow: overflow,
+            domWatch: (cfg.domWatch || []).map(function (w) { return { label: w.label, selector: w.selector, attached: !!w.__attached }; }),
+            note: 'L1=概览。L2=__probe.l2(关键词) 或 type:fetch 形式过滤。L3=__probe.l3(i) 单事件详情（i=events 数组下标）。全部=__probe.report()。',
+        };
+    }
+
+    function buildL2(q) {
+        const r = collectEvents(q);
+        return {
+            time: new Date().toISOString(),
+            preset: cfg.name,
+            filter: q || null,
+            totalEvents: LOG.length,
+            matched: r.total,
+            truncated: r.truncated,
+            events: r.events,
+        };
+    }
+
+    function buildFull() {
+        const pattern = cfg.beacons || null;
+        const r = collectEvents(null);
+        return {
+            meta: { tool: 'Universal Probe', version: '1.0.0', time: new Date().toISOString(), url: location.href, preset: cfg.name },
+            env: { sandbox: envCheck.sandbox, pageWorldWrite: envCheck.pageWorldWrite, hooks: envCheck.hooks, trafficSeen: envCheck.trafficSeen },
+            l1: buildL1(),
+            events: r.events,
+            elsScan: scanBeaconElements(),
+            chunkScan: scanAllChunks(pattern),
+            beaconExports: pattern ? dumpBeaconExports(pattern) : null,
+            snapshots: takeSnapshots(),
+            inspect: INSPECTED,
+        };
+    }
+
+    // ---------- 12. 复制 / 面板 UI ----------
+    function copyText(t) {
+        try {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(t).catch(function () { fallbackCopy(t); });
+                return true;
+            }
+        } catch (e) {}
+        return fallbackCopy(t);
+    }
+
+    function fallbackCopy(t) {
+        try {
+            const ta = document.createElement('textarea');
+            ta.value = t;
+            ta.style.cssText = 'position:fixed;left:-9999px;top:0;';
+            document.body.appendChild(ta);
+            ta.select();
+            const ok = document.execCommand('copy');
+            document.body.removeChild(ta);
+            return ok;
+        } catch (e) { return false; }
+    }
+
+    let panel = null;
+
+    function setStatus(msg) {
+        try {
+            if (panel) panel.querySelector('.up-status').textContent = msg || '';
+        } catch (e) {}
+    }
+
+    function previewText(t) {
+        try {
+            if (!panel) ensurePanel();
+            if (panel) panel.querySelector('textarea').value = t;
+        } catch (e) {}
+    }
+
+    function previewL1() {
+        previewText(JSON.stringify(buildL1(), null, 2));
+    }
+
+    function refreshStatusLine() {
+        try {
+            if (!panel) return;
+            const h = envCheck.hooks;
+            const hooksOk = envCheck.pageWorldWrite && h.fetch && h.xhr;
+            const core = '预设:' + cfg.name + ' · 事件:' + LOG.length
+                + ' · 沙箱:' + (envCheck.sandbox ? '是' : '否')
+                + ' · 钩子:' + (hooksOk ? 'OK' : '异常');
+            const extra = inspecting ? ' · [探查中]' : '';
+            panel.querySelector('.up-state').textContent = core + extra;
+            panel.querySelector('.up-state').style.color = hooksOk ? '#0c9140' : '#c0392b';
+        } catch (e) {}
+    }
+
+    function ensurePanel() {
+        if (panel) return panel;
+        if (!document.body) return null;
+        panel = document.createElement('div');
+        panel.id = 'universal-probe-panel';
+        panel.innerHTML = ''
+            + '<style>'
+            + '#universal-probe-panel{position:fixed;top:12px;right:12px;width:560px;max-width:94vw;z-index:2147483647;'
+            + 'background:#ffffff;color:#1a1a1a;border:1px solid #c9c9cf;border-radius:10px;'
+            + 'box-shadow:0 6px 24px rgba(0,0,0,.28);font:12px/18px system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;}'
+            + '#universal-probe-panel .up-head{display:flex;align-items:center;gap:8px;padding:8px 10px;'
+            + 'border-bottom:1px solid #e2e2e6;cursor:move;user-select:none;background:#f4f4f6;border-radius:10px 10px 0 0;}'
+            + '#universal-probe-panel .up-title{font-weight:600;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}'
+            + '#universal-probe-panel .up-state{font-size:11px;color:#0c9140;white-space:nowrap;}'
+            + '#universal-probe-panel .up-btn{font:11px/16px system-ui,sans-serif;padding:3px 8px;border:1px solid #c9c9cf;'
+            + 'border-radius:6px;background:#fff;color:#1a1a1a;cursor:pointer;white-space:nowrap;}'
+            + '#universal-probe-panel .up-btn:hover{background:#ececf0;}'
+            + '#universal-probe-panel .up-btn.on{background:#0c9140;color:#fff;border-color:#0c9140;}'
+            + '#universal-probe-panel .up-bar{display:flex;flex-wrap:wrap;gap:6px;padding:8px 10px;border-bottom:1px solid #e2e2e6;align-items:center;}'
+            + '#universal-probe-panel .up-q{font:11px/16px system-ui,sans-serif;padding:3px 6px;border:1px solid #c9c9cf;border-radius:6px;width:150px;}'
+            + '#universal-probe-panel .up-status{padding:2px 10px;color:#b3541e;font-size:11px;min-height:16px;}'
+            + '#universal-probe-panel textarea{display:block;box-sizing:border-box;width:100%;height:220px;'
+            + 'border:0;border-top:1px solid #e2e2e6;padding:8px 10px;font:11px/15px Consolas,monospace;'
+            + 'color:#1a1a1a;background:#fafafa;resize:vertical;outline:none;border-radius:0 0 10px 10px;}'
+            + '</style>'
+            + '<div class="up-head">'
+            + '  <span class="up-title">通用探针 v1.0</span>'
+            + '  <span class="up-state">初始化…</span>'
+            + '  <button class="up-btn" data-act="min">—</button>'
+            + '  <button class="up-btn" data-act="close">关闭</button>'
+            + '</div>'
+            + '<div class="up-bar">'
+            + '  <button class="up-btn" data-act="clear">清零</button>'
+            + '  <button class="up-btn" data-act="l1">复制 L1</button>'
+            + '  <input class="up-q" placeholder="L2 关键词 / type:fetch" />'
+            + '  <button class="up-btn" data-act="l2">复制 L2</button>'
+            + '  <button class="up-btn" data-act="full">复制全部</button>'
+            + '  <button class="up-btn" data-act="rescan">重新生成</button>'
+            + '  <button class="up-btn" data-act="inspect">探查元素</button>'
+            + '  <button class="up-btn" data-act="snap">快照</button>'
+            + '</div>'
+            + '<div class="up-status"></div>'
+            + '<textarea spellcheck="false"></textarea>';
+
+        document.body.appendChild(panel);
+
+        panel.addEventListener('click', function (e) {
+            const btn = e.target;
+            const act = btn && btn.getAttribute && btn.getAttribute('data-act');
+            if (!act) return;
+            try {
+                if (act === 'clear') {
+                    LOG.length = 0;
+                    T0 = Date.now();
+                    refreshStatusLine();
+                    flash(btn, '已清零');
+                } else if (act === 'l1') {
+                    const r = JSON.stringify(buildL1(), null, 2);
+                    previewText(r);
+                    copyText(r);
+                    flash(btn, '已复制');
+                } else if (act === 'l2') {
+                    const q = panel.querySelector('.up-q').value.trim();
+                    const r = JSON.stringify(buildL2(q), null, 2);
+                    previewText(r);
+                    copyText(r);
+                    flash(btn, '已复制');
+                } else if (act === 'full') {
+                    const r = JSON.stringify(buildFull(), null, 2);
+                    copyText(r);
+                    previewText('(全部报告已复制到剪贴板，长度 ' + r.length + ' 字符)');
+                    flash(btn, '已复制');
+                } else if (act === 'rescan') {
+                    previewText(JSON.stringify(buildFull(), null, 2));
+                    flash(btn, '已生成');
+                } else if (act === 'inspect') {
+                    setInspect(!inspecting);
+                    btn.classList.toggle('on', inspecting);
+                } else if (act === 'snap') {
+                    const s = JSON.stringify(takeSnapshots(), null, 2);
+                    previewText(s);
+                    copyText(s);
+                    flash(btn, '已复制');
+                } else if (act === 'min') {
+                    const ta = panel.querySelector('textarea');
+                    const st = panel.querySelector('.up-status');
+                    const bar = panel.querySelector('.up-bar');
+                    const hidden = ta.style.display === 'none';
+                    ta.style.display = hidden ? 'block' : 'none';
+                    st.style.display = hidden ? 'block' : 'none';
+                    bar.style.display = hidden ? 'flex' : 'none';
+                    btn.textContent = hidden ? '—' : '+';
+                } else if (act === 'close') {
+                    setInspect(false);
+                    panel.remove();
+                    panel = null;
+                }
+                refreshStatusLine();
+            } catch (err) { setStatus('操作失败: ' + (err && err.message)); }
+        });
+
+        function flash(btn, txt) {
+            const old = btn.textContent;
+            btn.textContent = txt;
+            setTimeout(function () { btn.textContent = old; }, 1200);
+        }
+
+        // 拖动
+        (function () {
+            const head = panel.querySelector('.up-head');
+            let sx = 0, sy = 0, ox = 0, oy = 0, dragging = false;
+            head.addEventListener('pointerdown', function (e) {
+                if (e.target.closest('.up-btn')) return;
+                dragging = true;
+                sx = e.clientX; sy = e.clientY;
+                const r = panel.getBoundingClientRect();
+                ox = r.left; oy = r.top;
+                panel.style.right = 'auto';
+                e.preventDefault();
+            });
+            document.addEventListener('pointermove', function (e) {
+                if (!dragging) return;
+                panel.style.left = Math.max(0, ox + e.clientX - sx) + 'px';
+                panel.style.top = Math.max(0, oy + e.clientY - sy) + 'px';
+            });
+            document.addEventListener('pointerup', function () { dragging = false; });
+        })();
+
+        refreshStatusLine();
+        return panel;
+    }
+
+    // ---------- 13. 控制台 API ----------
+    const probeAPI = {
+        version: '1.0.0',
+        preset: function () { return cfg.name; },
+        usePreset: function (name) {
+            const p = PRESETS.find(function (x) { return x.name === name; });
+            if (!p) return '未找到预设: ' + name;
+            cfg = p;
+            attachDomWatch();
+            refreshStatusLine();
+            return '已切换预设: ' + name;
+        },
+        panel: function () { ensurePanel(); return '面板已显示'; },
+        l1: function () { const r = buildL1(); console.log('[Probe L1]', r); return r; },
+        l2: function (q) { const r = buildL2(q); console.log('[Probe L2]', r); return r; },
+        l3: function (i) {
+            const e = LOG[i];
+            return e ? { i: i, ms: e.t - T0, type: e.type, data: e.data } : null;
+        },
+        events: function () { return collectEvents(null).events; },
+        scan: function (pattern) {
+            try {
+                const re = pattern instanceof RegExp ? pattern : new RegExp(String(pattern), 'gi');
+                return scanAllChunks(re);
+            } catch (e) { return String(e && e.message); }
+        },
+        exports: function (pattern) {
+            try {
+                const re = pattern instanceof RegExp ? pattern : new RegExp(String(pattern), 'gi');
+                return dumpBeaconExports(re);
+            } catch (e) { return String(e && e.message); }
+        },
+        snap: function () { return takeSnapshots(); },
+        inspect: function () { setInspect(true); return '探查模式已开启：点击目标元素（该点击不会传给页面）'; },
+        clear: function () { LOG.length = 0; T0 = Date.now(); refreshStatusLine(); return '已清零'; },
+        copy: function (text) { return copyText(typeof text === 'string' ? text : JSON.stringify(text, null, 2)); },
+        report: function () { return buildFull(); },
+        copyReport: function () { const r = JSON.stringify(buildFull(), null, 2); copyText(r); return '已复制，长度 ' + r.length; },
+    };
+    try { window.__probe = probeAPI; } catch (e) {}
+    try { PAGE.__probe = probeAPI; } catch (e) {}
+
+    // ---------- 14. 启动 ----------
+    function startTrafficCheck() {
+        let tries = 0;
+        const timer = setInterval(function () {
+            tries++;
+            if (!envCheck.trafficSeen) {
+                envCheck.trafficSeen = LOG.some(function (e) {
+                    return e.type === 'fetch' || e.type === 'xhr' || e.type === 'sendBeacon'
+                        || e.type === 'websocket.new' || e.type === 'eventsource.new';
+                });
+            }
+            refreshStatusLine();
+            if ((envCheck.trafficSeen && tries > 3) || tries > 30) clearInterval(timer);
+        }, 2000);
+    }
+
+    function onReady() {
+        attachDomWatch();
+        startDomWatchLoop();
+        startTrafficCheck();
+        if (cfg.autoShowPanel) {
+            ensurePanel();
+            setTimeout(previewL1, 2500);
+        }
+        log('probe', 'Universal Probe 就绪 · 预设=' + cfg.name + ' · 沙箱=' + envCheck.sandbox);
+    }
+
+    installNetworkHooks();
+    installStateHooks();
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', onReady);
+    } else {
+        onReady();
+    }
+})();
