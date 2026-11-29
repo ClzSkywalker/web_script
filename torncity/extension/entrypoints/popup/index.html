@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Torn 工作台</title>
+    <script>
+      // 弹窗尺寸前移（2026-11-29「点图标只弹出一个 icon」根因修复）：action popup 窗口按
+      // 文档「首次布局时」的尺寸定宽高，此后不再随内容增长——dev 模式 CSS 由 JS 注入、应用
+      // 异步挂载，窗口创建瞬间文档是 0×0 → 窗口锁死在图标大小（Edge 实测复现：应用完整
+      // 渲染在 25×25 视口里）。因此在任何 CSS/JS 之前就地判定弹窗环境并内联钳制尺寸，
+      // inline style 保证首次布局即生效。数值与 style/index.css 的 html.is-popup 契约一致
+      // （改动 780×600 时两处需同步）；App.vue 的运行时判定保留作兜底（幂等）。
+      try {
+        if (typeof chrome !== 'undefined' && chrome.extension?.getViews?.({ type: 'popup' })?.includes(window)) {
+          document.documentElement.classList.add('is-popup');
+          document.documentElement.style.cssText =
+            'width:780px;height:600px;min-width:780px;min-height:600px;max-width:780px;max-height:600px;overflow:hidden;';
+        }
+      } catch { /* 非扩展环境（localhost 预览） */ }
+    </script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

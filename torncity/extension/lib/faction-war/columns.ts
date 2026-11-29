@@ -1,0 +1,96 @@
+// 列定义与单元格渲染（输出受控 HTML，插值全部经 esc/kfmt/fmtInt —— XSS 纪律同 lib/employees/columns.ts）
+// 操作列：私聊为 data-chat 委托按钮（TargetsTable 事件委托 → store.chat），打 = 跳转链接（用户手点非请求）。
+import { esc, fmtInt, kfmt, ago } from '../utils/format';
+import type { TableCol } from '../ui/tableShell';
+import { hospRemainingSec } from './rows';
+import { CONFIG } from '../core/config';
+import type { FactionMemberRow } from './types';
+
+export interface TargetCtx { now: number }
+export interface TargetColumn extends TableCol {
+  render: (r: FactionMemberRow, ctx: TargetCtx) => string;
+}
+
+export const PAGE_SIZE = 25;
+
+const ONLINE_BADGE: Record<string, string> = {
+  Online: '<span class="badge b-green">在线</span>',
+  Idle: '<span class="badge b-yellow">闲置</span>',
+  Offline: '<span class="badge b-gray">离线</span>',
+};
+
+/** 秒 → "2h05m / 5m30s" */
+function dur(sec: number): string {
+  if (sec <= 0) return '0s';
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = Math.floor(sec % 60);
+  if (h > 0) return `${h}h${String(m).padStart(2, '0')}m`;
+  if (m > 0) return `${m}m${String(s).padStart(2, '0')}s`;
+  return `${s}s`;
+}
+
+/** 状态单元格：位置徽标 + 状态描述（住院附剩余时间；早期出院标记 ⏩） */
+function statusCell(r: FactionMemberRow, ctx: TargetCtx): string {
+  const loc = r.location === 'town'
+    ? '<span class="badge b-blue" title="在 Torn 城内（含城内医院/监狱）">城内</span>'
+    : '<span class="badge b-purple" title="海外/飞行中">城外</span>';
+  const rem = hospRemainingSec(r, ctx.now);
+  let body = esc(r.statusDesc || r.state || '—');
+  if (rem != null) {
+    body = `住院 剩<b>${esc(dur(rem))}</b>${r.earlyDischarge ? ' <span class="c-blue" title="可早期出院">⏩</span>' : ''}`;
+  } else if (r.state === 'Okay') {
+    body = esc(r.details || '正常');
+  }
+  return `${loc} ${body}`;
+}
+
+function dischargeCell(r: FactionMemberRow, ctx: TargetCtx): string {
+  if (!r.hospitalUntil) return '<span class="dim">—</span>';
+  const rem = r.hospitalUntil - ctx.now / 1000;
+  if (rem <= 0) return '<span class="c-green">已出院</span>';
+  const abs = new Date(r.hospitalUntil * 1000).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+  return `<span title="出院时刻 ${esc(abs)}">${esc(dur(rem))}</span>`;
+}
+
+function bsCell(r: FactionMemberRow): string {
+  if (r.bs == null) return '<span class="badge b-gray" title="未阅兵或 ffscouter 未收录该玩家">未收录</span>';
+  const stale = r.ffUpdatedAt != null && Date.now() - r.ffUpdatedAt > CONFIG.FF_STALE_MS;
+  const updated = r.ffUpdatedAt ? ` · 更新于 ${new Date(r.ffUpdatedAt).toLocaleString('zh-CN')}` : '';
+  return `<span class="${stale ? 'dim' : ''}" title="${esc(r.bsHuman ?? '')}估算${updated}${stale ? '（超 14 天，建议重扫）' : ''}">${kfmt(r.bs)}</span>`;
+}
+
+function ffCell(r: FactionMemberRow): string {
+  if (r.ff == null) return '<span class="dim">—</span>';
+  // FF 官方上限 3（满 FF = 尊重收益上限）；着色按尊重收益直觉：高 FF 绿、低 FF 红
+  const cls = r.ff >= 2.9 ? 'c-green' : r.ff >= 2 ? 'c-yellow' : 'c-red';
+  return `<span class="${cls}" title="FF Scouter 估算（按你的 BS 由服务端计算）；FF≥3 = 尊重收益上限">${r.ff.toFixed(2)}</span>`;
+}
+
+function actionsCell(r: FactionMemberRow): string {
+  const chat = `<a class="tgt-chat" data-chat="${r.xid}" data-name="${esc(r.name)}" title="打开 Torn 原生 DM 聊天窗（仅单次手动点击）">私聊</a>`;
+  const atk = `<a class="user-link" href="https://www.torn.com/page.php?sid=attack&user2ID=${r.xid}" target="_blank" rel="noopener" title="跳转攻击页（不自动攻击）">打</a>`;
+  return `${chat} ${atk}`;
+}
+
+export const COLS: TargetColumn[] = [
+  { key: 'online', label: '在线', w: 64, group: 'basic', sticky: true, render: (r) => ONLINE_BADGE[r.online] ?? `<span class="badge b-gray">${esc(r.online || '—')}</span>` },
+  { key: 'level', label: 'Lv', w: 52, group: 'basic', cls: 'num', render: (r) => fmtInt(r.level) },
+  { key: 'name', label: '名字', w: 158, group: 'basic', render: (r) => `<a class="user-link" href="https://www.torn.com/profiles.php?XID=${r.xid}" target="_blank" rel="noopener">${esc(r.name)}</a><span class="dim" style="margin-left:4px">[${r.xid}]</span>` },
+  { key: 'state', label: '状态', w: 168, group: 'act', render: statusCell },
+  { key: 'hospitalUntil', label: '出院', w: 84, group: 'act', cls: 'num', render: dischargeCell },
+  { key: 'lastActionTs', label: '最后行动', w: 84, group: 'act', cls: 'num', render: (r) => esc(ago(r.lastActionTs)) },
+  { key: 'bs', label: 'BS 估算', w: 92, group: 'ext', cls: 'num', render: (r) => bsCell(r) },
+  { key: 'ff', label: 'FF', w: 64, group: 'ext', cls: 'num', render: (r) => ffCell(r) },
+  { key: 'act', label: '操作', w: 104, group: 'ext', render: actionsCell },
+];
+
+/** 表头 ? 释义（key → 文案） */
+export const TIPS: Record<string, string> = {
+  online: 'Torn 在线状态：Online 在线 / Idle 闲置 / Offline 离线（v2 last_action.status）',
+  level: '成员等级（等级差影响官方 Fair Fight，此处 FF 以 ffscouter 按 BS 估算为准）',
+  state: '位置（城内=含城内医院/监狱；城外=海外/飞行）与状态详情；住院时显示剩余时间',
+  hospitalUntil: '出院时间倒计时（按 status.until）；排序时空值靠后',
+  lastActionTs: '最后行动距现在的时间',
+  bs: 'ffscouter BS 估算值（众包数据）；超 14 天灰色提示重扫；未收录成员不参与 BS/FF 过滤',
+  ff: 'FF Scouter 估算的 Fair Fight（按你的 BS 服务端计算，上限 3）：≥3 = 尊重收益上限；<2 = 弱目标',
+  act: '私聊 = 打开 Torn 原生 DM 窗口（需 torn.com 标签页在线，单次手动点击）；打 = 跳转攻击页',
+};

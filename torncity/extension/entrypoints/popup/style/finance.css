@@ -1,0 +1,6 @@
+/* 经营数据页（#/finance）专用样式：汇总 KPI 卡。
+   表格复用 table.emp / .tbl-wrap / .sticky-col 契约（employees.css 中的通用表格层），图表样式内联在组件 scoped。 */
+.kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)); gap: 6px; }
+.kpi { background: #1b1f24; border: 1px solid #24282e; border-radius: 6px; padding: 6px 9px; min-width: 0; }
+.kpi .l { font-size: 11px; color: var(--c-dim); white-space: nowrap; }
+.kpi .v { font-size: 14px; font-weight: 700; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

@@ -1,0 +1,248 @@
+<template>
+  <div class="page">
+    <div class="page-section card">
+      <div class="panel-title">API Key（矿业公司 Director 的 Limited Access key）</div>
+      <div class="form-row">
+        <input v-model="st.keyInput" class="in" type="text" autocomplete="off" spellcheck="false" style="flex:1"
+          placeholder="粘贴 key，仅保存在本机，只发送至 api.torn.com"
+          @keydown.enter="st.validateKey(true)">
+        <button class="btn btn-pri" :disabled="st.validating" @click="st.validateKey(true)">
+          {{ st.validating ? '校验中…' : '保存并校验' }}
+        </button>
+      </div>
+      <div class="dim" style="font-size:12px">
+        需要 <b>Director</b> 账号的 <b>Limited Access</b> key；员工完整效能数据（工作属性/效能分量）仅对 Director 返回。
+        key 只存于本机 chrome.storage.local，只发送至 api.torn.com。
+      </div>
+      <div style="margin-top:8px">
+        <div v-if="!st.keyInfo" class="dim">尚未校验</div>
+        <template v-else>
+          <div class="kv"><span class="k">归属玩家</span><span>{{ st.keyInfo.name || '—' }}（ID {{ st.keyInfo.user_id ?? '—' }}）</span></div>
+          <div class="kv"><span class="k">权限级别</span><span>{{ LEVELS[st.keyInfo.access_level ?? 0] || '级别 ' + st.keyInfo.access_level }}</span></div>
+          <div v-if="st.keyInfo.access_level === 3" class="kv"><span class="k">校验结果</span><span class="c-green">✔ Limited Access，满足要求</span></div>
+          <div v-else class="kv"><span class="k">校验结果</span><span class="c-yellow">⚠ 非 Limited（级别 3），部分数据可能无法获取</span></div>
+        </template>
+      </div>
+    </div>
+
+    <div class="page-section card">
+      <div class="panel-title">FF Scouter Key（帮派战目标看板 · 阅兵数据源）</div>
+      <div class="form-row">
+        <input v-model="st.ffKeyInput" class="in" type="text" autocomplete="off" spellcheck="false" style="flex:1"
+          placeholder="留空 = 复用上方主 key；若 ffscouter 注册的是另一把 key，请填那把"
+          @keydown.enter="st.validateFFKey()">
+        <button class="btn btn-pri" :disabled="st.ffValidating" @click="st.validateFFKey()">
+          {{ st.ffValidating ? '校验中…' : (st.ffHasCustomKey ? '更新并校验' : '保存并校验') }}
+        </button>
+      </div>
+      <div class="dim" style="font-size:12px;line-height:1.8">
+        ffscouter 的 key 不是专门签发的 key，而是<b>已注册到 ffscouter.com 的那把 Torn API key</b>：
+        到 <a href="https://ffscouter.com/" target="_blank" rel="noopener">ffscouter.com</a> 用你的 Torn key 注册即可。
+        不确定用的是哪把时，Torn「偏好 → API」页的历史记录里找 <b>FFScouter3</b> 那条。
+        该 key 仅存本机，只发送至 ffscouter.com（与主 key 互相独立，可随时清除回退主 key）。
+      </div>
+      <div style="margin-top:8px">
+        <div v-if="!st.ffInfo" class="dim">
+          {{ st.ffHasCustomKey ? '已保存独立 FF key（尚未在本次会话校验）' : '未配置独立 FF key（阅兵自动使用主 key）' }}
+        </div>
+        <template v-else>
+          <div class="kv"><span class="k">注册状态</span>
+            <span :class="st.ffInfo.isRegistered ? 'c-green' : 'c-red'">
+              {{ st.ffInfo.isRegistered ? '✔ 已注册，可直接阅兵' : '✘ 未注册（先用该 key 到 ffscouter.com 注册）' }}
+            </span>
+          </div>
+          <div class="kv"><span class="k">Premium</span>
+            <span>{{ st.ffInfo.isPremium ? '已开通' : '未开通（不影响基础 BS/FF 估算）' }}</span>
+          </div>
+        </template>
+      </div>
+    </div>
+
+    <div class="page-section card">
+      <div class="panel-title">Xan/日 阈值（员工列表着色用）</div>
+      <div class="form-row">
+        <label>红色（高风险）&gt;</label>
+        <input v-model.number="st.xanRed" class="in" type="number" step="0.1" min="0" style="width:90px">
+      </div>
+      <div class="form-row">
+        <label>黄色（关注）&gt;</label>
+        <input v-model.number="st.xanYellow" class="in" type="number" step="0.1" min="0" style="width:90px">
+      </div>
+      <button class="btn" @click="st.saveXan">保存阈值</button>
+    </div>
+
+    <div class="page-section card">
+      <div class="panel-title">备份与恢复</div>
+      <div class="dim" style="font-size:12px;margin-bottom:8px;line-height:1.8">
+        核心数据（经营数据 / 员工快照 / 员工备注 / 设置）自动备份到浏览器下载目录 <b>TornWorkbench/auto/</b>：
+        文件名固定原地覆盖，永远等于最新全量，无需清理；闭年分片不再重写。「完整备份」另存 manual/时间戳/ 供归档，自动保留最近 {{ bk.rounds }} 轮。<br>
+        恢复：选中该目录（或某轮 manual 目录）导入即可；恢复后需重新填写 API key（key 与凭据永不写入备份文件）。启用 WebDAV 后可「从云端恢复」（见下方云备份面板）。
+      </div>
+      <div class="kv"><span class="k">上次自动备份</span><span>{{ fmtTs(bk.lastAutoAt) }} <span v-if="bk.overdue" class="badge b-yellow">待备份</span></span></div>
+      <div class="kv"><span class="k">上次完整备份</span><span>{{ fmtTs(bk.lastManualAt) }}</span></div>
+      <div v-if="bk.lastError" class="kv"><span class="k">最近备份异常</span><span class="c-red">{{ bk.lastError }}</span></div>
+      <div class="form-row" style="margin-top:8px;gap:16px">
+        <label style="display:flex;align-items:center;gap:6px">
+          <input type="checkbox" :checked="bk.autoEnabled" @change="onToggleAuto"> 自动备份（每日采集后 + 每周兜底）
+        </label>
+        <label style="display:flex;align-items:center;gap:6px">提醒阈值
+          <select class="in" style="width:110px" :value="bk.remindDays" @change="onRemindDays">
+            <option :value="1">1 天</option>
+            <option :value="3">3 天</option>
+            <option :value="7">7 天</option>
+            <option :value="14">14 天</option>
+            <option :value="0">关闭</option>
+          </select>
+        </label>
+      </div>
+      <div class="form-row" style="gap:8px;margin-top:8px">
+        <button class="btn btn-pri" :disabled="bk.running" @click="bk.autoNow()">立即自动备份</button>
+        <button class="btn" :disabled="bk.running" @click="bk.manualNow()">完整备份（manual 轮次）</button>
+      </div>
+      <div class="form-row" style="gap:8px;margin-top:8px;align-items:center">
+        <button class="btn" :disabled="bk.importing" @click="folderInput?.click()">恢复（选备份文件夹）</button>
+        <button class="btn" :disabled="bk.importing" @click="filesInput?.click()">恢复（选文件）</button>
+        <label class="dim" style="display:flex;align-items:center;gap:6px">
+          <input type="checkbox" v-model="overwriteMode"> 覆盖已有记录（默认先到先得保留本机）
+        </label>
+      </div>
+      <input ref="folderInput" type="file" webkitdirectory multiple style="display:none" @change="onPick">
+      <input ref="filesInput" type="file" multiple accept=".json,application/json" style="display:none" @change="onPick">
+    </div>
+
+    <div class="page-section card">
+      <div class="panel-title">WebDAV 云备份（可选）</div>
+      <div class="dim" style="font-size:12px;margin-bottom:8px;line-height:1.8">
+        对接任意标准 WebDAV 服务（坚果云 / InfiniCloud / Nextcloud / 自建…），服务器地址从网盘服务商处获取。
+        启用后随自动备份上传：云端目录与本地 auto 完全同构、同名覆盖（云端永远=最新全量），换设备用「从云端恢复」。
+        凭据仅存本机 chrome.storage.local，不上传、不入备份文件；首次保存会弹一次浏览器授权（按填写的网盘地址）。
+      </div>
+      <div class="form-row">
+        <label style="width:88px">服务器 URL</label>
+        <input v-model="bk.wdUrl" class="in" style="flex:1" placeholder="WebDAV 入口地址（含路径）" @keydown.enter="onWebdavSave">
+      </div>
+      <div class="form-row">
+        <label style="width:88px">账号</label>
+        <input v-model="bk.wdUser" class="in" style="flex:1" autocomplete="off">
+      </div>
+      <div class="form-row">
+        <label style="width:88px">应用密码</label>
+        <input v-model="bk.wdPass" class="in" type="text" style="flex:1" placeholder="建议使用网盘提供的应用密码，而非主密码" autocomplete="off" spellcheck="false">
+      </div>
+      <div class="form-row">
+        <label style="width:88px">远端目录</label>
+        <input v-model="bk.wdDir" class="in" style="width:200px" placeholder="TornWorkbench">
+      </div>
+      <div class="form-row" style="gap:8px;align-items:center;margin-top:8px">
+        <label style="display:flex;align-items:center;gap:6px">
+          <input type="checkbox" v-model="bk.wdEnabled"> 启用云同步
+        </label>
+        <button class="btn btn-pri" :disabled="bk.wdBusy" @click="onWebdavSave">保存并测试</button>
+        <button class="btn" :disabled="bk.wdBusy || bk.running" title="上传云端分片（已启用 WebDAV 时不写本地下载目录；未启用时落盘到下载目录）" @click="bk.autoNow()">立即同步</button>
+        <button class="btn" :disabled="bk.wdBusy || bk.importing" @click="onCloudRestore">从云端恢复</button>
+      </div>
+      <div class="kv" style="margin-top:8px">
+        <span class="k">上次云同步</span>
+        <span>{{ fmtTs(bk.wdLastSyncAt) }} <span v-if="bk.wdLastError" class="c-yellow">⚠ {{ bk.wdLastError }}</span></span>
+      </div>
+    </div>
+
+    <div class="page-section card">
+      <div class="panel-title">数据管理</div>
+      <div class="dim" style="font-size:12px;margin-bottom:8px">
+        清除本地 IndexedDB（快照/缓存/备注/设置）与本机保存的 API key / FF Scouter key，不影响游戏内任何数据。
+      </div>
+      <button class="btn btn-danger" @click="showWipe = true">清除全部本地数据</button>
+    </div>
+
+    <div class="page-section card">
+      <div class="panel-title">合规声明</div>
+      <div class="dim" style="font-size:12px;line-height:1.8">
+        本工具仅通过 Torn 官方 API（api.torn.com）只读获取数据，串行限速 670ms（≈90 次/分，低于官方 100 次/分）。<br>
+        帮派战目标看板的 BS/FF 估算来自第三方公开 API ffscouter.com（用户明确决策采用，请求中会携带你配置的 FF Scouter key）。<br>
+        不代替玩家执行任何游戏内操作：不自动攻击、不批量私信；私聊按钮仅在你手动逐个点击时调起原生聊天窗。岗位分配建议仅供参考，请在游戏内自行调整。
+      </div>
+    </div>
+
+    <AppModal :open="showWipe" @close="showWipe = false">
+      <div class="panel-title">确认清除全部本地数据？</div>
+      <div class="dim" style="margin-bottom:10px">将删除：快照、员工历史、Xan 缓存、岗位缓存、备注、设置与 API key。</div>
+      <div style="display:flex;gap:8px;justify-content:flex-end">
+        <button class="btn" @click="showWipe = false">取消</button>
+        <button class="btn btn-danger" @click="onWipe">确认清除</button>
+      </div>
+    </AppModal>
+
+    <AppModal :open="report !== null" @close="report = null" width="560px">
+      <div class="panel-title">恢复结果</div>
+      <div v-if="report" style="max-height:320px;overflow-y:auto">
+        <div v-for="(r, i) in report" :key="i" class="kv">
+          <span class="k">{{ r.file }}</span>
+          <span v-if="r.ok && r.stats" class="c-green">{{ r.label }}：新增 {{ r.stats.applied }} · 跳过 {{ r.stats.skipped }} · 覆盖 {{ r.stats.overwritten }}</span>
+          <span v-else class="c-yellow">{{ r.reason }}</span>
+        </div>
+      </div>
+      <div class="dim" style="margin-top:8px;font-size:12px">坏文件 / 未知域不影响其他文件导入；「跳过」= 本机已有且未勾选覆盖。</div>
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px">
+        <button class="btn btn-pri" @click="report = null">好的</button>
+      </div>
+    </AppModal>
+  </div>
+</template>
+
+<script setup lang="ts">
+// 设置页（旧 js/pages/settings.js 的组件化，行为等价）：
+// key 校验先行后存 / 仅保存时 userBasic 补玩家名 / 成功后跳员工页 / 阈值保存 / wipe 确认弹窗 / 备份与恢复
+import { onMounted, ref } from 'vue';
+import { useSettingsStore } from '../lib/stores/settings';
+import { useBackupStore, fmtTs } from '../lib/stores/backup';
+import { type FileImportResult } from '../lib/core/backup/io';
+import { toast } from '../components/toast';
+import AppModal from '../components/AppModal.vue';
+
+const st = useSettingsStore();
+const bk = useBackupStore();
+const showWipe = ref(false);
+
+const folderInput = ref<HTMLInputElement | null>(null);
+const filesInput = ref<HTMLInputElement | null>(null);
+const overwriteMode = ref(false);
+const report = ref<FileImportResult[] | null>(null);
+
+const LEVELS: Record<number, string> = { 1: 'Public', 2: 'Minimal', 3: 'Limited', 4: 'Full' };
+
+onMounted(async () => {
+  await st.init();
+  await bk.refresh();
+  await bk.loadWebdavForm();
+});
+
+async function onWipe() {
+  await st.wipe();
+  showWipe.value = false;
+  // 旧版 wipe 后停留设置页并重绘——响应式下状态已清空，无需额外动作
+}
+
+function onToggleAuto(e: Event) { void bk.toggleAuto((e.target as HTMLInputElement).checked); }
+function onRemindDays(e: Event) { void bk.saveRemindDays(Number((e.target as HTMLSelectElement).value)); }
+
+async function onPick(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const files = Array.from(input.files ?? []);
+  input.value = '';                                   // 允许重选同一文件
+  if (!files.length) return;
+  report.value = await bk.restore(files, overwriteMode.value ? 'overwrite' : 'merge');
+}
+
+async function onWebdavSave() {
+  await bk.saveWebdav();
+}
+
+async function onCloudRestore() {
+  try {
+    report.value = await bk.restoreCloud(overwriteMode.value ? 'overwrite' : 'merge');
+  } catch (e) {
+    toast('云端恢复失败：' + (e as Error).message, 'warning', 5000);
+  }
+}
+</script>

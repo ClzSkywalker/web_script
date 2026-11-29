@@ -1,0 +1,22 @@
+/* 设计 token（与旧 css/style.css :root 一致） */
+:root {
+  --c-bg: #121417;
+  --c-surface: #1a1d21;
+  --c-card: #1e2227;
+  --c-border: #2e3339;
+  --c-text: #d7dbe0;
+  --c-dim: #8a919b;
+  --c-accent: #e94560;
+  --c-blue: #38bdf8;
+  --c-green: #4ade80;
+  --c-yellow: #facc15;
+  --c-red: #ef4444;
+  --c-purple: #c084fc;
+  /* 布局契约 token（规范见 torncity/docs/UI布局规范.md） */
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px;
+  --scroll-cap: 24vh;          /* .scroll-box 默认限高 */
+  --z-topbar: 50; --z-dd: 60; --z-modal: 80; --z-loading: 90; --z-toast: 100;
+  /* 响应断点常量（纯 CSS 媒体查询不能用变量，此处文档化，实现保持字面量一致；
+     详表与新增 UI 强制要求见 docs/common/UI布局规范.md §3）：
+     ≤960px 侧栏图标列 · <780px popup 钳制放开 · ≤719px 移动端档（图标侧栏保持/顶栏两行/触控目标） */
+}

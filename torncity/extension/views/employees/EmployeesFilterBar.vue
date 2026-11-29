@@ -1,0 +1,92 @@
+<template>
+  <div class="toolbar">
+    <input class="in" :value="st.filters.q" placeholder="搜索名字/岗位" style="width:160px" @input="onSearch">
+    <PosDropdown v-model="posModel" :positions="st.pos?.map ?? null" :adapter="st.pos?.adapter ?? null"
+      :hard-set="st.pos?.hardSet ?? new Set()" :counts="counts" :targets="st.staffing?.targets ?? null" />
+    <span class="flt-pos-info" v-html="posInfoHtml" :title="posInfoTitle"></span>
+    <label style="cursor:pointer" :title="RED_FLAG_TIP">
+      <input v-model="st.filters.red" type="checkbox"> 只看红旗
+    </label>
+    <span class="th-q" :title="RED_FLAG_TIP">?</span>
+    <label v-if="st.diff" style="cursor:pointer"
+      title="在 MAN/INT/END/总/薪 单元格下方显示与昨日快照的差值（绿 + / 红 −，±0 灰色）">
+      <input v-model="st.diffOn" type="checkbox"> 对比昨日 ±
+    </label>
+    <span v-else class="dim" title="每天首次加载数据时自动留存快照，明天起可用">对比昨日 —</span>
+    <span class="spacer"></span>
+    <button class="btn" @click="st.exportCsv()">导出 CSV</button>
+  </div>
+</template>
+
+<script setup lang="ts">
+// 工具条：搜索（300ms 防抖）/ 岗位下拉 / 岗位说明（弹性截断）/ 只看红旗 / 对比昨日 ± / CSV
+import { computed, ref, watch } from 'vue';
+import { useEmployeesStore } from '../../lib/stores/employees';
+import { RED_FLAG_TIP } from '../../lib/employees/columns';
+import { STAT_TITLES } from '../../lib/employees/rows';
+import { esc, kfmt, fmtInt } from '../../lib/utils/format';
+import { debounce } from '../../lib/utils/async';
+import PosDropdown from './PosDropdown.vue';
+
+const st = useEmployeesStore();
+
+// v-model 代理：岗位选择联动 page=1（旧 setFilterPos）
+const posModel = computed({
+  get: () => st.filters.pos,
+  set: (v: string) => st.setFilterPos(v),
+});
+
+// 搜索防抖（旧 300ms）+ 翻页重置
+const qLocal = ref(st.filters.q);
+const pushQ = debounce((v: string) => { st.filters.q = v; st.page = 1; }, 300);
+function onSearch(e: Event) {
+  const v = (e.target as HTMLInputElement).value;
+  qLocal.value = v;
+  pushQ(v);
+}
+// 外部重置（如路由/清空）时同步回输入框
+watch(() => st.filters.q, (v) => { if (v !== qLocal.value) qLocal.value = v; });
+
+// 岗位 → 在岗人数（旧 renderPosDropdown counts）
+const counts = computed<Record<string, number>>(() => {
+  const out: Record<string, number> = {};
+  if (st.data) for (const e of st.data.employees) {
+    const k = String(e.position ?? '—');
+    out[k] = (out[k] || 0) + 1;
+  }
+  return out;
+});
+
+/** 岗位说明（旧 renderPosInfo 移植；输出受控 HTML，插值均经 esc/fmtInt） */
+const posInfoHtml = computed(() => st.pos ? (posInfoBody(st.filters.pos).html || '') : '');
+const posInfoTitle = computed(() => st.pos ? (posInfoBody(st.filters.pos).title || '') : '');
+
+function posInfoBody(sel: string): { html: string; title: string } {
+  const adapter = st.pos?.adapter ?? null;
+  const note = (n: string) => adapter?.positionNotes?.[n] || '';
+  if (sel === '__hard__') {
+    const hardNames = [...st.pos!.hardSet].map((n) => n).join('、');
+    return {
+      html: `<span class="dim">⚑ 编制/特效岗（现任者锁定）：${esc(hardNames) || '—'}</span>`,
+      title: '硬编制岗现任者不会被分配算法移动',
+    };
+  }
+  if (sel === '__prod__') {
+    const prod = Object.values(st.pos!.map).filter((p) => !st.pos!.hardSet.has(p.name) && !p.special).map((p) => p.name).join('、');
+    return { html: `<span class="dim">生产岗（分配算法全局优化）：${esc(prod)}</span>`, title: '' };
+  }
+  const p = st.pos!.map[sel];
+  if (!p) return { html: '<span class="dim">选中具体岗位后，此处显示合格条件与职责</span>', title: '' };
+  const reqTxt = p.req ? `${p.primary} ≥ ${kfmt(p.req)}` : '无要求';
+  const req2Txt = p.req2 ? `${p.secondary} ≥ ${kfmt(p.req2)}` : '';
+  const gainTxt = Object.entries(p.gain || {}).map(([k, v]) => `${k}+${v}`).join(' / ');
+  const exact = `需求：${p.primary} ≥ ${fmtInt(p.req)}${p.req2 ? `，${p.secondary} ≥ ${fmtInt(p.req2)}` : ''}\n合格线按官方需求计（着色按 1.2× 需求比）\n训练增益：每次训练主属性 +50、副属性 +25（该岗位按上表比例分配训练点）`;
+  const html = `<span class="pos-info"><span class="dim">合格：</span><b>${reqTxt}${req2Txt ? ` 且 ${req2Txt}` : ''}</b>`
+    + `${gainTxt ? `<span class="dim">　训练增益</span> <b>${gainTxt}</b>` : ''}`
+    + `${note(sel) ? `<span class="dim">　${esc(note(sel))}</span>` : ''}</span>`;
+  return { html, title: exact };
+}
+
+// STAT_TITLES 引用保留（详情卡/未来扩展使用）
+void STAT_TITLES;
+</script>

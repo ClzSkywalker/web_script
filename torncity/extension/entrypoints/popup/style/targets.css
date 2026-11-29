@@ -1,0 +1,18 @@
+/* 帮派战目标看板（views/FactionWarView + views/faction-war/*）：通用 table.emp / ui.css 之上的增量样式 */
+/* 私聊按钮（操作列，事件委托 data-chat；链接形态无 href） */
+a.tgt-chat {
+  cursor: pointer;
+  color: var(--c-blue);
+  user-select: none;
+  margin-right: 6px;
+}
+a.tgt-chat:hover { text-decoration: underline; }
+
+/* 过滤工具条的 checkbox 标签（对齐 employees 过滤栏观感） */
+label.tgt-f {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  font-size: 12px;
+}

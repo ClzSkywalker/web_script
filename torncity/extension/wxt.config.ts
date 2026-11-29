@@ -1,0 +1,26 @@
+import { defineConfig } from 'wxt';
+
+// manifest 生成规则：沿用旧 manifest.json 的全部语义字段
+// （name/description/version 来自 package.json；icons 走 public/icon/{16,48,128}.png 自动接线）
+export default defineConfig({
+  modules: ['@wxt-dev/module-vue'],
+  // 关闭 auto-imports：WXT API 一律显式 `import ... from '#imports'`——对 TS 检查与 AI 协作更稳（方案 Stage 决策）
+  imports: false,
+  manifest: {
+    name: 'Torn 工作台',
+    description: 'Torn City 工作台：公司经营数据分析（员工/经营数据/仪表盘），只读官方 API',
+    // alarms：仅用于经营数据每日定时采集（18:25/19:30 UTC 触发只读官方 API，需求 §4）
+    //         + 备份模块每周自动备份兜底闹钟（docs/common/备份模块-需求文档.md §6）
+    // downloads：仅用于把备份 JSON 写入浏览器下载目录（本地文件落盘，无网络请求面）——需求文档 §3
+    // tabs：仅用于帮派战看板「私聊」定位 torn.com 标签页并转发消息（tabs.query 按 url 匹配 + tabs.sendMessage）；
+    //       不读取页面内容，不做任何自动化（需求 docs/帮派战目标看板/需求文档.md 红线边界）
+    permissions: ['storage', 'alarms', 'downloads', 'tabs'],
+    // ffscouter.com：帮派战目标看板的 BS 估算/FF 值数据源（第三方公开 API，用户明确决策采用，
+    //   需求文档红线一节有记录；Torn API key 会随请求发送给该服务——FF Scouter V2 官方脚本同款用法）
+    host_permissions: ['https://api.torn.com/*', 'https://ffscouter.com/*'],
+    // optional_host_permissions：WebDAV 云备份（P2）按用户配置的网盘 origin 动态申请
+    // （chrome.permissions.request，配置保存时弹授权确认）——manifest 不预授权任意域，保持最小权限（需求文档 §8）
+    optional_host_permissions: ['https://*/*', 'http://*/*'],
+    action: { default_title: 'Torn 工作台' },
+  },
+});

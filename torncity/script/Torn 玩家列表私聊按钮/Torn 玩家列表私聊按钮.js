@@ -22,7 +22,7 @@
 
     const BTN_FLAG = 'data-torn-pchat';            // 幂等标记（li 与按钮双重标记）
     const LIST_SEL = 'ul.user-info-list-wrap';     // 列表容器（M0-1 已确认）
-    const ROW_USER_RE = /(^|\s)user(\d+)(\s|$)/;   // 行 li 类名形如 user4392729
+    const ROW_USER_RE = /(^|\s)user(\d+)(\s|$)/;   // 行 li 类名形如 user1234567
 
     // ========== 样式（对齐 Torn 深色主题）==========
     const style = document.createElement('style');
@@ -41,10 +41,10 @@
 
     // ========== 行解析（M0-1 结论，来自你提供的存档 HTML）==========
     // 行结构：
-    // <li class="user4392729" data-estimate="none">
+    // <li class="user1234567" data-estimate="none">
     //   <div class="expander ...">
-    //     <a class="user name" href="https://www.torn.com/profiles.php?XID=4392729"
-    //        title="Beanboozle [4392729]" data-placeholder="Beanboozle [4392729]">...</a>
+    //     <a class="user name" href="https://www.torn.com/profiles.php?XID=1234567"
+    //        title="SomePlayer [1234567]" data-placeholder="SomePlayer [1234567]">...</a>
     //   </div>
     //   <div class="level-icons-wrap"><span class="level">...</span><span class="user-icons">...</span></div>
     // </li>
@@ -60,7 +60,7 @@
         const fromCls = (li.className.match(ROW_USER_RE) || [])[2];
         const xid = fromHref || fromCls;
         if (!xid) return null;
-        // 用户名：title 形如 "Beanboozle [4392729]"，去掉尾部的 [XID]
+        // 用户名：title 形如 "SomePlayer [1234567]"，去掉尾部的 [XID]
         let name = nameLink.getAttribute('title')
                 || nameLink.getAttribute('data-placeholder')
                 || nameLink.textContent || '';
@@ -264,7 +264,7 @@
 
     // 结果卡定位（三级）：
     // 1) 任意元素 id 以 _{XID} 结尾
-    // 2) 文本包含 "[{XID}]" 的最内层元素 → 向上找可点击祖先（搜索结果行形如 "• Sjun [4509262]"）
+    // 2) 文本包含 "[{XID}]" 的最内层元素 → 向上找可点击祖先（搜索结果行形如 "• AnotherPlayer [7654321]"）
     // 3) 兜底：精确匹配卡内用户名链接文本（排除 DM 面板头）
     function findResultCard(root, info) {
         const byId = root.querySelector('[id$="_' + info.xid + '"]');

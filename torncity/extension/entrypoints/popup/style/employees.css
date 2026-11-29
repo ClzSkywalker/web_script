@@ -1,0 +1,61 @@
+/* 员工页专属样式（编制面板 / 建议表 / 大表格 / 骨架）—— 与旧 css/style.css 等价 */
+
+/* ── 编制面板 ── */
+.pos-grid { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.pos-cell { font-size: 12px; }
+.pos-cell b { color: #fff; }
+.pos-cell.short b { color: var(--c-red); }
+.pos-bar { display: block; height: 4px; width: 72px; margin-top: 3px; background: #262b31; border-radius: 2px; overflow: hidden; }
+.pos-bar > span { display: block; height: 100%; background: var(--c-green); }
+.pos-cell.short .pos-bar > span { background: var(--c-yellow); }
+.flag { color: var(--c-yellow); }
+.kpi-row { display: flex; flex-wrap: wrap; gap: 8px 22px; margin-top: 8px; font-size: 12px; align-items: center; }
+.kpi-row b { color: #fff; }
+
+/* ── 分配建议卡 ── */
+.sug-tbl { width: 100%; }
+.sug-tbl th { background: #22262b; }
+.sug-tbl td { background: var(--c-card); }
+
+/* ── 员工表格 ── */
+/* 契约：.tbl-wrap 是双向滚动容器（表头吸顶生效域），宽度不足→横向滚动，高度不足→纵向滚动；
+   列宽由列定义常量声明（table-layout:fixed），窗口缩放不改列宽、不重分配 */
+.tbl-wrap { overflow: auto; flex: 1 1 auto; min-height: 240px; border: 1px solid var(--c-border); border-radius: 8px; }
+table.emp { border-collapse: separate; border-spacing: 0; font-size: 12px; }
+/* 昨日差值小字（§8.8 对比昨日 ±） */
+.y-delta { display: block; font-size: 10px; line-height: 1.2; font-weight: 600; }
+/* 表格分页条（§8.3：>25 行启用） */
+.pager { display: flex; align-items: center; gap: 12px; margin-top: 8px; font-size: 12px; }
+table.emp th, table.emp td { padding: 4px 8px; border-bottom: 1px solid #24282e; white-space: nowrap; }
+/* 定宽列兜底：单元格内容超出声明宽度时省略号截断（全文由 title 提供），不允许横向撑破布局 */
+table.emp td { background: var(--c-bg); overflow: hidden; text-overflow: ellipsis; }
+table.emp th { position: sticky; top: 0; z-index: 3; cursor: pointer; user-select: none; font-weight: 700; color: #fff; }
+table.emp th .sort-ind { opacity: .6; margin-left: 3px; }
+th.g-basic { background: #033649; }
+th.g-ws { background: #458994; }
+th.g-eff { background: #757947; }
+th.g-act { background: #725334; }
+th.g-ext { background: #4b3a63; }
+table.emp tbody tr:hover td { background: #20242a; }
+table.emp td.num { text-align: right; font-variant-numeric: tabular-nums; }
+/* 冻结列：left 偏移 = 前置列宽常量之和，由渲染时注入的 --sticky-left 提供（零 DOM 测量，resize 免疫） */
+.sticky-col { position: sticky; left: var(--sticky-left, 0px); z-index: 2; }
+th.sticky-col { z-index: 4; }
+a.user-link { color: var(--c-blue); text-decoration: none; }
+a.user-link:hover { text-decoration: underline; }
+tr.detail-row td { background: #171a1e; }
+.detail-card { padding: 8px 4px; }
+.detail-sec { margin-bottom: 10px; }
+.detail-sec b { color: #fff; margin-right: 8px; }
+.comp-row { display: flex; align-items: center; gap: 8px; font-size: 12px; margin: 3px 0; }
+.comp-label { width: 90px; color: var(--c-dim); }
+.comp-bar { flex: 0 0 220px; height: 8px; background: #262b31; border-radius: 4px; overflow: hidden; }
+.comp-bar > div { height: 100%; background: var(--c-blue); }
+.comp-val { width: 70px; text-align: right; font-variant-numeric: tabular-nums; }
+textarea.note-in { width: 100%; min-height: 52px; background: #0e1013; color: var(--c-text);
+  border: 1px solid #3d444d; border-radius: 4px; padding: 6px; font: 12px/1.5 inherit; }
+
+/* 骨架 */
+.skel { padding: 2px 0; }
+.skel span { display: inline-block; height: 12px; border-radius: 4px; background: linear-gradient(90deg, #23272d, #2e3339, #23272d); background-size: 200% 100%; animation: shimmer 1.2s infinite; }
+@keyframes shimmer { to { background-position: -200% 0; } }

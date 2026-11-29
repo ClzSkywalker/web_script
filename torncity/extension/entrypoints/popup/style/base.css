@@ -1,0 +1,15 @@
+/* 基础重置（与旧版一致；body 为 flex 列，.content 是唯一纵向滚动容器） */
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; height: 100%; }
+/* 全屏 tab / 本地预览：body 为 flex 列（顶栏固定高 + .layout 占满剩余）；
+   min-width 保证最小可用宽度（tcm-ext 同款），更窄时由 html 出横向滚动条兜底 */
+body { background: var(--c-bg); color: var(--c-text); font: 13px/1.5 "Segoe UI", "Microsoft YaHei", Arial, sans-serif;
+  display: flex; flex-direction: column; min-width: 780px; }
+
+/* Vue 挂载根：占满 body 剩余高度并自身成为 flex 列，承接 .topbar/.layout 的布局契约。
+   缺了这条 #app 高度=内容高度 → 整页随内容增长一起滚动，侧栏高度跟着内容页走；
+   min-height:0 钳制其不超出视口，纵向溢出下沉给 .content 内部滚动 */
+#app { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+
+.hidden { display: none !important; }
+.dim { color: var(--c-dim); }

@@ -1,0 +1,88 @@
+/* 通用控件（badge/按钮/输入/横幅/toast/modal/表单/工具条）—— id 选择器改为 class（组件化 Teleport 用） */
+
+/* ── badge ── */
+.badge { display: inline-block; border-radius: 10px; padding: 1px 8px; font-size: 11px; font-weight: 600; }
+.b-green { background: #14532d; color: var(--c-green); }
+.b-red { background: #7f1d1d; color: #fca5a5; }
+.b-yellow { background: #713f12; color: var(--c-yellow); }
+.b-blue { background: #164e63; color: var(--c-blue); }
+.b-gray { background: #374151; color: #d1d5db; }
+.b-purple { background: #4c1d95; color: var(--c-purple); }
+.b-bold { font-weight: 800; }
+
+/* ── 卡片 / 按钮 / 输入 ── */
+.card { background: var(--c-card); border: 1px solid var(--c-border); border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; }
+.panel-title { font-weight: 700; color: #fff; margin-bottom: 8px; }
+.btn { background: #2a2f36; color: var(--c-text); border: 1px solid #3d444d; border-radius: 5px;
+  padding: 4px 10px; cursor: pointer; font-size: 12px; }
+.btn:hover { background: #333a42; }
+.btn-pri { background: var(--c-accent); border-color: #f06a80; color: #fff; }
+.btn-pri:hover { background: #f0566e; }
+.btn-danger { background: #7f1d1d; border-color: #b91c1c; color: #fca5a5; }
+.btn[disabled] { opacity: .5; cursor: not-allowed; }
+input.in, select.in { background: #0e1013; color: var(--c-text); border: 1px solid #3d444d; border-radius: 4px; padding: 4px 8px; font-size: 12px; }
+input.in:focus, select.in:focus { outline: none; border-color: var(--c-accent); }
+
+/* ── 横幅 ── */
+.banner { border-radius: 6px; padding: 8px 12px; margin-bottom: 10px; font-size: 12px; }
+.banner.warn { background: #4a3508; border: 1px solid #a16207; color: #fde68a; }
+.banner.error { background: #450a0a; border: 1px solid #b91c1c; color: #fca5a5; }
+.banner.info { background: #082f49; border: 1px solid #0369a1; color: #bae6fd; }
+
+/* ── toast（ToastHost Teleport 到 body） ── */
+.toast-container { position: fixed; top: 52px; right: 14px; z-index: var(--z-toast); display: flex; flex-direction: column; gap: 6px; }
+.toast { background: var(--c-card); border: 1px solid var(--c-border); border-radius: 6px; padding: 8px 12px; font-size: 12px;
+  box-shadow: 0 4px 14px #0008; transition: opacity .3s, transform .3s; max-width: 360px; }
+.toast-success { border-left: 3px solid var(--c-green); }
+.toast-error { border-left: 3px solid var(--c-red); }
+.toast-warning { border-left: 3px solid var(--c-yellow); }
+.toast-info { border-left: 3px solid var(--c-blue); }
+.toast-fade-enter-active, .toast-fade-leave-active { transition: opacity .3s, transform .3s; }
+.toast-fade-enter-from, .toast-fade-leave-to { opacity: 0; transform: translateX(100%); }
+
+/* ── modal（AppModal Teleport 到 body） ── */
+.modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.6); z-index: var(--z-modal);
+  display: flex; align-items: center; justify-content: center; }
+.modal-card { background: var(--c-card); border: 1px solid var(--c-border); border-radius: 10px;
+  padding: 14px 16px; width: min(560px, 92vw); max-height: 82vh; overflow-y: auto; }
+
+/* ── 表单 ── */
+.form-row { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
+.form-row label { width: 130px; color: var(--c-dim); }
+.kv { display: flex; gap: 10px; font-size: 12px; margin: 3px 0; }
+.kv .k { width: 110px; color: var(--c-dim); }
+
+/* ── 表头字段释义 ? 与岗位条件展示 ── */
+.th-q { display: inline-block; width: 13px; height: 13px; line-height: 13px; text-align: center;
+  border-radius: 50%; background: rgba(255,255,255,.14); color: rgba(255,255,255,.75);
+  font-size: 10px; font-weight: 400; margin-left: 4px; cursor: help; vertical-align: 1px; }
+.th-q:hover { background: var(--c-blue); color: #fff; }
+/* 岗位说明：跟随工具条可用空间弹性伸缩，空间不足才省略号截断（title 提供全文） */
+.flt-pos-info { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pos-info { font-size: 12px; color: var(--c-text); }
+.pos-info b { color: #fff; }
+
+/* ── 工具条 ── */
+.toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
+.toolbar .spacer { flex: 1; }
+
+/* 语义色（表格与卡片共用） */
+.c-red { color: var(--c-red); font-weight: 600; }
+.c-yellow { color: var(--c-yellow); font-weight: 600; }
+.c-green { color: var(--c-green); }
+.c-blue { color: var(--c-blue); }
+.c-purple { color: var(--c-purple); }
+
+/* ── 移动端触控目标（≤719px）：契约见 docs/common/UI布局规范.md §3。
+   控件高度抬到 ≥40px、字号 +1（新控件沿用 .btn/input.in 即自动获得） ── */
+@media (max-width: 719px) {
+  .btn { padding: 8px 12px; font-size: 13px; min-height: 40px; white-space: nowrap; }
+  input.in, select.in { padding: 7px 10px; font-size: 13px; }
+  /* 表单行：空间不足时输入收缩（min-width 归零）而非挤压按钮；实在放不下按钮换行下坠 */
+  .form-row { flex-wrap: wrap; }
+  .form-row input.in, .form-row select.in { min-width: 0; }
+  /* toast 移到底部横贯（拇指区，避开换行后的顶栏；safe-area 兜底全面屏手势条） */
+  .toast-container { left: 14px; right: 14px; top: auto;
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 14px); }
+  .toast { max-width: none; }
+}

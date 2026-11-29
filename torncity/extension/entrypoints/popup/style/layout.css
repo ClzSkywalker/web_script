@@ -1,0 +1,77 @@
+/* 布局骨架（顶栏/侧栏/唯一滚动容器）+ 布局契约原语 —— 与旧 css/style.css 等价 */
+
+/* ── 顶栏 ── */
+.topbar { height: 46px; flex-shrink: 0; background: var(--c-surface); border-bottom: 1px solid var(--c-border);
+  display: flex; align-items: center; gap: 14px; padding: 0 12px; position: relative; z-index: var(--z-topbar); }
+.brand i { font-style: normal; margin-right: 6px; }
+.brand b { font-size: 14px; color: #fff; }
+.top-mid { flex: 1; display: flex; align-items: center; gap: 12px; min-width: 0; }
+.top-right { display: flex; gap: 6px; }
+
+/* ── 布局 ── */
+/* 弹窗模式（参考 TCM）：显式固定 780×600 + 内部滚动，观感确定；
+   全屏 tab / 本地预览无此约束，页面自适应填满视口（App.vue 启动时按环境加类） */
+html.is-popup, html.is-popup body {
+  width: 780px; height: 600px;
+  min-width: 780px; min-height: 600px;
+  max-width: 780px; max-height: 600px;
+  overflow: hidden;
+}
+.layout { flex: 1 1 auto; min-height: 0; display: flex; }
+.sidebar { width: 132px; background: var(--c-surface); border-right: 1px solid var(--c-border); padding: 8px 0; flex-shrink: 0; overflow-y: auto; }
+.nav-item { display: block; padding: 9px 14px; color: var(--c-dim); text-decoration: none; font-size: 13px; border-left: 3px solid transparent; white-space: nowrap; }
+.nav-item:hover { color: var(--c-text); background: #22262b; }
+.nav-item.active { color: #fff; border-left-color: var(--c-accent); background: #22262b; }
+/* .content 是全应用唯一的纵向滚动容器；横向溢出一律下沉到页内的 .page-primary/.scroll-box/.tbl-wrap */
+.content { flex: 1 1 auto; min-width: 0; overflow-y: auto; overflow-x: hidden; padding: 12px 14px; position: relative; }
+body.is-full .sidebar { width: 150px; }
+
+/* ── 布局契约原语（规范见 torncity/docs/UI布局规范.md）──────────
+   .page                    页面根：height:100% 锚定视口；子项默认自然高度、不可压缩
+   .page-primary            主数据区：填满视口剩余高度，被压缩时到 240px 地板后内部滚动
+   .page-footer             收尾行（分页/图例）：视口够时钉在底部，永不被顶部展开推走
+   .scroll-box              卡片内限高滚动区：内容过高时内部滚动，不推挤页面
+   降级保证：顶部区块 + 主区地板超过视口时 .content 整页滚动——只滚动，永不裁剪
+   （Vue 版：视图根元素用 class="page"；旧 #page-content 选择器保留仅为过渡期兼容） */
+.page, #page-content { height: 100%; display: flex; flex-direction: column; }
+/* :where 零特异性：让 .page-primary/.page-footer 等原语类能覆盖默认的 flex:0 0 auto */
+.page > *, :where(#page-content) > * { flex: 0 0 auto; min-width: 0; }
+.page-primary { flex: 1 1 auto; min-height: 240px; display: flex; flex-direction: column; }
+.page-footer { flex: 0 0 auto; }
+.scroll-box { overflow: auto; max-height: var(--scroll-cap); overscroll-behavior: contain; }
+.u-ellipsis { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ── 窄窗口：侧栏收窄为图标列 ── */
+@media (max-width: 960px) {
+  .sidebar, body.is-full .sidebar { width: 46px; }
+  .sidebar .nav-item { padding: 9px 0; text-align: center; }
+  .sidebar .nav-txt { display: none; }
+}
+
+/* ── 弹窗钳制放开（<780px）：移动浏览器把 action popup 开成窗口/标签页，宽度可能小于 780 ——
+   放弃固定钳制改为铺满窗口，避免整页横向平移（移动端契约 docs/common/UI布局规范.md §3） ── */
+@media (max-width: 779px) {
+  html.is-popup, html.is-popup body {
+    width: 100%; height: 100%;
+    min-width: 0; min-height: 0;
+    max-width: none; max-height: none;
+  }
+}
+
+/* ── 移动端档（≤719px 手机竖屏）────────────────────────────
+   导航决策：保持左侧图标栏（与 ≤960 档同形），**不采用底部 tab**——tab 未来会到十几个，
+   底部栏放不下；纵向侧栏靠 overflow-y 滚动可无限扩展。契约见 docs/common/UI布局规范.md §3
+   （零测量不变、定宽表格不缩放、.content 仍是唯一纵向滚动容器） */
+@media (max-width: 719px) {
+  /* 不保留 780px 最小宽：触屏上整页横向平移不可用，溢出一律下沉给页内滚动容器 */
+  body { min-width: 0; }
+
+  /* 顶栏：信息行换到第二行（brand+按钮一行，key/用量/更新时间一行） */
+  .topbar { height: auto; min-height: 46px; flex-wrap: wrap; row-gap: 2px; padding: 6px 10px; }
+  .top-mid { order: 3; flex-basis: 100%; gap: 8px; }
+
+  /* 侧栏图标列：加大触控目标（条目行高 ≥44px），tab 多时纵向滚动（.sidebar 自带 overflow-y） */
+  .sidebar .nav-item { padding: 13px 0; }
+
+  .content { padding: 10px 10px 14px; }
+}
