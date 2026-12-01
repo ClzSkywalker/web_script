@@ -1,0 +1,202 @@
+// 行业分析域 · 纯类型（无运行时依赖，Node 可测）
+// 需求 docs/行业分析/需求文档.md v0.5 · 技术 docs/行业分析/技术文档.md §2
+// 只放"数据长什么样"，不放算法（算法在 model.ts）与 IO（api/store/sync）。
+
+/** 工作属性三元组（MAN / INT / END） */
+export interface StatTriple {
+  manual_labor: number;
+  intelligence: number;
+  endurance: number;
+}
+
+/** 岗位（一类公司一张，来自官方 company?selections=companies 的 positions） */
+export interface PositionRow {
+  name: string;
+  description: string;
+  /** 中文说明（catalog 由 scripts/company-i18n.json 合并；缺失时 UI 回退英文） */
+  descriptionCN?: string;
+  /** Manager / Marketer / Secretary / Cleaner / Trainer / None */
+  ability: string;
+  required: StatTriple;
+  dailyGains: StatTriple;
+}
+
+/** 特殊能力（每类 5 档：1/3/5/7/10 星） */
+export interface SpecialRow {
+  rating: number;
+  name: string;
+  /** Job Points；被动型为 0 且 passive=true */
+  cost: number;
+  passive: boolean;
+  description: string;
+  /** 中文效果（同上） */
+  effectCN?: string;
+}
+
+/** catalog 里的一类公司（静态资料整包） */
+export interface IndustryType {
+  id: number;
+  name: string;
+  nameCN?: string;
+  cost: number;
+  employees: number;
+  positions: PositionRow[];
+  specials: SpecialRow[];
+}
+
+/** 公司级快照行（industry_company / industry_prev 同构） */
+export interface IndustryCompany {
+  /** `${typeId}:${companyId}` */
+  key: string;
+  typeId: number;
+  id: number;
+  name: string;
+  rating: number;
+  incomeDaily: number;
+  incomeWeekly: number;
+  customersDaily: number;
+  customersWeekly: number;
+  hired: number;
+  capacity: number;
+  daysOld: number;
+  directorId: number | null;
+  directorName: string;
+  applicationsAllowed: boolean;
+  syncedAt: number;
+}
+
+/** 周聚合行（永久保留；同周幂等覆盖） */
+export interface IndustryWeekRow {
+  /** `${typeId}:${week}` */
+  key: string;
+  typeId: number;
+  /** 'YYYY-MM-DD'，UTC 周一 */
+  week: string;
+  active: number;
+  added: number;
+  removed: number;
+  directorChanges: number;
+  avgRating: number;
+  tenStar: number;
+  incomeTotal: number;
+  incomeAvg: number;
+  /** 中位周收入：**只统计正收入公司**（0 收入公司见 zeroIncome），避免空壳公司把中位拉到 0 */
+  incomeMedian: number;
+  /** 周收入为 0 的公司数（官方记 0：未经营/空转，仍在活跃名录里） */
+  zeroIncome: number;
+  customersWeekly: number;
+  hired: number;
+  capacity: number;
+  hiringCount: number;
+  /** 评级缺失 / 收入非正 的行数（质量问题计数，不剔除） */
+  dataQuality: number;
+  /** 官方 companies_timestamp（秒 → ms） */
+  companiesTimestamp: number;
+  syncedAt: number;
+}
+
+/** 每类型元信息 */
+export interface IndustryMeta {
+  typeId: number;
+  syncedAt: number;
+  companiesTimestamp: number;
+  total: number;
+  weeks: number;
+  lastError?: string;
+}
+
+/** 星级分布档 */
+export interface StarBucket {
+  star: number;
+  count: number;
+  share: number;
+  minWeekly: number;
+  maxWeekly: number;
+  medianWeekly: number;
+  minDaily: number;
+  maxDaily: number;
+  fill: number;
+}
+
+export type Credibility = 'high' | 'mid' | 'low';
+
+/** 晋升门槛行（s → s+1） */
+export interface ThresholdRow {
+  fromStar: number;
+  toStar: number;
+  /** 目标档名额区间（排名，1 基） */
+  quotaFrom: number;
+  quotaTo: number;
+  /** 区间内当前星级 < fromStar 的公司数（占位者） */
+  blockers: number;
+  /** 顺延后的分界排名；null = 无法估算 */
+  thresholdRank: number | null;
+  thresholdWeekly: number | null;
+  thresholdDaily: number | null;
+  credibility: Credibility;
+  /** 触发降级的判定项（UI 悬停用） */
+  credibilityReasons: string[];
+}
+
+/** 快照差分 */
+export interface SnapshotDiff {
+  added: number[];
+  removed: number[];
+  directorChanges: number[];
+}
+
+/** 行业聚合结果（详情页一次算完，视图只渲染） */
+export interface IndustryAnalysis {
+  n: number;
+  distribution: StarBucket[];
+  thresholds: ThresholdRow[];
+  totalIncome: number;
+  avgIncome: number;
+  medianIncome: number;
+  avgRating: number;
+  tenStar: number;
+  hired: number;
+  capacity: number;
+  hiringCount: number;
+  dataQuality: number;
+}
+
+/** 计算器配置 */
+export interface CostConfig {
+  size: number;
+  staff: number;
+  wh: number;
+  tgp: boolean;
+  tcp: boolean;
+  sys: boolean;
+  eduDone: boolean;
+}
+
+/** 成本分项 */
+export interface CostBreakdown {
+  base: number;
+  size: number;
+  staff: number;
+  wh: number;
+  stocks: number;
+  total: number;
+}
+
+/** 股票加成价格（null = 取不到） */
+export interface StockPrices {
+  TGP: number | null;
+  TCP: number | null;
+  SYS: number | null;
+  ts: number;
+}
+
+/** 列表页一行（catalog 摘要 + 最新周聚合） */
+export interface IndustryListRow {
+  typeId: number;
+  name: string;
+  nameCN?: string;
+  cost: number;
+  employees: number;
+  fullCost: number;
+  week: IndustryWeekRow | null;
+}

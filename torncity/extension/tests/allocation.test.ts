@@ -1,8 +1,7 @@
 // 匈牙利算法 + planAllocation + resolveStaffing（移植自旧 tests/run-tests.js，断言逐条等价）
 import { describe, it, expect } from 'vitest';
-import * as A from '../lib/modules/allocation';
-import adapter from '../lib/company/types/38-mining';
-import { mergePositions, resolveHardPositions } from '../lib/core/registry';
+import * as A from '../lib/employees';
+import { mining as adapter, mergePositions, resolveHardPositions } from '../lib/employees';
 
 const posMapM2 = mergePositions(adapter, {});
 const HARD = [...resolveHardPositions(adapter, posMapM2)];

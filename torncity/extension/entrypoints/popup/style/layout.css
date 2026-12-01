@@ -3,7 +3,8 @@
 /* ── 顶栏 ── */
 .topbar { height: 46px; flex-shrink: 0; background: var(--c-surface); border-bottom: 1px solid var(--c-border);
   display: flex; align-items: center; gap: 14px; padding: 0 12px; position: relative; z-index: var(--z-topbar); }
-.brand i { font-style: normal; margin-right: 6px; }
+.brand { display: flex; align-items: center; }
+.brand-ico { width: 18px; height: 18px; border-radius: 4px; margin-right: 6px; flex-shrink: 0; }
 .brand b { font-size: 14px; color: #fff; }
 .top-mid { flex: 1; display: flex; align-items: center; gap: 12px; min-width: 0; }
 .top-right { display: flex; gap: 6px; }

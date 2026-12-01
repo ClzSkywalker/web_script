@@ -48,9 +48,9 @@
 // 缺字段显示 '—' 不造 0（需求 §5）。强调色经左缘光带+色点表达，数值保持白色主层级。
 import { computed } from 'vue';
 import { fmtMoney, kfmt } from '../../lib/utils/format';
-import type { DashKpis } from '../../lib/modules/dashboard';
+import type { DashboardView } from '../../lib/app/dashboard';
 
-const props = defineProps<{ k: DashKpis }>();
+const props = defineProps<{ k: DashboardView['kpis'] }>();
 
 const full = computed(() => props.k.capacity > 0 && props.k.hired >= props.k.capacity);
 const ratingSub = computed(() =>

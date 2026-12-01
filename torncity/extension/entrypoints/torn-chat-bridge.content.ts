@@ -13,6 +13,9 @@ import {
   TORN_POST_FLAG, MSG_OPEN_DM, MSG_OPEN_DM_RESULT, MSG_OPEN_BOARD, DM_BRIDGE_TIMEOUT_MS,
   newRequestId, type BridgeResult,
 } from '../lib/torn-site/protocol';
+import { logger } from '../lib/core/log';
+
+const log = logger('chat');
 
 export default defineContentScript({
   matches: ['https://www.torn.com/*'],
@@ -31,10 +34,13 @@ export default defineContentScript({
     });
 
     // ── 扩展页消息入口：torn:openDm {xid, name} → 转发 MAIN 世界 → 回传 {ok, stage, message} ──
-    browser.runtime.onMessage.addListener((msg: unknown) => {
+    // 回应走 sendResponse + 同步 return true（Chrome 148 之前不认监听器返回 Promise，
+    // 那时扩展页收到 undefined 会把「调起成功」误判成「桥未就绪」而直接开资料页）
+    browser.runtime.onMessage.addListener((msg: unknown, _sender, sendResponse) => {
       const m = msg as { type?: string; xid?: unknown; name?: unknown } | null;
-      if (m?.type !== MSG_OPEN_DM) return;
-      return forwardOpenDm(Number(m.xid), String(m.name ?? ''));
+      if (m?.type !== MSG_OPEN_DM) return false;
+      void forwardOpenDm(Number(m.xid), String(m.name ?? '')).then(sendResponse);
+      return true;
     });
 
     // 整体兜底超时（15s：MAIN 链内部各级 waitFor 有界，正常亚秒级成功；
@@ -52,7 +58,7 @@ export default defineContentScript({
     }
 
     ensureLauncher();
-    console.log('[Torn 工作台] 聊天桥（隔离世界）已注入');
+    log.info('聊天桥（隔离世界）已注入');
   },
 });
 

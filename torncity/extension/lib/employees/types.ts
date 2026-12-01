@@ -1,8 +1,8 @@
 // 员工域类型（lib/employees 层内部契约）
-import type { CompanyAdapter, PositionDef } from '../company/types/adapter';
-import type { EmployeeDiff } from '../modules/snapshot';
-import type { Stats } from '../modules/effectiveness';
-import type { XanRec } from '../modules/xan';
+import type { CompanyAdapter, PositionDef } from './company/adapter';
+import type { EmployeeDiff } from './snapshot';
+import type { Stats } from './effectiveness';
+import type { XanRec } from './xan';
 import type { TableCol } from '../ui/tableShell';
 
 /** v1 company_employees 原始员工（本应用消费到的字段） */

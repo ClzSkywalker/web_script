@@ -38,8 +38,26 @@ export const BACKUP_DOMAINS: BackupDomainMeta[] = [
     dateKey: (r) => (typeof r?.date === 'string' ? r.date : undefined),
   },
   { id: 'employee-notes', label: '员工备注', store: 'employee_notes', keyPath: 'player_id', version: 1 },
+  {
+    // 行业周聚合：官方无历史接口，丢一周就永久缺一周 → 核心级（技术文档 §11.1）
+    id: 'industry-weekly', label: '行业周快照', store: 'industry_week', keyPath: 'key', version: 1,
+    dateKey: (r) => (typeof r?.week === 'string' ? r.week : undefined),
+  },
   // 帮派战目标快照：临时缓存性质（重扫即覆盖），单文件域不分片
   { id: 'faction-targets', label: '帮派战目标快照', store: 'faction_targets', keyPath: 'factionId', version: 1 },
+  // 训练规划每日快照：30 天窗口是预测模型的地基，随备份域走（按年分片）
+  { id: 'training-snapshots', label: '训练快照', store: 'training_daily', keyPath: 'date', version: 1, dateKey: (r) => (typeof r?.date === 'string' ? r.date : undefined) },
+  // 经济收益：原始日志按年分片（一天约 290 条，30 天约 8.7k 条）；快照按年后分片；手动项单文件
+  {
+    id: 'economy-logs', label: '经济收益日志', store: 'econ_log', keyPath: 'id', version: 1,
+    dateKey: (r) => (typeof r?.ts === 'number' ? String(new Date(r.ts * 1000).getUTCFullYear()) : undefined),
+  },
+  {
+    id: 'economy-snapshots', label: '经济收益快照', store: 'econ_snapshot', keyPath: 'date', version: 1,
+    dateKey: (r) => (typeof r?.date === 'string' ? r.date : undefined),
+  },
+  { id: 'economy-manual', label: '经济收益手动项', store: 'econ_manual', keyPath: 'id', version: 1 },
+  { id: 'economy-config', label: '经济收益配置', store: 'econ_config', keyPath: 'id', version: 1 },
   { id: 'settings', label: '设置', store: 'settings', keyPath: 'key', version: 1, keepRow: filterSensitiveSetting },
 ];
 

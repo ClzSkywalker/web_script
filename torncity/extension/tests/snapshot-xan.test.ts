@@ -1,7 +1,6 @@
 // Xan 日均 + 快照对比（移植自旧 tests/run-tests.js）
 import { describe, it, expect } from 'vitest';
-import { calcPerDay } from '../lib/modules/xan';
-import { pickYesterday, diffEmployees } from '../lib/modules/snapshot';
+import { calcPerDay, parseXanRecord, pickYesterday, diffEmployees } from '../lib/employees';
 
 describe('M3：Xan 日均 + 快照对比', () => {
   it('calcPerDay：xantaken/age 基础计算', () => {
@@ -64,5 +63,20 @@ describe('M3：Xan 日均 + 快照对比', () => {
     ];
     const d = diffEmployees(today, yesterday);
     expect(d.stayed[0].id, '换岗的 A 应排第一').toBe(1);
+  });
+});
+
+describe('parseXanRecord：v1 /user/{id} 响应归一', () => {
+  it('嵌套 personalstats + 平铺 age → 记录（字符串数字宽容）', () => {
+    const r = parseXanRecord(7, { age: 1899, personalstats: { xantaken: '3070' } });
+    expect(r.player_id).toBe(7);
+    expect(r.xantaken).toBe(3070);
+    expect(r.age).toBe(1899);
+    expect(Math.abs(r.perDay! - 3070 / 1899)).toBeLessThan(1e-12);
+  });
+
+  it('缺字段 → 0 / perDay null（不产生 NaN 污染）', () => {
+    const r = parseXanRecord(8, {});
+    expect(r).toMatchObject({ player_id: 8, xantaken: 0, age: 0, perDay: null });
   });
 });

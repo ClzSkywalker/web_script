@@ -1,13 +1,8 @@
 // 公司仪表盘纯函数锚点（口径：docs/公司仪表盘/需求文档.md §2/§3；数字锚点 = F1 实测真实数据）
 import { describe, it, expect } from 'vitest';
-import {
-  buildKpis, buildInfo, buildStats,
-  allocateBySales, resolveStorageSpace, stockWarnings, resolveStockItems,
-  debuffEmployees, trainsWarning, weekProfit, weekSparkline,
-  MAX_DAILY_TRAINS, DEBUFF_THRESHOLD,
-  type StockWarnInput,
-} from '../lib/modules/dashboard';
-import { buildRows, type FinanceRecord, type FinanceRaw } from '../lib/modules/finance';
+import { buildDashboardView } from '../lib/app/dashboard';
+import { buildKpis, buildInfo, buildStats, debuffEmployees, trainsWarning, resolveStorageSpace, MAX_DAILY_TRAINS, DEBUFF_THRESHOLD, type CompanyData } from '../lib/employees';
+import { allocateBySales, stockWarnings, resolveStockItems, weekProfit, weekSparkline, type StockWarnInput, buildRows, type FinanceRecord, type FinanceRaw } from '../lib/finance';
 
 // ── F1 实测锚点（与 finance.test.ts 同源：18 人矿业公司，2026-11-29） ──
 const PROFILE = {
@@ -403,5 +398,44 @@ describe('weekSparkline（hero 迷你趋势线：本周 7 天逐日利润，缺�
 
   it('空数据 → 全 null（视图显示占位）', () => {
     expect(weekSparkline([], now).every((p) => p.profit == null)).toBe(true);
+  });
+});
+
+// ── 应用层用例（lib/app/dashboard.ts）：跨域编排口径 == 各域函数直算 ──
+describe('buildDashboardView（应用层用例：员工域 + 经营域）', () => {
+  const NOW = new Date('2026-11-29T12:00:00Z');
+  const employees = Array.from({ length: 18 }, (_, i) => emp({ id: i + 1 }));
+  const company: CompanyData = {
+    profile: PROFILE, detailed: DETAILED, employees, news: {}, typeId: 38, fetchedAt: 0,
+  };
+  const RAW: FinanceRaw = {
+    dailyIncome: 54_426_350, advertisingBudget: 11_000_000, wagesSum: 19_660_000,
+    effectivenessSum: 1_553, customers: 3, employeesHired: 18,
+    stockItems: [{ name: 'Salt (ton)', cost: 0, rrp: 7500, price: 9350, inStock: 5198, onOrder: 0, soldAmount: 5821, soldWorth: 54_426_350 }],
+  };
+  const records: FinanceRecord[] = [{ date: '2026-11-27', ts: 0, source: 'collect', raw: RAW }];
+
+  it('各字段与对应域函数直算一致（库存预警吃公司的仓库容量）', () => {
+    const v = buildDashboardView(company, records, NOW);
+    expect(v.kpis).toEqual(buildKpis(PROFILE, DETAILED, employees));
+    expect(v.info).toEqual(buildInfo(PROFILE, DETAILED, 38));
+    expect(v.stats).toEqual(buildStats(employees, Math.floor(NOW.getTime() / 1000), PROFILE));
+    expect(v.trains).toEqual(trainsWarning(12, 4));
+    expect(v.debuff).toEqual(debuffEmployees(employees));
+    expect(v.rows).toEqual(buildRows(records));
+    expect(v.stockSnap).toEqual(resolveStockItems(records));
+    expect(v.stock).toEqual(stockWarnings(resolveStockItems(records).items, resolveStorageSpace(DETAILED)));
+    expect(v.week).toEqual(weekProfit(buildRows(records), NOW));
+    expect(v.spark).toEqual(weekSparkline(buildRows(records), NOW));
+  });
+
+  it('company=null：不抛错，公司侧按空数据退化，经营侧照常', () => {
+    const v = buildDashboardView(null, records, NOW);
+    expect(v.kpis.hired).toBe(0);
+    expect(v.kpis.capacity).toBe(0);
+    expect(v.stats.count).toBe(0);
+    expect(v.trains.current).toBeNull();
+    expect(v.stock.storageSpace).toBe(0);       // 容量未知 → 预警降级
+    expect(v.week.days).toBe(1);                // 经营记录不受影响
   });
 });

@@ -1,7 +1,7 @@
 // 效能模型锚点（移植自旧 tests/run-tests.js，断言逐条等价）
 import { describe, it, expect } from 'vitest';
-import * as Eff from '../lib/modules/effectiveness';
-import type { PositionDef } from '../lib/company/types/adapter';
+import * as Eff from '../lib/employees';
+import type { PositionDef } from '../lib/employees';
 
 const POS: PositionDef = {
   name: 'POS', primary: 'MAN', req: 75_000, secondary: 'END', req2: 37_500,

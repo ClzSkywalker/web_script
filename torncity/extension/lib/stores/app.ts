@@ -11,11 +11,24 @@ export const useAppStore = defineStore('app', () => {
   /** 顶栏公司行（如 "Pierce Heavens Drill 6★ · 18/18 人"），employees 页加载后写入 */
   const companyLine = ref<string | null>(null);
   const updatedAt = ref<string | null>(null);
+  /** 官方 API 限速退避（全局横幅：所有页面共用同一条提示） */
+  const rateWait = ref<{ sec: number; retry: number; max: number } | null>(null);
+  let rateTimer: ReturnType<typeof setTimeout> | undefined;
 
   function refreshUsage() { apiUsage.value = API.usage(); }
+
+  /** 挂载 code 5 退避提示（全局只挂一次；此前只有员工页挂，其他页遇到退避只能干等） */
+  function hookRateLimit() {
+    if (API.onRateLimit) return;
+    API.onRateLimit = (sec, retry, max) => {
+      rateWait.value = { sec, retry, max };
+      clearTimeout(rateTimer);
+      rateTimer = setTimeout(() => { rateWait.value = null; }, sec * 1000 + 1500);
+    };
+  }
 
   /** key 徽标（设置页校验/清除、启动检查共用）；null = 启动中 */
   function setKeyBadge(ok: boolean | null) { keyConfigured.value = ok; }
 
-  return { keyConfigured, apiUsage, companyLine, updatedAt, refreshUsage, setKeyBadge };
+  return { keyConfigured, apiUsage, companyLine, updatedAt, rateWait, refreshUsage, hookRateLimit, setKeyBadge };
 });

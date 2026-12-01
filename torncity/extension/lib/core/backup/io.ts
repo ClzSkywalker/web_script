@@ -13,6 +13,9 @@ import {
 import { exportAllDomainRows, importDomainRows } from './domains';
 import { WebdavClient, type WebdavConfig } from './webdav';
 import { getWebdavConfig, setWebdavState } from './webdavConfig';
+import { logger } from '../log';
+
+const log = logger('backup');
 
 // settings 中的备份自身状态（不入备份文件，见 registry.filterSensitiveSetting）
 const K_WATERMARKS = 'backup.watermarks';            // 本地 auto 落盘水位线
@@ -89,7 +92,7 @@ export async function runAutoBackup(): Promise<BackupRunResult> {
       watermarks[p.domainId] = wm;
     } catch (e) {
       failed++;
-      console.warn(`[backup] 分片落盘失败：${p.filename}`, e);
+      log.warn(`分片落盘失败：${p.filename}`, e);
     }
   }
   await setSetting(K_WATERMARKS, watermarks);
@@ -141,7 +144,7 @@ export async function maybeAutoBackup(channel: BackupChannel): Promise<BackupRun
       const resp: unknown = await browser.runtime.sendMessage({ type: 'backup:maybe', channel });
       return resp as BackupRunResult | null;
     } catch (e) {
-      console.warn(`[backup] 备份触发转发失败（${channel}）`, e);
+      log.warn(`备份触发转发失败（${channel}）`, e);
       return null;
     }
   }
@@ -154,7 +157,7 @@ export async function maybeAutoBackup(channel: BackupChannel): Promise<BackupRun
     return await runAutoBackup();
   } catch (e) {
     const msg = `自动备份失败（${channel}）：${(e as Error)?.message ?? String(e)}`;
-    console.warn(`[backup] ${msg}`, e);
+    log.warn(msg, e);
     await setSetting(K_LAST_ERROR, msg).catch(() => { /* DB 不可用时写不进去，仅控制台 */ });
     return null;
   }

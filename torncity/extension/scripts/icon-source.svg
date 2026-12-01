@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <!-- Torn 工作台 图标源稿（方案B「数据看板」，v0.5.7 用户选定）。
+       用途：栅格化为 public/icon/128.png / 48.png（任意浏览器打开本文件截图，
+       或 canvas drawImage 到对应尺寸导出）。16px 用 icon-source-16.svg（加粗调优变体）。 -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#222e4a"/><stop offset="1" stop-color="#0a0f1d"/></linearGradient>
+    <linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd977"/><stop offset="1" stop-color="#c8890f"/></linearGradient>
+  </defs>
+  <rect x="2" y="2" width="124" height="124" rx="28" fill="url(#bg)"/>
+  <rect x="2" y="2" width="124" height="124" rx="28" fill="none" stroke="#3a4a6e" stroke-width="4"/>
+  <path d="M50 14 H82 V26 H72 V46 H60 V26 H50 Z" fill="#f4f6fb"/>
+  <rect x="26" y="80" width="18" height="30" rx="5" fill="url(#g)" opacity=".55"/>
+  <rect x="55" y="62" width="18" height="48" rx="5" fill="url(#g)" opacity=".78"/>
+  <rect x="84" y="42" width="18" height="68" rx="5" fill="url(#g)"/>
+</svg>

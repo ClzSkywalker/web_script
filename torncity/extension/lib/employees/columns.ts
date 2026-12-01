@@ -3,7 +3,7 @@
 // 所有插值均经 esc/kfmt/fmtInt 转义（与旧版同一 XSS 纪律）。
 import { esc, fmtInt, fmtMoney, kfmt } from '../utils/format';
 import type { EmpColumn } from './types';
-import type { XanRec } from '../modules/xan';
+import type { XanRec } from './xan';
 import type { CellCtx, EmpRow } from './types';
 import { STAT_TITLES } from './rows';
 

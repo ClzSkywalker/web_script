@@ -12,6 +12,11 @@
   --c-yellow: #facc15;
   --c-red: #ef4444;
   --c-purple: #c084fc;
+  /* 滚动条皮肤（唯一消费方 style/scrollbar.css，规范见 docs/common/UI布局规范.md §4） */
+  --c-sb-size: 10px;
+  --c-sb-thumb: #39414b;
+  --c-sb-thumb-hover: #4e5865;
+  --c-sb-thumb-active: #5c6774;
   /* 布局契约 token（规范见 torncity/docs/UI布局规范.md） */
   --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px;
   --scroll-cap: 24vh;          /* .scroll-box 默认限高 */

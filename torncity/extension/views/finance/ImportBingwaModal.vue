@@ -40,7 +40,7 @@ import { ref } from 'vue';
 import AppModal from '../../components/AppModal.vue';
 import { toast } from '../../components/toast';
 import { useFinanceStore } from '../../lib/stores/finance';
-import type { BingwaImportResult } from '../../lib/finance/bingwa';
+import type { BingwaImportResult } from '../../lib/finance';
 
 // open 只由模板消费（AppModal :open），script 内无需显式引用
 defineProps<{ open: boolean }>();

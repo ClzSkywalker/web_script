@@ -5,6 +5,8 @@ export const CONFIG = {
   // 官方限速 100 次/分/密钥；670ms 串行 ≈ 90 次/分，留安全余量
   MIN_REQUEST_INTERVAL_MS: 670,
   RATE_LIMIT_PER_MIN: 100,
+  // 跨上下文共享窗口的硬上限（popup + SW 合计；官方按 key 计 100/分，留 8 次余量）
+  RATE_LIMIT_SHARED_CAP: 92,
   RATE_ERROR_BACKOFF_MS: 10_000,   // 错误码 5 退避：10s × 重试序号
   RATE_MAX_RETRIES: 5,
   NETWORK_MAX_RETRIES: 2,          // 网络/HTTP 失败的额外重试（快速失败，避免长时间假死）
@@ -43,6 +45,14 @@ export const CONFIG = {
   FF_RATE_MAX_WAITS: 2,                   // code 21 限速退避次数上限（超过中止阅兵）
   FF_STALE_MS: 14 * 86_400_000,           // 估算超 14 天视为陈旧（OLD_ESTIMATE_INTERVAL 同款）
   FF_FETCH_TIMEOUT_MS: 30_000,            // ffscouter 单请求超时（其脚本 defaultTimeout 30s 同款）
+
+  // 训练规划（docs/训练规划/需求文档.md）
+  TRAINING_REFILL_POINTS: 30,             // 每日能量 refill 点数（手册 §2.2 确认口径）
+  TRAINING_XAN_LIFETIME_CAP: 150,         // 终身 xan+摇头丸安全阈值（超出进入强制过量机制）
+  TRAINING_DAILY_ENERGY_DEFAULT: 1500,    // 「3xan+1refill」实际可达口径（手册 §2.3；理论满打 1620）
+  TRAINING_XANS_DEFAULT: 3,
+  TRAINING_MIN_SAMPLES: 3,                // 模式 A 可信最低快照样本数（冷启动阈值）
+  PRICES_TTL_MS: 3_600_000,               // 公共价格模块缓存 TTL（1h）
 } as const;
 
 export type ApiErrorKind =

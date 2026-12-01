@@ -1,12 +1,10 @@
-// 经营数据页状态与动作（采集/导入/范围；展示推导走 lib/modules/finance 纯函数，在视图层 computed）
+// 经营数据页状态与动作（采集/导入/范围；展示推导走 lib/finance/model 纯函数，在视图层 computed）
 import { defineStore } from 'pinia';
 import { ref } from 'vue';
 import { DB } from '../core/db';
 import { maybeAutoBackup } from '../core/backup/io';
-import { collectFinance, type CollectResult } from '../finance/collect';
-import { importBingwa, type BingwaImportResult } from '../finance/bingwa';
-import type { FinanceRecord, RangeKey } from '../modules/finance';
 import { toast } from '../../components/toast';
+import { collectFinance, type CollectResult, importBingwa, type BingwaImportResult, type FinanceRecord, type RangeKey } from '../finance';
 
 export const useFinanceStore = defineStore('finance', () => {
   const records = ref<FinanceRecord[]>([]);

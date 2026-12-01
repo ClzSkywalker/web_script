@@ -3,7 +3,8 @@
 // 结构 { "YYYY-MM-DD": { Date, Income, Wages, Ad, Profit, Effectiveness, Produced, Sold, Stock, Price, Cost, RecordTime } }，
 // 字段与本模块 11 列一一对应。导入由用户手动导出/粘贴完成（扩展不读 torn.com 页面，合规 §0）。
 import { DB } from '../core/db';
-import { numOr0, type FinanceCols, type FinanceRecord } from '../modules/finance';
+import { type FinanceCols, type FinanceRecord } from './model';
+import { numOr0 } from '../utils/num';
 
 export interface BingwaParseResult {
   ok: Record<string, FinanceCols>;  // 日期 → 11 列数字

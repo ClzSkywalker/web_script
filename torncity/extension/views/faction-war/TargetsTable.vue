@@ -13,9 +13,8 @@
 // 在线列冻结；操作列「私聊」为 data-chat 事件委托按钮（单次手动点击 → store.chat → torn.com 聊天桥）。
 import { computed } from 'vue';
 import ShellTable from '../../components/ShellTable.vue';
-import { COLS, TIPS } from '../../lib/faction-war/columns';
 import { tableShell } from '../../lib/ui/tableShell';
-import type { FactionMemberRow } from '../../lib/faction-war/types';
+import { COLS, TIPS, type FactionMemberRow } from '../../lib/faction-war';
 
 const props = defineProps<{
   rows: FactionMemberRow[];

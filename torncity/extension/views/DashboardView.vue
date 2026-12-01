@@ -21,20 +21,20 @@
       </div>
 
       <!-- KPI 区（需求 §3.1，2×4 栅格 + 强调光带） -->
-      <div class="page-section"><DashKpis :k="kpis" /></div>
+      <div class="page-section"><DashKpis :k="view.kpis" /></div>
 
       <!-- 公司信息 + 统计概览（需求 §3.2/§3.3） -->
       <div class="page-section dash-two">
-        <DashOverview :info="info" :stats="stats" :capacity="kpis.capacity" />
+        <DashOverview :info="view.info" :stats="view.stats" :capacity="view.kpis.capacity" />
       </div>
 
       <!-- 预警面板（需求 §3.4：训练/库存/Debuff 三卡） -->
       <div class="page-section dash-warn-grid">
-        <DashWarnings :trains="trains" :stock="stock" :stock-date="stockSnap.date" :stock-kind="stockSnap.kind" :debuff="debuff" />
+        <DashWarnings :trains="view.trains" :stock="view.stock" :stock-date="view.stockSnap.date" :stock-kind="view.stockSnap.kind" :debuff="view.debuff" />
       </div>
 
       <!-- hero 周收益条（需求 §3.5 + 7 天迷你趋势线） -->
-      <div class="page-section"><WeekProfitBar :week="week" :spark="spark" /></div>
+      <div class="page-section"><WeekProfitBar :week="view.week" :spark="view.spark" /></div>
     </template>
   </div>
 </template>
@@ -50,11 +50,7 @@ import DashWarnings from './dashboard/DashWarnings.vue';
 import WeekProfitBar from './dashboard/WeekProfitBar.vue';
 import { useDashboardStore } from '../lib/stores/dashboard';
 import { useFinanceStore } from '../lib/stores/finance';
-import {
-  buildKpis, buildInfo, buildStats, trainsWarning, debuffEmployees,
-  stockWarnings, resolveStorageSpace, resolveStockItems, weekProfit, weekSparkline,
-} from '../lib/modules/dashboard';
-import { buildRows } from '../lib/modules/finance';
+import { buildDashboardView } from '../lib/app/dashboard';
 
 const d = useDashboardStore();
 const f = useFinanceStore();
@@ -64,16 +60,6 @@ onMounted(() => {
   void f.init();   // 加载 finance_daily + 节流补采（闸门拦截，无记录日不产生请求噪音）
 });
 
-// ── 数据推导（纯函数；company 为 AppCache 缓存数据） ──
-const c = computed(() => d.company);
-const finRows = computed(() => buildRows(f.records));
-const kpis = computed(() => buildKpis(c.value?.profile ?? null, c.value?.detailed ?? null, c.value?.employees ?? []));
-const info = computed(() => buildInfo(c.value?.profile ?? null, c.value?.detailed ?? null, c.value?.typeId ?? 0));
-const stats = computed(() => buildStats(c.value?.employees ?? [], Math.floor(Date.now() / 1000), c.value?.profile ?? null));
-const trains = computed(() => trainsWarning(info.value.trains, kpis.value.rating));
-const debuff = computed(() => debuffEmployees(c.value?.employees ?? []));
-const stockSnap = computed(() => resolveStockItems(f.records));
-const stock = computed(() => stockWarnings(stockSnap.value.items, resolveStorageSpace(c.value?.detailed ?? null)));
-const week = computed(() => weekProfit(finRows.value));
-const spark = computed(() => weekSparkline(finRows.value));
+// ── 视图模型：跨域编排在应用层（lib/app/dashboard.ts），本页只渲染 ──
+const view = computed(() => buildDashboardView(d.company, f.records));
 </script>

@@ -1,10 +1,6 @@
 // 经营数据纯函数锚点（口径：docs/经营数据/需求文档.md §2；数字锚点 = F1 接口实测 2026-11-29 真实数据）
 import { describe, it, expect } from 'vitest';
-import {
-  collectGate, dateKeyOfTs, prevDateKey, deriveCols, buildRows, filterRows, summarize,
-  isReportText, type FinanceRaw, type FinanceRecord, type FinanceRow,
-} from '../lib/modules/finance';
-import { parseBingwa } from '../lib/finance/bingwa';
+import { collectGate, dateKeyOfTs, prevDateKey, deriveCols, buildRows, filterRows, summarize, isReportText, type FinanceRaw, type FinanceRecord, type FinanceRow, parseBingwa, buildRaw, newsItems } from '../lib/finance';
 
 // ── F1 实测锚点（Torn 时间 2026-11-29 01:51 UTC 抓取，归属 11-27 公司日） ──
 const RAW_ANCHOR: FinanceRaw = {
@@ -242,5 +238,54 @@ describe('parseBingwa', () => {
     }));
     expect(p.invalid).toBe(2);
     expect(Object.keys(p.ok)).toEqual(['2026-11-22']);
+  });
+});
+
+// ── 采集响应解析（lib/finance/collect.ts 的纯函数；v1 selections 混合响应形态） ──
+describe('buildRaw / newsItems（采集响应解析）', () => {
+  const V1 = {
+    company: { daily_income: 54_426_350, daily_customers: 3 },
+    company_detailed: { advertising_budget: 11_000_000 },
+    company_employees: {
+      1: { wage: 1_200_000, effectiveness: { total: 90 } },
+      2: { wage: '800000', effectiveness: { total: 85 } },        // 字符串数字宽容转换
+      3: { wage: 0, effectiveness: null },                          // 缺效能 → 0
+    },
+    company_stock: {
+      'Salt (ton)': { cost: 0, rrp: 7500, price: '9350', in_stock: 5198, on_order: 0, sold_amount: 5821, sold_worth: 54_426_350 },
+    },
+    news: {
+      1: { news: '<b>日报</b> 正文', timestamp: 1_764_000_000 },
+      2: { news: '', timestamp: '1764000100' },
+    },
+  };
+
+  it('buildRaw：公司字段直取，员工 wage/效能求和，库存逐项归一', () => {
+    const r = buildRaw(V1);
+    expect(r.dailyIncome).toBe(54_426_350);
+    expect(r.advertisingBudget).toBe(11_000_000);
+    expect(r.customers).toBe(3);
+    expect(r.wagesSum).toBe(2_000_000);
+    expect(r.effectivenessSum).toBe(175);
+    expect(r.employeesHired).toBe(3);
+    expect(r.stockItems).toEqual([
+      { name: 'Salt (ton)', cost: 0, rrp: 7500, price: 9350, inStock: 5198, onOrder: 0, soldAmount: 5821, soldWorth: 54_426_350 },
+    ]);
+  });
+
+  it('buildRaw：空响应不抛错，数字全部归 0、库存为空数组', () => {
+    const r = buildRaw({});
+    expect(r.dailyIncome).toBe(0);
+    expect(r.wagesSum).toBe(0);
+    expect(r.employeesHired).toBe(0);
+    expect(r.stockItems).toEqual([]);
+  });
+
+  it('newsItems：text 保留原文（标签由闸门内部剥），timestamp 数值化', () => {
+    expect(newsItems(V1)).toEqual([
+      { text: '<b>日报</b> 正文', ts: 1_764_000_000 },
+      { text: '', ts: 1_764_000_100 },
+    ]);
+    expect(newsItems({})).toEqual([]);
   });
 });

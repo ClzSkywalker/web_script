@@ -34,7 +34,7 @@
 // 数值用 kfmt 紧凑显示，完整精确值放 title 悬停。
 import { computed } from 'vue';
 import { kfmt, fmtInt, fmtMoney } from '../../lib/utils/format';
-import { summarize, type FinanceRow, type FinanceSummary } from '../../lib/modules/finance';
+import { summarize, type FinanceRow, type FinanceSummary } from '../../lib/finance';
 
 const props = defineProps<{ rows: FinanceRow[] }>();
 const s = computed<FinanceSummary>(() => summarize(props.rows));

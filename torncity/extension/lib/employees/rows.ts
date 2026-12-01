@@ -1,7 +1,7 @@
 // 行构建/过滤/排序（自旧 employees.js 抽出的纯函数，Node 可测；行为逐行等价，剔除死字段 grade）
 import { ago } from '../utils/format';
-import * as Eff from '../modules/effectiveness';
-import type { Stat } from '../company/types/adapter';
+import * as Eff from './effectiveness';
+import type { Stat } from './company/adapter';
 import type { CellCtx, CompanyData, EmpColumn, EmpRow, PosBundle, RawEmployee } from './types';
 
 export const STAT_TITLES: Record<Stat, string> = { MAN: '手工劳动', INT: '智力', END: '耐力' };

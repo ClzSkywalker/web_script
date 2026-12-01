@@ -8,7 +8,7 @@
 // 本文件可被 Node 单测导入：禁止 import '#imports'；测试经 getPatcher().patch('fetch') 注入
 // （库官方扩展点——Node 构建走 node-fetch，stubGlobal fetch 拦不到）。
 // 合规：源码零 URL 字面量（目标服务器由用户填写，compliance.scan.test.ts 兜底）。
-import { AuthType, createClient, type WebDAVClient } from 'webdav';
+import type { WebDAVClient } from 'webdav';
 import { DavError, normalizeBaseUrl } from './davError';
 
 export type { DavError, DavErrorKind } from './davError';
@@ -46,23 +46,40 @@ function toDavError(e: unknown, action: string): DavError {
 
 // —— 客户端（方法签名与旧手写版一致，io.ts 零改动） ——
 
+type WebdavModule = typeof import('webdav');
+let webdavModule: Promise<WebdavModule> | null = null;
+
+/** webdav 库按需加载：只有真的用云备份的人才下这段代码，popup 首屏不为它付体积 */
+function loadWebdav(): Promise<WebdavModule> {
+  webdavModule ??= import('webdav');
+  return webdavModule;
+}
+
+
 export interface DavEntry { name: string; isDir: boolean; }
 
 export class WebdavClient {
-  private client: WebDAVClient;
+  private client: WebDAVClient | null = null;
 
-  constructor(private cfg: WebdavConfig) {
-    this.client = createClient(normalizeBaseUrl(cfg.url), {
-      username: cfg.username,
-      password: cfg.password,
+  constructor(private cfg: WebdavConfig) {}
+
+  /** 首次调用时加载库并建客户端（AuthType.Password = Basic，与旧手写版一致） */
+  private async dav(): Promise<WebDAVClient> {
+    if (this.client) return this.client;
+    const { AuthType, createClient } = await loadWebdav();
+    this.client = createClient(normalizeBaseUrl(this.cfg.url), {
+      username: this.cfg.username,
+      password: this.cfg.password,
       authType: AuthType.Password,
     });
+    return this.client;
   }
 
   /** 递归建目录（库 recursive：逐级 stat → 缺失才 MKCOL，根目录自身包含在内；已存在幂等） */
   async ensureDir(path: string[]): Promise<void> {
     try {
-      await this.client.createDirectory(remotePath(this.cfg, ...path), { recursive: true });
+      const client = await this.dav();
+      await client.createDirectory(remotePath(this.cfg, ...path), { recursive: true });
     } catch (e) {
       throw toDavError(e, '建目录');
     }
@@ -70,7 +87,8 @@ export class WebdavClient {
 
   async putFile(path: string[], text: string): Promise<void> {
     try {
-      await this.client.putFileContents(remotePath(this.cfg, ...path), text, { overwrite: true });
+      const client = await this.dav();
+      await client.putFileContents(remotePath(this.cfg, ...path), text, { overwrite: true });
     } catch (e) {
       throw toDavError(e, '上传');
     }
@@ -78,7 +96,8 @@ export class WebdavClient {
 
   async getFile(path: string[]): Promise<string | null> {
     try {
-      return (await this.client.getFileContents(remotePath(this.cfg, ...path), { format: 'text' })) as string;
+      const client = await this.dav();
+      return (await client.getFileContents(remotePath(this.cfg, ...path), { format: 'text' })) as string;
     } catch (e) {
       if (errStatus(e) === 404) return null;
       throw toDavError(e, '下载');
@@ -88,7 +107,8 @@ export class WebdavClient {
   /** Depth 1 列目录（404 = 目录不存在 → 空数组）；库名称已解码且已排除目录自身条目 */
   async listDir(path: string[]): Promise<DavEntry[]> {
     try {
-      const items = await this.client.getDirectoryContents(remotePath(this.cfg, ...path));
+      const client = await this.dav();
+      const items = await client.getDirectoryContents(remotePath(this.cfg, ...path));
       return (Array.isArray(items) ? items : []).map((it) => ({ name: it.basename, isDir: it.type === 'directory' }));
     } catch (e) {
       if (errStatus(e) === 404) return [];
@@ -99,7 +119,8 @@ export class WebdavClient {
   /** DELETE 目录（RFC 4918：递归删除子级；404 视为已删除） */
   async deleteRec(path: string[]): Promise<void> {
     try {
-      await this.client.deleteFile(remotePath(this.cfg, ...path));
+      const client = await this.dav();
+      await client.deleteFile(remotePath(this.cfg, ...path));
     } catch (e) {
       if (errStatus(e) !== 404) throw toDavError(e, '删除');
     }
@@ -108,7 +129,8 @@ export class WebdavClient {
   /** 连接测试：stat 远端根目录；404 时创建 */
   async testConnection(): Promise<string> {
     try {
-      if (await this.client.exists(remotePath(this.cfg))) return '连接成功';
+      const client = await this.dav();
+      if (await client.exists(remotePath(this.cfg))) return '连接成功';
     } catch (e) {
       if (e instanceof DavError) throw e;
       throw toDavError(e, '探测');

@@ -12,32 +12,44 @@
 .kpi-row { display: flex; flex-wrap: wrap; gap: 8px 22px; margin-top: 8px; font-size: 12px; align-items: center; }
 .kpi-row b { color: #fff; }
 
-/* ── 分配建议卡 ── */
-.sug-tbl { width: 100%; }
-.sug-tbl th { background: #22262b; }
-.sug-tbl td { background: var(--c-card); }
-
-/* ── 员工表格 ── */
-/* 契约：.tbl-wrap 是双向滚动容器（表头吸顶生效域），宽度不足→横向滚动，高度不足→纵向滚动；
-   列宽由列定义常量声明（table-layout:fixed），窗口缩放不改列宽、不重分配 */
+/* ── 表格公共层（全站 table.emp 复用；v0.7.4 统一为「填满 + 精修」风格）──
+   契约：.tbl-wrap 是双向滚动容器（表头吸顶生效域），宽度不足→横向滚动，高度不足→纵向滚动；
+   宽度由 tableShell() 给出：min-width = Σ列宽（常量下界）+ width:100%（宽窗口按比例填满、不留右侧空白），
+   table-layout:fixed 让列宽按比例恒定缩放——仍然零 DOM 测量、零 resize 监听 */
 .tbl-wrap { overflow: auto; flex: 1 1 auto; min-height: 240px; border: 1px solid var(--c-border); border-radius: 8px; }
-table.emp { border-collapse: separate; border-spacing: 0; font-size: 12px; }
+/* 嵌在 .card / .ind-card 内的小表：无外框、无最小高度，行底色跟随卡片 */
+.tbl-bare { min-height: 0; border: none; border-radius: 0; }
+.tbl-bare table.emp th { background: #1a1f24; }
+.tbl-bare table.emp td { background: var(--c-card); }
 /* 昨日差值小字（§8.8 对比昨日 ±） */
 .y-delta { display: block; font-size: 10px; line-height: 1.2; font-weight: 600; }
 /* 表格分页条（§8.3：>25 行启用） */
 .pager { display: flex; align-items: center; gap: 12px; margin-top: 8px; font-size: 12px; }
-table.emp th, table.emp td { padding: 4px 8px; border-bottom: 1px solid #24282e; white-space: nowrap; }
+table.emp { border-collapse: separate; border-spacing: 0; font-size: 12px; }
+table.emp th { position: sticky; top: 0; z-index: 3; cursor: pointer; user-select: none; font-weight: 600;
+  font-size: 10.5px; letter-spacing: .04em; color: var(--c-dim); background: #191d22;
+  padding: 7px 9px; border-bottom: 1px solid #2b3138; white-space: nowrap; }
+/* 分组色标：顶部 2px 细条 + 分组色文字（替代旧版整块饱和色表头，视觉焦点回到数字）
+   注意：选择器必须带 table.emp 前缀——`table.emp th`（0,1,2）比裸 `th.g-x`（0,1,1）权重高，
+   少了前缀分组文字色会被上面的通用 th 规则压掉（--gc 仍生效，表现为只有色条没色字） */
+table.emp th::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--gc, #3a4048); }
+table.emp th.no-sort, table.emp th:not([data-key]) { cursor: default; }
+table.emp th.g-basic { --gc: #3f8fb0; color: #9ecbdd; }
+table.emp th.g-ws { --gc: #4f9bb0; color: #a3d0dd; }
+table.emp th.g-eff { --gc: #8d9152; color: #c2c67e; }
+table.emp th.g-act { --gc: #a8763f; color: #d9a76e; }
+table.emp th.g-ext { --gc: #8a63a8; color: #c3a6d8; }
 /* 定宽列兜底：单元格内容超出声明宽度时省略号截断（全文由 title 提供），不允许横向撑破布局 */
-table.emp td { background: var(--c-bg); overflow: hidden; text-overflow: ellipsis; }
-table.emp th { position: sticky; top: 0; z-index: 3; cursor: pointer; user-select: none; font-weight: 700; color: #fff; }
-table.emp th .sort-ind { opacity: .6; margin-left: 3px; }
-th.g-basic { background: #033649; }
-th.g-ws { background: #458994; }
-th.g-eff { background: #757947; }
-th.g-act { background: #725334; }
-th.g-ext { background: #4b3a63; }
-table.emp tbody tr:hover td { background: #20242a; }
+table.emp td { padding: 6px 9px; background: var(--c-bg); border-bottom: 1px solid #1f2429;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+table.emp tbody tr:last-child td { border-bottom: none; }
+table.emp tbody tr:hover td { background: #1b2128; }
+table.emp tbody tr:hover td.sticky-col { box-shadow: inset 2px 0 0 var(--c-accent); }
 table.emp td.num { text-align: right; font-variant-numeric: tabular-nums; }
+table.emp th .th-q { display: inline-block; width: 12px; height: 12px; line-height: 12px; text-align: center;
+  border-radius: 50%; background: #39414b; color: #aab2bd; font-size: 9px; font-weight: 400;
+  margin-left: 4px; vertical-align: 1px; }
+table.emp th .sort-ind { opacity: 1; margin-left: 4px; color: var(--c-accent); font-size: 9px; }
 /* 冻结列：left 偏移 = 前置列宽常量之和，由渲染时注入的 --sticky-left 提供（零 DOM 测量，resize 免疫） */
 .sticky-col { position: sticky; left: var(--sticky-left, 0px); z-index: 2; }
 th.sticky-col { z-index: 4; }

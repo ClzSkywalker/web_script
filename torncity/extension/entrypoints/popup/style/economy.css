@@ -1,0 +1,163 @@
+/* 经济收益页（#/economy）专用样式
+   表格复用 table.emp / .tbl-wrap / .sticky-col 契约；卡片/按钮/badge 走 ui.css 通用层。
+   布局：页面限宽 1120（定宽表格 700 + 侧栏 320~386），主体区吃满视口剩余高度，
+        账本与侧栏等高；契约见 docs/common/UI布局规范.md §2.3。 */
+
+.econ-page { max-width: 1120px; margin: 0 auto; width: 100%; }
+.econ-page > .page-section { margin-bottom: 10px; }
+.econ-page > .page-section:last-child { margin-bottom: 0; }
+/* 主体区：flex:1 来自 .page-primary，两列等高由 grid 的 align-items:stretch 保证 */
+.econ-work { display: grid; grid-template-columns: minmax(0, 724px) minmax(320px, 1fr);
+  gap: 10px; align-items: stretch; min-height: 320px; }
+.econ-work > * { min-width: 0; }
+
+/* ── ① 工具条 + 口径折叠区 ── */
+.econ-bar { padding: 8px 10px; }
+.econ-toolbar { margin-bottom: 0; }
+.econ-kail { border-top: 1px solid var(--c-border); margin-top: 8px; padding-top: 8px; }
+.econ-kail-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 6px 18px; }
+.econ-cfg { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; }
+.econ-cfg .in { width: 150px; }
+.ecc-note { font-size: 11px; color: var(--c-faint); margin-top: 6px; line-height: 1.5; }
+
+/* ── ② 结论带：五格等宽（左缘光带 + 大数值，与仪表盘同一套视觉语言） ── */
+.econ-kpi { display: grid; gap: 8px; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.econ-kpi .ak { position: relative; min-width: 0;
+  background: linear-gradient(180deg, #1e232a 0%, #1a1e24 100%);
+  border: 1px solid #2a3038; border-radius: 9px; padding: 8px 11px 8px 14px; }
+.econ-kpi .ak::before { content: ''; position: absolute; left: 0; top: 8px; bottom: 8px; width: 3px;
+  border-radius: 0 2px 2px 0; background: #5a6472; opacity: .9; }
+.econ-kpi .ak.money::before { background: var(--c-accent); }
+.econ-kpi .ak.in::before { background: var(--c-green); }
+.econ-kpi .ak.out::before { background: var(--c-red); }
+.econ-kpi .ak.use::before { background: var(--c-yellow); }
+.econ-kpi .ak.cov::before { background: var(--c-blue); }
+.econ-kpi .ak .k { font-size: 11px; color: var(--c-dim); white-space: nowrap; }
+.econ-kpi .ak .v { font-size: 19px; font-weight: 800; line-height: 1.25; color: #fff;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.econ-kpi .ak .v .badge { font-size: 10px; font-weight: 600; vertical-align: 2px; }
+.econ-kpi .ak .p { font-size: 10px; color: var(--c-faint); white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; }
+.econ-kpi .ak .mini { height: 4px; background: #2a2e35; border-radius: 2px; overflow: hidden;
+  margin-top: 6px; position: relative; }
+.econ-kpi .ak .mini > i { display: block; height: 100%; }
+.econ-kpi .ak .mini .tick { position: absolute; top: -2px; bottom: -2px; left: 66.6%; width: 1px; background: #4b535e; }
+
+/* ── ③ 账本（主列）：高度由主体区决定，表格自己滚 ── */
+.econ-ledger { display: flex; flex-direction: column; min-height: 0; padding: 8px; margin-bottom: 0; }
+.econ-table-wrap { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 180px; min-width: 0; }
+.econ-ledger .tbl-wrap { flex: 1 1 auto; min-height: 0; }
+.econ-ledger table.emp td { vertical-align: middle; }
+
+/* ── ⑤ 侧栏：体检 + 资产与往来，与账本等高（末卡撑满，脚注沉底） ── */
+.econ-side { display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow-y: auto; }
+.econ-side > .card { margin-bottom: 0; }
+.econ-side-last { flex: 1 1 auto; display: flex; flex-direction: column; }
+.ecc-foot { margin-top: auto; padding-top: 8px; }
+.econ-kv { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; padding: 4px 0;
+  border-bottom: 1px dashed #24282e; }
+.econ-kv:last-child { border-bottom: 0; }
+.econ-kv2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
+.econ-note { font-size: 11px; color: var(--c-faint); margin-top: 6px; line-height: 1.5; }
+.econ-memo { margin-top: 6px; }
+.econ-memo > summary { font-size: 11px; cursor: pointer; }
+.econ-memo .econ-kv { padding-left: 10px; }
+
+/* ── ④ 未归类队列：默认收起，展开后内部滚动，不参与页面高度 ── */
+.econ-unk { padding: 0; overflow: hidden; }
+.econ-unk > summary { display: flex; align-items: center; gap: 8px; padding: 9px 12px; cursor: pointer;
+  list-style: none; }
+.econ-unk > summary::-webkit-details-marker { display: none; }
+.econ-unk .arw { color: var(--c-faint); font-size: 10px; transition: transform .15s; }
+.econ-unk[open] .arw { transform: rotate(90deg); }
+.econ-unk .spacer { flex: 1 1 auto; }
+.econ-unk-body { border-top: 1px solid var(--c-border); padding: 8px 12px 10px; max-height: 40vh; overflow: auto; }
+.econ-unk-cols, .econ-unk-row2 { display: grid; grid-template-columns: 150px 1fr 56px 92px; gap: 10px;
+  align-items: baseline; font-size: 11px; }
+.econ-unk-cols { color: var(--c-dim); border-bottom: 1px solid #24282e; padding-bottom: 5px; margin-bottom: 4px; }
+.econ-unk-row2 { padding: 4px 0; border-bottom: 1px dashed #24282e; }
+.econ-unk-row2:last-child { border-bottom: 0; }
+.econ-unk-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ── 表格行（双行数据 + 图标 + 行展开） ── */
+.econ-row { cursor: pointer; }
+/* 帮派物资：表外备忘，只记数量，不计入我的库存变动 */
+.econ-memo-head td {
+  padding: 8px 8px 4px; font-size: 11px; border-top: 1px solid var(--c-line); line-height: 1.4;
+}
+.econ-memo-row td { background: #1b1f24; opacity: .92; }
+.econ-memo-row .q1 { font-size: 12px; line-height: 1.25; font-weight: 600; }
+.econ-memo-row .q2 { font-size: 10px; line-height: 1.2; color: var(--c-faint); }
+.econ-row.open td { background: #20262c; }
+.econ-row .q1 { font-size: 12px; line-height: 1.25; font-weight: 600; }
+.econ-row .q2 { font-size: 10px; line-height: 1.2; color: var(--c-faint); }
+.econ-item { min-width: 0; overflow: hidden; }
+.econ-icon { width: 26px; height: 13px; object-fit: contain; flex: 0 0 auto; }
+.econ-icon-pts { display: inline-grid; place-items: center; width: 22px; height: 18px; border-radius: 3px;
+  background: #2b2f36; color: var(--c-yellow); font-size: 10px; font-weight: 700; }
+.econ-detail-row > td { background: #1b1f24; }
+.econ-detail { padding: 8px 10px 10px; border-top: 1px solid #262a30; }
+.econ-detail-head { font-size: 11px; color: var(--c-dim); margin-bottom: 6px; display: flex; gap: 8px; flex-wrap: wrap; align-items: baseline; }
+.econ-detail-head b { color: #fff; font-size: 12px; }
+.econ-faction-btn { margin-left: auto; padding: 2px 8px; font-size: 11px; }
+.econ-detail-list { max-height: 340px; overflow: auto; }
+
+/* 明细两行布局：第一行时间/方向/标题/数量/金额/改判，第二行完整 data（换行显示，不再省略） */
+.econ-detail-item { padding: 5px 0; border-bottom: 1px dashed #24282e; font-size: 11px; }
+.econ-detail-item:last-child { border-bottom: 0; }
+.econ-detail-l1 { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.econ-detail-time { flex: 0 0 88px; }
+.econ-detail-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.econ-detail-rawtitle { margin-left: 6px; color: var(--c-faint, #6b7280); font-size: 10px; }
+.econ-detail-qty { flex: 0 0 52px; text-align: right; }
+.econ-detail-amt { flex: 0 0 76px; text-align: right; color: #fff; }
+.econ-detail-l2 { font-family: ui-monospace, Consolas, monospace; font-size: 10px; line-height: 1.5;
+  word-break: break-all; white-space: normal; padding-left: 96px; margin-top: 1px; }
+.econ-verdict { flex: 0 0 auto; padding: 0 6px; height: 17px; line-height: 15px; font-size: 10px; cursor: pointer;
+  border: 1px solid #363b43; border-radius: 3px; background: #22262c; color: var(--c-dim); }
+.econ-verdict:hover { border-color: var(--c-blue); color: #fff; }
+.econ-verdict.on { border-color: #6b5a1f; background: #332c12; color: var(--c-yellow); }
+.econ-verdict-hint { display: none; margin-left: 4px; opacity: .7; }
+.econ-verdict:hover .econ-verdict-hint { display: inline; }
+
+/* ── 表格内小件 ── */
+.econ-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 占比 = 满列宽的轨道条（槽 + 按占比伸缩的填充），百分比贴在右端：
+   列宽变宽时条形跟着长，用来吃掉表格右半边留白，比固定 px 小条更像一列数据 */
+.econ-pct { display: flex; align-items: center; gap: 6px; }
+.econ-pct-track { flex: 1 1 auto; height: 4px; background: #262b31; border-radius: 2px; overflow: hidden; }
+.econ-pct-track > i { display: block; height: 100%; background: var(--c-blue); border-radius: 2px; }
+.econ-pct-num { flex: 0 0 30px; text-align: right; }
+
+/* ── tab ── */
+.econ-tabs { display: flex; align-items: center; gap: 2px; border-bottom: 1px solid var(--c-border); margin-bottom: 8px; }
+.econ-tabs .tab { background: transparent; border: 0; color: var(--c-dim); font-size: 12px; padding: 5px 10px; cursor: pointer; }
+.econ-tabs .tab.on { color: #fff; box-shadow: inset 0 -2px 0 var(--c-accent); }
+
+/* ── 手动项表单 ── */
+.econ-form .row { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.econ-form .row > label { width: 62px; font-size: 11px; color: var(--c-dim); flex: 0 0 auto; }
+.econ-form .in { flex: 1 1 auto; min-width: 0; background: #23262d; color: var(--c-text); border: 1px solid #3a3f49; border-radius: 4px; padding: 4px 6px; font-size: 12px; }
+.econ-manual-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 11px; padding: 3px 0; border-bottom: 1px dashed #24282e; }
+
+/* ── 语义色（本页内使用；不与全局类冲突） ── */
+.econ-page .pos { color: var(--c-green); }
+.econ-page .neg { color: var(--c-red); }
+.econ-page .warn { color: var(--c-yellow); }
+
+/* ── 断点：<1024 单列（账本上、侧栏横排在下），<720 侧栏回单列 ── */
+@media (max-width: 1023px) {
+  .econ-work { grid-template-columns: minmax(0, 1fr); min-height: 0; flex: 0 0 auto; }
+  .econ-ledger .tbl-wrap { max-height: 46vh; }
+  .econ-side { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); overflow: visible; }
+  .econ-kpi { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .econ-kpi .ak.cov { grid-column: span 2; }
+}
+@media (max-width: 719px) {
+  .econ-kpi { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .econ-kpi .ak.cov { grid-column: span 2; }
+  .econ-side { grid-template-columns: minmax(0, 1fr); }
+  .econ-kail-grid { grid-template-columns: minmax(0, 1fr); }
+  .econ-unk-cols, .econ-unk-row2 { grid-template-columns: 96px 1fr 44px; }
+  .econ-unk-cols span:last-child, .econ-unk-row2 span:last-child { display: none; }
+}

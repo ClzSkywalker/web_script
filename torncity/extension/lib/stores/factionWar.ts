@@ -7,17 +7,13 @@ import { API } from '../core/api';
 import { apiErrorText } from '../core/errors';
 import { getSetting, setSetting } from '../core/db';
 import { toast } from '../../components/toast';
-import { fetchFactionBoard, mergeStats, statsFromSnapshot } from '../faction-war/members';
-import { scanFactionStats } from '../faction-war/ffscouter';
-import { filterMembers, sortMembers, buildCsvRows } from '../faction-war/rows';
-import { PAGE_SIZE } from '../faction-war/columns';
-import { loadSnapshot, saveSnapshot, clearSnapshot, listSnapshots } from '../faction-war/storage';
-import { resolveFFKey } from '../faction-war/ffKey';
-import { openChatFor } from '../torn-site/chatClient';
-import { makeDefaultFilters } from '../faction-war/types';
+import { isDmBridgeEnabled, openChatFor } from '../torn-site/chatClient';
 import { useTriSort } from '../ui/triSort';
 import { exportCSV } from '../utils/csv';
-import type { FactionSnapshot, SortKey, TargetsFilters } from '../faction-war/types';
+import { logger } from '../core/log';
+import { fetchFactionBoard, mergeStats, statsFromSnapshot, scanFactionStats, filterMembers, sortMembers, buildCsvRows, PAGE_SIZE, loadSnapshot, saveSnapshot, clearSnapshot, listSnapshots, resolveFFKey, ensureFfPermission, makeDefaultFilters, type FactionSnapshot, type SortKey, type TargetsFilters } from '../faction-war';
+
+const log = logger('faction-war');
 
 const K_LAST_FACTION = 'factionWar.lastFactionId';
 
@@ -87,7 +83,7 @@ export const useFactionWarStore = defineStore('factionWar', () => {
         }))
         .sort((a, b) => b.membersScannedAt - a.membersScannedAt);
     } catch (e) {
-      console.warn('[factionWar] 缓存帮派列表读取失败', e);
+      log.warn('缓存帮派列表读取失败', e);
       cachedFactions.value = [];
     }
   }
@@ -165,6 +161,8 @@ export const useFactionWarStore = defineStore('factionWar', () => {
   /** ffscouter 批量阅兵：手动开始、可停止（需求 P0-2 + 红线：无后台自动轮询） */
   async function scanFF() {
     if (!snap.value?.members.length || ffScanning.value) return;
+    // 权限申请必须在第一个 await 之前（用户手势上下文）——ffscouter 不在 manifest 预授权域里
+    if (!(await ensureFfPermission())) { toast('需要授权 ffscouter.com 才能阅兵（授权弹窗被拒绝）', 'warning', 5000); return; }
     const key = await resolveFFKey(await API.getKey());   // 独立 FF key 优先，回退主 key
     if (!key) { error.value = '未配置任何 key（ffscouter 阅兵需要：设置页配置主 key 或 FF Scouter key）'; return; }
     ffScanning.value = true;
@@ -200,6 +198,7 @@ export const useFactionWarStore = defineStore('factionWar', () => {
   /** 单成员刷新：重新查询该成员的 ffscouter 数据（需求 P0-2） */
   async function refreshMember(xid: number) {
     if (!snap.value || ffScanning.value) return;
+    if (!(await ensureFfPermission())) { toast('需要授权 ffscouter.com 才能查询（授权弹窗被拒绝）', 'warning', 5000); return; }
     const key = await resolveFFKey(await API.getKey());
     if (!key) { toast('未配置任何 key（设置页主 key 或 FF Scouter key）', 'warning'); return; }
     try {
@@ -220,8 +219,9 @@ export const useFactionWarStore = defineStore('factionWar', () => {
 
   /** 私聊（单次手动点击触发；桥不在时降级资料页） */
   async function chat(xid: number, name: string) {
-    // 即时反馈：openDm 链在 torn 页面里逐级尝试（有界等待），失败路径最长约 10s——先告知用户"在调起"
-    toast(`正在调起与「${name || xid}」的聊天窗…`, 'info');
+    // 即时反馈：openDm 链在 torn 页面里逐级尝试（有界等待），失败路径最长约 10s——先告知用户"在调起"。
+    // 原生调起关闭时（默认）不弹这条：直接开资料页，说「正在调起」反而是误导。
+    if (await isDmBridgeEnabled()) toast(`正在调起与「${name || xid}」的聊天窗…`, 'info');
     const r = await openChatFor(xid, name);
     toast(r.message, r.ok ? 'success' : 'warning', 5000);
   }

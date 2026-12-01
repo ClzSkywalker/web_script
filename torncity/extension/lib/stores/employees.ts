@@ -5,20 +5,19 @@ import { computed, reactive, ref } from 'vue';
 import { defineStore } from 'pinia';
 import { CONFIG } from '../core/config';
 import { DB, getSetting, setSetting } from '../core/db';
-import { API, ApiError } from '../core/api';
-import { Xan, type XanRec } from '../modules/xan';
-import { pickYesterday, diffEmployees } from '../modules/snapshot';
-import { planAllocation, type PlanResult } from '../modules/allocation';
+import { ApiError } from '../core/api';
 import { todayKey } from '../utils/date';
 import { exportCSV as downloadCsv } from '../utils/csv';
 import { toast } from '../../components/toast';
 import { useAppStore } from './app';
-import { cachedCompanyData, getPositionsData, loadStaffing, saveSnapshot } from '../employees/companyData';
-import { buildRows, filterSortRows } from '../employees/rows';
-import { COLS, COL_TIPS, PAGE_SIZE, DELTA_KEYS, RED_FLAG_TIP } from '../employees/columns';
-import { buildCsvRows } from '../employees/csv';
 import { useTriSort } from '../ui/triSort';
-import type { CellCtx, CompanyData, EmpRow, PosBundle, RawEmployee, StaffingInfo, YesterdayDiff } from '../employees/types';
+import { logger } from '../core/log';
+import { Xan, type XanRec, pickYesterday, diffEmployees, planAllocation, type PlanResult, cachedCompanyData, getPositionsData, loadStaffing, saveSnapshot, buildRows, filterSortRows, COLS, COL_TIPS, PAGE_SIZE, DELTA_KEYS, RED_FLAG_TIP, buildCsvRows, type CellCtx, type CompanyData, type EmpRow, type PosBundle, type RawEmployee, type StaffingInfo, type YesterdayDiff } from '../employees';
+
+const log = logger('employees');
+
+/** snapshots 表行（saveSnapshot 写入的形态；employees 为当日原始员工行） */
+type SnapshotRow = { date: string; ts?: number; employees?: RawEmployee[] };
 
 export { PAGE_SIZE, DELTA_KEYS, RED_FLAG_TIP, COLS, COL_TIPS };
 
@@ -40,7 +39,6 @@ export const useEmployeesStore = defineStore('employees', () => {
   const diffOpen = ref(false);
   const diffOn = ref(false);           // 表格「对比昨日 ±」开关（§8.8）
   const yEmp = ref<Map<number, RawEmployee> | null>(null);   // 员工ID → 昨日原始行（± 差值列数据源）
-  const rateWait = ref<{ sec: number; retry: number; max: number } | null>(null);
   const page = ref(1);                 // 表格分页（>25 行启用，§8.3）
   const updatedTs = ref(0);
   const filters = reactive({ q: '', pos: 'all', red: false });
@@ -62,7 +60,7 @@ export const useEmployeesStore = defineStore('employees', () => {
         hardPositions: pos.value.adapter.hardPositions || [],
       });
     } catch (e) {
-      console.error('[TCM] 分配建议计算失败', e);
+      log.error('分配建议计算失败', e);
       return null;
     }
   });
@@ -85,24 +83,13 @@ export const useEmployeesStore = defineStore('employees', () => {
   const pages = computed(() => Math.max(1, Math.ceil(filtered.value.length / PAGE_SIZE)));
 
   // ── actions ──
-  let rateTimer: ReturnType<typeof setTimeout> | undefined;
-
-  /** 错误码 5 退避回调：顶部横幅「x 秒后自动重试（已重试 n/5）」（§8.2/§8.9）；全局只挂一次 */
-  function hookRateLimit() {
-    if (API.onRateLimit) return;
-    API.onRateLimit = (sec, retry, max) => {
-      rateWait.value = { sec, retry, max };
-      clearTimeout(rateTimer);
-      rateTimer = setTimeout(() => { rateWait.value = null; }, sec * 1000 + 1500);
-    };
-  }
 
   /** 主加载流程（旧 load()）：公司数据 → 岗位定义 → 编制 → 快照 → 异步辅助数据 */
   async function load({ force = false } = {}) {
     if (loading.value) return;
     loading.value = true;
     error.value = null;
-    hookRateLimit();
+    useAppStore().hookRateLimit();        // 全局限速横幅（App.vue 顶部）
     stage.value = '正在获取公司数据（首次直连约 5 秒/请求，走代理可显著加速）…';
     const t0 = performance.now();
 
@@ -110,11 +97,11 @@ export const useEmployeesStore = defineStore('employees', () => {
       const d = await cachedCompanyData(force);
       data.value = d;
       updatedTs.value = Date.now();
-      console.log(`[TCM] 公司数据 OK，耗时 ${Math.round(performance.now() - t0)}ms，员工 ${d.employees.length} 人`);
+      log.info(`公司数据 OK，耗时 ${Math.round(performance.now() - t0)}ms，员工 ${d.employees.length} 人`);
 
       pos.value = await getPositionsData(d.profile.company_type, force);
       staffing.value = await loadStaffing(pos.value, d.profile?.employees?.capacity ?? null);
-      console.log(`[TCM] 岗位定义 OK，总耗时 ${Math.round(performance.now() - t0)}ms`);
+      log.info(`岗位定义 OK，总耗时 ${Math.round(performance.now() - t0)}ms`);
       await saveSnapshot(d);
       error.value = null;
       void prepareAuxData();   // 异步：阈值 + 昨日对比 + Xan 后台补拉（不阻塞主渲染）
@@ -126,7 +113,7 @@ export const useEmployeesStore = defineStore('employees', () => {
       app.updatedAt = `更新于 ${new Date().toLocaleTimeString('zh-CN')}`;
     } catch (e) {
       error.value = e as Error;
-      console.error('[TCM] 加载失败:', (e as ApiError).kind || '', (e as Error).message, e);
+      log.error('加载失败:', (e as ApiError).kind || '', (e as Error).message, e);
     }
     loading.value = false;
     stage.value = '';
@@ -140,20 +127,24 @@ export const useEmployeesStore = defineStore('employees', () => {
     try {
       xanRed.value = Number(await getSetting('xanRed', CONFIG.XAN_RED_DEFAULT)) || CONFIG.XAN_RED_DEFAULT;
       xanYellow.value = Number(await getSetting('xanYellow', CONFIG.XAN_YELLOW_DEFAULT)) || CONFIG.XAN_YELLOW_DEFAULT;
-    } catch (_) { /* 沿用默认 */ }
+    } catch (e) { log.warn('Xan 阈值读取失败，沿用默认值', e); }
     try {
-      const snaps = await DB.getAll<{ date: string; ts?: number; employees?: never[] }>('snapshots');
+      const snaps = await DB.getAll<SnapshotRow>('snapshots');
       const yesterday = pickYesterday(snaps, todayKey());
-      diff.value = yesterday
-        ? { date: yesterday.date, ...diffEmployees(data.value.employees, yesterday.employees as never) }
+      const yRows = yesterday?.employees ?? null;
+      diff.value = yesterday && yRows
+        ? { date: yesterday.date, ...diffEmployees(data.value.employees, yRows) }
         : null;
-      yEmp.value = yesterday ? new Map((yesterday.employees as never[]).map((y) => [Number((y as { id: number }).id), y])) : null;
-      console.log(`[TCM] 昨日快照：${diff.value ? yesterday!.date : '无（今日首次积累）'}`);
-    } catch (e) { console.warn('[TCM] 昨日快照读取失败', e); }
-    void backfillXan();
+      yEmp.value = yRows ? new Map(yRows.map((y) => [Number(y.id), y])) : null;
+      log.info(`昨日快照：${diff.value ? yesterday!.date : '无（今日首次积累）'}`);
+    } catch (e) { log.warn('昨日快照读取失败', e); }
   }
 
-  /** Xan 后台补拉：每人 1 次 v1 请求（profile+personalstats），670ms 串行；进度与单元格响应式更新 */
+  /**
+   * Xan 补拉（手动触发，工具条按钮）：每人 1 次 v1 请求（profile+personalstats），670ms 串行。
+   * 以前每次进员工页都自动跑——18 人≈12 秒、18 次请求，在 100/分 的配额里没有意义，
+   * 当天已缓存的员工本来也会命中，真正需要的是「用户决定什么时候花这 N 次请求」。
+   */
   async function backfillXan() {
     if (!data.value?.employees.length || xanLoading.value) return;
     xanLoading.value = true;
@@ -215,11 +206,11 @@ export const useEmployeesStore = defineStore('employees', () => {
     // state
     loading, stage, error, data, pos, staffing, sugOpen,
     xan, xanLoading, xanProgress, xanRed, xanYellow,
-    diff, diffOpen, diffOn, yEmp, rateWait, page, updatedTs,
+    diff, diffOpen, diffOn, yEmp, page, updatedTs,
     filters, sort, open, notes,
     // computed
     rows, plan, cellCtx, filtered, pages,
     // actions
-    load, refresh, toggleRow, saveNote, saveStaffing, exportCsv, toggleSort, setFilterPos,
+    load, refresh, backfillXan, toggleRow, saveNote, saveStaffing, exportCsv, toggleSort, setFilterPos,
   };
 });

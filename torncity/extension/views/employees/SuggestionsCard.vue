@@ -25,23 +25,20 @@
       <div v-if="!st.plan.warnings.length" class="dim" style="font-size:12px">无编制警告。</div>
 
       <template v-if="st.plan.moves.length">
-        <table class="emp sug-tbl" style="margin-top:8px">
-          <thead><tr><th>员工</th><th>建议调整</th><th>总效能（官方）</th><th class="num">拟合</th><th>影响</th></tr></thead>
-          <tbody>
-            <tr v-for="m in st.plan.moves" :key="m.id">
-              <td><a class="user-link" :href="'https://www.torn.com/profiles.php?XID=' + m.id" target="_blank" rel="noopener">{{ m.name }}</a></td>
-              <td class="dim">{{ m.from }} → <b style="color:#fff">{{ m.to }}</b></td>
-              <td class="num">{{ fmtInt(m.totalFrom) }}<span class="dim">→</span><b style="color:#fff">{{ fmtInt(m.totalTo) }}</b>
-                <span :class="m.gain >= 0 ? 'c-green' : 'c-yellow'"
-                  title="官方总效能变化：安定/Merit/读书等非属性分量跟人走，属性分量按官方公式预测新岗位">({{ m.gain >= 0 ? '+' : '−' }}{{ Math.abs(m.gain) }})</span></td>
-              <td class="num" :class="ratioCls(m.ratio)">{{ m.ratio == null ? '—' : m.ratio + '%' }}</td>
-              <td>
-                <span v-for="(i, idx) in m.impacts" :key="idx" :class="i.level === 'warn' ? 'c-yellow' : 'dim'" :title="i.text">{{ i.flag }}</span>
-                <span v-if="!m.impacts.length" class="dim">—</span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+        <ShellTable :shell="shell" bare style="margin-top:8px">
+          <tr v-for="m in st.plan.moves" :key="m.id">
+            <td><a class="user-link" :href="'https://www.torn.com/profiles.php?XID=' + m.id" target="_blank" rel="noopener">{{ m.name }}</a></td>
+            <td class="dim">{{ m.from }} → <b style="color:#fff">{{ m.to }}</b></td>
+            <td class="num">{{ fmtInt(m.totalFrom) }}<span class="dim">→</span><b style="color:#fff">{{ fmtInt(m.totalTo) }}</b>
+              <span :class="m.gain >= 0 ? 'c-green' : 'c-yellow'"
+                title="官方总效能变化：安定/Merit/读书等非属性分量跟人走，属性分量按官方公式预测新岗位">({{ m.gain >= 0 ? '+' : '−' }}{{ Math.abs(m.gain) }})</span></td>
+            <td class="num" :class="ratioCls(m.ratio)">{{ m.ratio == null ? '—' : m.ratio + '%' }}</td>
+            <td>
+              <span v-for="(i, idx) in m.impacts" :key="idx" :class="i.level === 'warn' ? 'c-yellow' : 'dim'" :title="i.text">{{ i.flag }}</span>
+              <span v-if="!m.impacts.length" class="dim">—</span>
+            </td>
+          </tr>
+        </ShellTable>
       </template>
 
       <div v-if="st.plan.vacant.length" style="margin-top:8px">
@@ -67,9 +64,22 @@
 
 <script setup lang="ts">
 // 分配建议卡（旧 renderSuggestions 移植）：折叠摘要/展开正文由 store.sugOpen 驱动（v-show，免整页重绘）
+import { computed } from 'vue';
+import ShellTable from '../../components/ShellTable.vue';
+import type { TableCol } from '../../lib/ui/tableShell';
+import { tableShell } from '../../lib/ui/tableShell';
 import { useEmployeesStore } from '../../lib/stores/employees';
 import { fmtInt } from '../../lib/utils/format';
 
 const st = useEmployeesStore();
+// 建议变更表：静态表（无排序），走公共表格层（bare = 嵌卡内，无外框）
+const COLS: TableCol[] = [
+  { key: 'name', label: '员工', w: 120, group: 'basic' },
+  { key: 'move', label: '建议调整', w: 190, group: 'basic' },
+  { key: 'total', label: '总效能（官方）', w: 180, group: 'act', cls: 'num' },
+  { key: 'ratio', label: '拟合', w: 72, group: 'eff', cls: 'num' },
+  { key: 'impact', label: '影响', w: 120, group: 'ext' },
+];
+const shell = computed(() => tableShell(COLS, { sortable: false }));
 const ratioCls = (r: number | null) => r == null ? '' : r < 100 ? 'c-red' : r < 150 ? 'c-yellow' : 'c-green';
 </script>

@@ -21,7 +21,7 @@ export function filterMembers(rows: FactionMemberRow[], f: TargetsFilters, nowMs
   return rows.filter((r) => {
     if (scanned && !f.showNoData && r.noData) return false;
     if (q && !r.name.toLowerCase().includes(q) && !String(r.xid).includes(q)) return false;
-    if (f.online.length && !f.online.includes(r.online as never)) return false;
+    if (f.online.length && !f.online.some((v) => v === r.online)) return false;
     if (f.locations.length && !f.locations.includes(r.location)) return false;
     if (f.revivableOnly && !r.revivable) return false;
     if (f.levelMin != null && r.level < f.levelMin) return false;

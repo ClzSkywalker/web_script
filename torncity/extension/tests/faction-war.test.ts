@@ -2,10 +2,7 @@
 // 覆盖：ffscouter 契约解析（URL/分批/响应/错误体）、v2 成员归一化（位置/住院推导）、
 //       合并策略、过滤器各条件（含冰蛙语义的住院剩余过滤）、三态排序（空值靠后）、CSV
 import { describe, it, expect } from 'vitest';
-import { buildStatsUrl, chunkIds, parseStatsResponse, parseCheckKey, toMs } from '../lib/faction-war/ffscouter';
-import { normalizeMember, normalizeMembers, parseBasic, mergeStats, statsFromSnapshot } from '../lib/faction-war/members';
-import { filterMembers, sortMembers, defaultOrder, hospRemainingSec, buildCsvRows } from '../lib/faction-war/rows';
-import { DEFAULT_FILTERS, type FactionMemberRow, type FactionSnapshot, type TargetsFilters } from '../lib/faction-war/types';
+import { buildStatsUrl, chunkIds, parseStatsResponse, parseCheckKey, toMs, normalizeMember, normalizeMembers, parseBasic, mergeStats, statsFromSnapshot, filterMembers, sortMembers, defaultOrder, hospRemainingSec, buildCsvRows, DEFAULT_FILTERS, type FactionMemberRow, type FactionSnapshot, type TargetsFilters } from '../lib/faction-war';
 
 const NOW_MS = 1_700_000_100_000;                    // 固定"当前时刻"（ms）
 const NOW_S = NOW_MS / 1000;

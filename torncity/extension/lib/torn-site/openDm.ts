@@ -6,6 +6,9 @@
 // 锚点（官方稳定语义 id）：#chatRoot / #people_panel_button / #chat_panel_button:{XID}
 // 合规边界：纯 DOM/React fiber 操作、零网络请求；仅由用户在看板中手动逐个点击触发，不批量不自动化。
 import { reactPropsOf, nativeClick, setReactInput, waitFor, visible, clickableOf } from './dom';
+import { logger } from '../core/log';
+
+const log = logger('chat');
 
 export interface ChatInfo { xid: number; name: string }
 
@@ -154,10 +157,10 @@ export async function handleOpenDm(xid: number, rawName: string): Promise<{ ok: 
     // 3) 兜底 A：People 面板搜索流程
     if (await openViaPeopleSearch(root, info, diag)) return { ok: true, stage: 'search', message: '聊天窗口已打开（搜索流程）' };
     const detail = failDetail(diag);
-    console.warn('[聊天桥/MAIN] 调起失败诊断:', JSON.stringify(diag), '目标:', info.name, info.xid);
+    log.warn('调起失败诊断:', JSON.stringify(diag), '目标:', info.name, info.xid);
     return { ok: false, stage: 'openDm', message: `自动调起失败（${detail}）` };
   } catch (err) {
-    console.warn('[聊天桥/MAIN] 调起异常:', err);
+    log.warn('调起异常:', err);
     return { ok: false, stage: 'error', message: (err as Error)?.message || '调起异常' };
   }
 }
@@ -185,7 +188,7 @@ async function openViaInternal(root: HTMLElement, info: ChatInfo, diag: Diag): P
     try {
       actions!.openDm(cand);
     } catch (err) {
-      console.warn('[聊天桥/MAIN] openDm(' + cand + ') 异常:', err);
+      log.warn('openDm(' + cand + ') 异常:', err);
       continue;
     }
     const ok = await waitFor(() => root.querySelector('[id="chat_panel_button:' + info.xid + '"]'), 2500);

@@ -20,6 +20,18 @@ export function kfmt(n: unknown): string {
   return fmtInt(v);
 }
 
+/** Torn 标准紧凑口径：≥1e9 → x.xxb；≥1e6 → x.xxm；≥1e3 → x.xk；否则整数 */
+export function fmtShort(n: unknown): string {
+  if (n == null) return '—';
+  const v = Number(n);
+  if (Number.isNaN(v)) return '—';
+  const a = Math.abs(v);
+  if (a >= 1e9) return (v / 1e9).toFixed(2) + 'b';
+  if (a >= 1e6) return (v / 1e6).toFixed(2) + 'm';
+  if (a >= 1e3) return (v / 1e3).toFixed(1) + 'k';
+  return fmtInt(v);
+}
+
 /** Unix 秒 → 相对时间（s/m/h/d） */
 export function ago(ts: unknown): string {
   if (!ts) return '—';
@@ -28,4 +40,27 @@ export function ago(ts: unknown): string {
   if (s < 3600) return Math.floor(s / 60) + 'm';
   if (s < 86400) return Math.floor(s / 3600) + 'h';
   return Math.floor(s / 86400) + 'd';
+}
+
+/** Unix 秒 → 「MM-DD HH:mm」（UTC，与 Torn 日志口径一致；行展开的流水时间用） */
+export function fmtClock(ts: unknown): string {
+  const d = new Date(Number(ts) * 1000);
+  const p2 = (n: number) => String(n).padStart(2, '0');
+  return `${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())} ${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}`;
+}
+
+/** 明细时间：单笔 MM-DD HH:mm；折叠了多笔时给出时间跨度 */
+export function fmtClockSpan(from: unknown, to: unknown, count?: number): string {
+  if (!count || count <= 1 || Number(from) === Number(to)) return fmtClock(to);
+  return `${fmtClock(from)} – ${fmtClock(to)}`;
+}
+
+/** 秒数 → `1h 27m` / `39m` / `2d 3h`（日志里的时长字段） */
+export function fmtDuration(sec: unknown): string {
+  const v = Math.max(0, Math.round(Number(sec)));
+  if (!Number.isFinite(v)) return '—';
+  if (v >= 86400) return `${Math.floor(v / 86400)}d ${Math.floor((v % 86400) / 3600)}h`;
+  if (v >= 3600) return `${Math.floor(v / 3600)}h ${Math.floor((v % 3600) / 60)}m`;
+  if (v >= 60) return `${Math.floor(v / 60)}m`;
+  return `${v}s`;
 }

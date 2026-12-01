@@ -1,12 +1,31 @@
 // Torn API 客户端：串行限速（670ms）+ 错误码 5 退避 + 60 秒用量计数 —— 与旧 js/core/api.js 行为等价
+// 计数口径：官方限速按「每把 key 每分钟」算，不按上下文算。popup 与 SW 各持一份内存计数会叠加到
+// ~180/min（两次 90），所以 60s 窗口通过 chrome.storage.session 在两处共享（见 _budget）。
 // 合规：仅访问 api.torn.com（manifest host_permissions 硬约束）；只读 selections
 // 变更：死代码 API.keyInfo() 已剔除；key 读写拆至 keyStorage.ts
 import { CONFIG, API_ERROR_KINDS, type ApiErrorKind } from './config';
 import { sleep } from '../utils/async';
 import { linkedAbortSignal } from '../utils/fetch';
 import { storageGetKey, storageSetKey } from './keyStorage';
+import { logger } from './log';
+
+const log = logger('api');
 
 export type TornJson = Record<string, any>;
+
+const WINDOW_MS = 60_000;
+const SHARED_WINDOW_KEY = 'api:reqWindow';
+
+interface SessionStore {
+  get(key: string): Promise<Record<string, unknown>>;
+  set(items: Record<string, unknown>): Promise<void>;
+}
+
+/** chrome.storage.session：扩展页与 SW 共享（内容脚本/本地预览没有 → 退回各上下文内存） */
+function sessionStore(): SessionStore | null {
+  const st = (globalThis as { chrome?: { storage?: { session?: SessionStore } } }).chrome?.storage?.session;
+  return st && typeof st.get === 'function' && typeof st.set === 'function' ? st : null;
+}
 
 export class ApiError extends Error {
   kind: ApiErrorKind;
@@ -24,7 +43,9 @@ type Category = 'company' | 'torn' | 'user' | 'key' | 'faction';
 export const API = {
   _key: null as string | null,
   _lastCall: 0,
-  _window: [] as number[],           // 近 60s 请求时间戳
+  _window: [] as number[],           // 本上下文对「近 60s 请求时间戳」的本地镜像（usage() 显示用）
+  /** 依赖注入点（单测用假时钟/假等待；生产即真实实现） */
+  _deps: { sleep: (ms: number) => sleep(ms), now: () => Date.now() },
   onRateLimit: null as null | ((waitSeconds: number, retry: number, maxRetries: number) => void),
 
   async getKey(): Promise<string | null> {
@@ -38,20 +59,48 @@ export const API = {
     await storageSetKey(this._key);
   },
 
-  /** 近 60 秒已发请求数 */
+  /** 近 60 秒已发请求数（本地镜像：本上下文每次请求前后都会刷新成共享窗口） */
   usage(): number {
-    const now = Date.now();
-    this._window = this._window.filter((t) => now - t < 60_000);
+    const now = this._deps.now();
+    this._window = this._window.filter((t) => now - t < WINDOW_MS);
     return this._window.length;
+  },
+
+  /** 读共享窗口（跨 popup/SW）；无 session 存储时退回本上下文内存 */
+  async _readWindow(): Promise<number[]> {
+    const st = sessionStore();
+    if (!st) return this._window;
+    try {
+      const v = (await st.get(SHARED_WINDOW_KEY))[SHARED_WINDOW_KEY];
+      return Array.isArray(v) ? v.filter((t): t is number => typeof t === 'number') : [];
+    } catch {
+      return this._window;
+    }
+  },
+
+  /** 用量闸门：窗口已满就先等到最老一条滑出 60s，再把本次请求记进共享窗口 */
+  async _budget(): Promise<void> {
+    const window = (await this._readWindow()).sort((a, b) => a - b);
+    let full = window.filter((t) => this._deps.now() - t < WINDOW_MS);
+    if (full.length >= CONFIG.RATE_LIMIT_SHARED_CAP) {
+      const wait = full[0] + WINDOW_MS - this._deps.now() + 50;
+      if (wait > 0) await this._deps.sleep(wait);
+      full = full.filter((t) => this._deps.now() - t < WINDOW_MS);
+    }
+    full.push(this._deps.now());
+    this._window = full;
+    const st = sessionStore();
+    if (!st) return;
+    try { await st.set({ [SHARED_WINDOW_KEY]: full }); } catch { /* 写不进共享窗口：仅本地计数节流 */ }
   },
 
   /** 串行预约时隙：并发调用不会穿透最小间隔 */
   async _slot(): Promise<void> {
-    const now = Date.now();
+    const now = this._deps.now();
     const scheduled = Math.max(now, this._lastCall + CONFIG.MIN_REQUEST_INTERVAL_MS);
     this._lastCall = scheduled;
     const wait = scheduled - now;
-    if (wait > 0) await sleep(wait);
+    if (wait > 0) await this._deps.sleep(wait);
   },
 
   async _fetchJson(url: string): Promise<TornJson> {
@@ -81,9 +130,11 @@ export const API = {
     return this._request(url);
   },
 
-  /** v2 端点：path 形如 /company/profile */
-  async v2(path: string): Promise<TornJson> {
-    const key = await this.getKey();
+  /** v2 端点：path 形如 /company/profile
+   *  keyOverride：走另一把 key（如经济收益的日志 key，user → log 需 Full Access）；
+   *  仍复用同一套串行限速与错误码映射，不绕过合规层。 */
+  async v2(path: string, keyOverride: string | null = null): Promise<TornJson> {
+    const key = keyOverride || await this.getKey();
     if (!key) throw new ApiError(API_ERROR_KINDS.NO_KEY, null, '未配置 API key');
     const sep = path.includes('?') ? '&' : '?';
     const url = `${CONFIG.API_BASE}/v2${path}${sep}key=${encodeURIComponent(key)}&comment=TornCompanyHelper`;
@@ -94,12 +145,12 @@ export const API = {
   async _request(url: string): Promise<TornJson> {
     let rateRetries = 0, netRetries = 0, lastErr: Error | null = null;
     for (;;) {
-      await this._slot();
-      this._window.push(Date.now());
+      await this._slot();            // 单上下文 670ms 串行（平滑突发；也是 _budget 读改写之间的间隔）
+      await this._budget();          // 跨上下文 60s 窗口（官方按 key 计，不按上下文）
 
       let j: TornJson | null = null;
       try {
-        console.log('[API] GET', url.replace(/^https:\/\/api\.torn\.com/, '').replace(/key=[^&]+/, 'key=***'));
+        log.debug('GET', url.replace(/^https:\/\/api\.torn\.com/, '').replace(/key=[^&]+/, 'key=***'));
         j = await this._fetchJson(url);
       } catch (e) { lastErr = e as Error; }
 
@@ -115,7 +166,7 @@ export const API = {
           if (typeof this.onRateLimit === 'function') {
             try { this.onRateLimit(Math.round(backoff / 1000), rateRetries, CONFIG.RATE_MAX_RETRIES); } catch (_) { /* ignore */ }
           }
-          await sleep(backoff);
+          await this._deps.sleep(backoff);
           lastErr = new ApiError(API_ERROR_KINDS.RATE, 5, `API 限速（重试 ${rateRetries}/${CONFIG.RATE_MAX_RETRIES}）`);
           continue;
         }
@@ -127,7 +178,7 @@ export const API = {
       // 网络 / HTTP 失败：有限重试后快速失败
       netRetries++;
       if (netRetries > CONFIG.NETWORK_MAX_RETRIES) throw lastErr ?? new ApiError(API_ERROR_KINDS.NETWORK, null, '网络错误（未知原因）');
-      console.warn(`[API] 网络失败，重试 ${netRetries}/${CONFIG.NETWORK_MAX_RETRIES}:`, lastErr?.message);
+      log.warn(`网络失败，重试 ${netRetries}/${CONFIG.NETWORK_MAX_RETRIES}:`, lastErr?.message);
     }
   },
 

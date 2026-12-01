@@ -71,9 +71,9 @@ import FinanceChart from './finance/FinanceChart.vue';
 import FinanceTable from './finance/FinanceTable.vue';
 import ImportBingwaModal from './finance/ImportBingwaModal.vue';
 import { useFinanceStore } from '../lib/stores/finance';
-import { buildRows, filterRows, type FinanceRow, type RangeKey } from '../lib/modules/finance';
 import { useTriSort } from '../lib/ui/triSort';
 import { exportCSV } from '../lib/utils/csv';
+import { buildRows, filterRows, type FinanceRow, type RangeKey } from '../lib/finance';
 
 const f = useFinanceStore();
 

@@ -11,6 +11,10 @@
 //       取"正在看的那个 torn 标签页"（active + lastFocusedWindow，前台无节流，与 userscript 等效）。
 import { browser } from '#imports';
 import { MSG_OPEN_DM, STAGE_HINTS } from './protocol';
+import { getSetting } from '../core/db';
+import { logger } from '../core/log';
+
+const log = logger('chat');
 
 export interface ChatResult {
   ok: boolean;
@@ -18,6 +22,18 @@ export interface ChatResult {
 }
 
 const TORN_PATTERN = ['https://www.torn.com/*'];
+
+/**
+ * 设置键：原生 DM 调起（React fiber 直调 tchat 内部 openDm + 合成 input）。
+ * **默认关闭**：这段交互属于 Torn《SCRIPTING ABUSE》禁止的「驱动站点交互」范畴，
+ * 只保留给知情并明确开启的用户（设置页有风险说明）。关闭时「私聊」= 开资料页 + 复制用户名。
+ */
+export const DM_BRIDGE_KEY = 'tornSite.dmBridge';
+
+/** 原生调起是否开启（读不到设置一律按关闭处理） */
+export async function isDmBridgeEnabled(): Promise<boolean> {
+  try { return (await getSetting<boolean>(DM_BRIDGE_KEY)) === true; } catch { return false; }
+}
 
 /**
  * 看板是否运行在独立全屏页（popup.html?mode=full）。
@@ -34,6 +50,13 @@ export async function openChatFor(xid: number, name: string): Promise<ChatResult
   if (isStandaloneBoard()) {
     return await fallbackProfile(xid, nick, '独立页看板');
   }
+  // 原生调起默认关闭（合规默认值）：关闭时直接走资料页，不发消息、不碰 torn.com 页面。
+  // 用户名在扩展页指针上下文复制（与桥失败路径一致），用户到资料页点 Start chat 即可粘贴。
+  if (!(await isDmBridgeEnabled())) {
+    const copied = await copyName(nick);
+    const fb = await fallbackProfile(xid, nick, '原生私聊调起未开启（设置页可开启）');
+    return { ok: false, message: `${fb.message}${copied ? '（用户名已复制）' : ''}` };
+  }
   // popup（用户正看着某个 torn 标签页）：优先取该标签页（前台、无定时器节流，链路与
   // 用户正常使用的私聊 userscript 等效），退而求其次取任意 torn 标签页
   let tabs: Array<{ id?: number; lastAccessed?: number }> = [];
@@ -41,7 +64,7 @@ export async function openChatFor(xid: number, name: string): Promise<ChatResult
     tabs = await browser.tabs.query({ url: TORN_PATTERN, active: true, lastFocusedWindow: true });
     if (!tabs.length) tabs = await browser.tabs.query({ url: TORN_PATTERN });
   } catch (e) {
-    console.warn('[torn-chat] tabs.query 失败（本地预览环境？）', e);
+    log.warn('tabs.query 失败（本地预览环境？）', e);
   }
   // 任意 torn 标签页兜底：按最近访问排序（后台页定时器被 Chrome 强节流，链路又慢又易败；
   // active+lastFocusedWindow 已在前一步优先命中前台页，此处只影响多后台页时的成功率）
@@ -64,7 +87,7 @@ export async function openChatFor(xid: number, name: string): Promise<ChatResult
     return { ok: false, message: `${fb.message}${copied ? '（用户名已复制）' : ''}` };
   } catch (e) {
     // 桥未注入（torn.com 页面早于扩展安装/更新打开）→ 资料页降级
-    console.warn('[torn-chat] 聊天桥无响应（未注入？）', e);
+    log.warn('聊天桥无响应（未注入？）', e);
     return await fallbackProfile(xid, nick, '私聊桥未就绪');
   }
 }

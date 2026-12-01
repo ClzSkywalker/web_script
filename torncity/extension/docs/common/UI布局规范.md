@@ -1,16 +1,17 @@
 # Torn 工作台 · UI 布局规范
 
-> 版本 v0.2（2026-11-29） · 状态：**骨架已立，随实现演进补充** · 实现依据：`lib/ui/tableShell.ts`、`components/DataTable.vue`、`entrypoints/popup/style/layout.css`（移动端档）
+> 版本 v0.3（2026-12-01） · 状态：**骨架已立，随实现演进补充** · 实现依据：`lib/ui/tableShell.ts`、`components/ShellTable.vue`、`views/employees/EmployeesTable.vue`、`entrypoints/popup/style/employees.css`（表格公共层）、`entrypoints/popup/style/layout.css`（移动端档）
 
-本文档是跨页面 UI 布局的「契约」：算法层（tableShell.ts）与组件层（DataTable.vue）都以此为准。代码注释中引用本文时，路径为 `docs/common/UI布局规范.md`。
+本文档是跨页面 UI 布局的「契约」：算法层（tableShell.ts）与组件层（EmployeesTable.vue）都以此为准。代码注释中引用本文时，路径为 `docs/common/UI布局规范.md`。
 
 ## 1. 表格规范（定宽列表格）
 
 ### 1.1 核心原则
 
 - **零 DOM 测量、零 resize 监听**——列宽是常量，窗口缩放只触发容器滚动，永不改变表格内部布局
-- 表格总宽 = 各列设计列宽之和（常量）：窗口更宽时留白，更窄时容器横向滚动
-- 使用 `table-layout: fixed` + `<colgroup>`（每列渲染为 `<col w=设计列宽>`），保证列宽恒定
+- **宽度策略（v0.7.4 修订）**：`min-width = Σ设计列宽`（常量下界）+ `width: 100%`——容器更宽时按比例填满、
+  **不留右侧空白**；容器更窄时停在 min-width 并由 `.tbl-wrap` 横向滚动。仍然是纯常量，不测量
+- 使用 `table-layout: fixed` + `<colgroup>`（每列渲染为 `<col w=设计列宽>`）：列宽按比例恒定缩放，永不撑破布局
 
 ### 1.2 冻结列（sticky）
 
@@ -21,13 +22,30 @@
 
 | 层 | 位置 | 职责 |
 |---|---|---|
-| 算法层 | `lib/ui/tableShell.ts` | 输入 `TableCol[]`（key/label/w/group/sticky/cls）→ 输出 colgroup、ths、总宽、stickyLeft、内联样式 |
-| 组件层 | `components/DataTable.vue` | 使用 tableShell 渲染；表头排序（sortKey/sortDir）、表头释义（tips）、行插槽 |
+| 算法层 | `lib/ui/tableShell.ts` | 输入 `TableCol[]`（key/label/w/group/sticky/cls）→ 输出 colgroup、ths、总宽、stickyLeft、内联样式；`sortable:false` 产出不可点的静态表头 |
+| 组件层（通用） | `components/ShellTable.vue` | **默认入口**：渲染 tableShell 结果，`@sort` 冒泡（`.th-q` 不触发）、`@body-click` 事件委托；`bare` 去掉外框与最小高度（嵌卡片内的表用） |
+| 组件层（特例） | `views/employees/EmployeesTable.vue` | 员工域专用（EmpRow 强类型）：行展开详情、`#th` 具名插槽、列 `render()` 出受控 HTML，故不进 `components/`（v0.5.19） |
 
 ### 1.4 约定
 
-- 表头分组底色用固定色板类：`g-basic / g-ws / g-eff / g-act / g-ext`
+- 表头分组色标类：`g-basic / g-ws / g-eff / g-act / g-ext` —— 每个 g-x 定义 `--gc`（顶部 2px 色条）与分组色文字。
+  规则**必须写成 `table.emp th.g-x`**（权重 0,1,2）：裸 `th.g-x` 是 0,1,1，会被通用的 `table.emp th` 压掉，
+  表现为只有色条、文字还是灰的
 - 数字单元格附加类 `num`：右对齐 + 表格数字字体
+- **表头不再用整块饱和底色**（v0.7.4）：底色统一 `#191d22`，分组信息靠 2px 色条 + 分组色文字表达，视觉焦点回到数据
+- **静态表**（只读、无排序）用 `tableShell(cols, { sortable: false })`：th 不带 `data-key`、「点击排序」提示与箭头，
+  游标恢复默认；`?` 释义照常可用
+
+### 1.5 复用清单（v0.7.4：全站统一）
+
+新增业务表格**一律**走 `ShellTable`，不要手写 `<table class="emp">`：
+
+| 位置 | 形态 | 说明 |
+|---|---|---|
+| `views/industry/CrossTable.vue` · `finance/FinanceTable.vue` · `faction-war/TargetsTable.vue` · `economy/EconItemsTable.vue` · `economy/EconCashTable.vue` | ShellTable（排序表） | `@sort` → 页面 store（`lib/ui/triSort` 三态） |
+| `views/industry/StarDistTable.vue` · `ThresholdTable.vue` · `CompanyRefTables.vue`（岗位/特殊能力）· `employees/SuggestionsCard.vue` · `employees/DiffCard.vue` | ShellTable `bare`（静态表） | 嵌在 `.ind-card` / `.card` 内，无外框；`sortable:false` |
+| `views/employees/EmployeesTable.vue` | tableShell + 自有 thead | **特例**：行展开、`#th` 插槽、域内列渲染 |
+| `views/TrainingView.vue` `.gp-table` | 自有样式 | **特例**：健身房选择器（焦点列/未解锁徽标/行选中态），与数据表语义不同 |
 
 ## 2. 待补充
 
@@ -39,11 +57,44 @@
 `.page-footer` 分页+图例），作为"过滤工具条 + 定宽表格"类页面的第二个实例：
 
 - 表格走 **算法层直用**形态（`lib/ui/tableShell` + `table.emp`，FinanceTable 同款），不经过
-  DataTable 组件——DataTable 仍为员工域专用组件（EmpRow 强类型）；单元格由
+  DataTable 组件——员工表格 `EmployeesTable` 仍是员工域专用组件（EmpRow 强类型），故不在 `components/`；单元格由
   `lib/faction-war/columns.ts` 的 `render()` 输出受控 HTML（esc 纪律同 §1）
 - 冻结列 = 在线徽标列（首列，w=64）；9 列总宽 970px，popup 宽度不足由 `.tbl-wrap` 横向滚动
 - 操作列「私聊」为 `data-chat` **事件委托**按钮（tbody 级监听，非逐行绑定），渲染输出无 href 的
   `<a class="tgt-chat">`；过滤栏数字输入遵循 SettingsView 数值输入既有观感（inline width）
+
+### 2.2 训练规划页布局契约（v0.5.13 实例，2026-11-29）
+
+`views/TrainingView.vue` 是「结论优先」类页面的首个实例，作为后续同类页面的骨架参考：
+
+- **单列/双列**：popup（780px，内容 ~620px）恒单列；`@media (min-width: 1000px)` 转两栏
+  `grid-template-columns: minmax(320px, 1fr) minmax(340px, 1.05fr)`（零 JS 测量，纯 CSS 媒体查询）
+- **列内间距**：`.tr-col { display:grid; gap:10px; align-content:start }`；卡片自身 `margin-bottom:0`，
+  间距只由 grid 的 gap 决定，避免与全局 `.card` 的 10px 外边距叠加
+- **信息层级**：一屏只有一处 hero（22px 天数），次层 15–17px（单次增益 / 花费 / 四维天数），
+  正文 13px，11px 只用于徽标与折叠区内容
+- **重心标记**：四维行用 `最快`（金）/`+N%`（加成）/`本馆不可练`（黄）三枚徽标表达差异，不用图表
+- **折叠区**：`更多数据` 用 `<details>` 承载快照表与口径；高阶参数用页内 `<details class="adv">`，
+  保证「所有影响结果的输入都在主视图可见」
+
+### 2.3 经济收益页布局契约（v0.6.9 实例，2026-11-30）
+
+`views/EconomyView.vue` 是「定宽大表 + 辅助读数」类页面的基准：修的是「表格右侧大屏空白 / 侧栏无限长 / 各区块高度不一」。
+
+- **页面限宽 1120**：`.econ-page{max-width:1120px;margin:0 auto}`。物品账 7 列合计 704px 是常量（§1.1），
+  容器不能再宽——宽度上限由表格决定，不是视觉偏好。侧栏因此拿到 320~386px
+- **同一页内各 tab 的列宽合计必须相等**（v0.6.25）：现金账 5 列原为 500px，在 704px 的账本列里空出 200px 右半边；
+  重排为 220/76/64/124/220 = 704，与物品账右边缘对齐。**余量交给可伸缩的条形列**——占比列做成满列轨道条
+  （`.econ-pct-track` 槽 + 按占比伸缩的填充 + 右端百分比），列变宽条形跟着长，而不是把表格撑在卡片左半边
+- **主体区吃满高度**：`.econ-work` 直接挂 `.page-primary`（`flex:1 1 auto`），内部 `display:grid`
+  `minmax(0,724px) minmax(320px,1fr)`；账本卡 `display:flex` + `.tbl-wrap{flex:1;min-height:0}`，
+  **高度由视口决定，不再用 `56vh` 之类的魔法数**；侧栏末卡 `flex:1` 让脚注沉底，两列底边自然对齐
+- **长列表不进窄栏**：日志明细这类「可无限长」的内容一律放主列底部 `<details>`，默认收起、
+  展开后内部 `max-height:40vh` 滚动——页面高度只由主表格决定
+- **常驻配置收进折叠**：口径（身份 / 分成 / 委托人 / 赌场）改一次用很久，收进工具条 chip + 页内 `<details>`，
+  标题保留一行摘要，避免「入口消失」
+- **卡片间距单一来源**：`.econ-side > .card{margin-bottom:0}`，间距只由 grid/flex 的 gap 决定（同 §2.2 的教训）
+- 断点：`<1024px` 单列（账本在上、侧栏转 `auto-fit minmax(260px,1fr)` 横排）；`<720px` 侧栏回单列、结论带 2 列
 
 ## 3. 移动端适配契约（2026-11-29 定稿）
 
@@ -80,3 +131,13 @@
 
 - 每次交付 UI 变更，至少在 **390×844（手机竖屏）** 与 **800×900（窄桌面全屏）** 两档截图走查
 - 本地预览：`npm run build` → `node scripts/serve.mjs`（浏览器无扩展环境，key 走 localStorage 回退）→ DevTools 设备模拟
+
+## 4. 内部滚动条皮肤（v0.6.25 定稿）
+
+> 背景：原生滚动条（Windows 15px 灰槽 + 上下箭头）在暗色卡片上非常扎眼——经济收益页一张屏里同时露出账本竖条、账本横条、侧栏竖条三条灰带。改为全站一套皮肤，不再逐页写。
+
+- **唯一来源**：`entrypoints/popup/style/scrollbar.css`（`index.css` 里紧跟 `base.css` 引入）。颜色与槽宽只从 tokens 取：`--c-sb-size` / `--c-sb-thumb` / `--c-sb-thumb-hover` / `--c-sb-thumb-active`，页面 CSS 一律不再自带滚动条样式
+- **视觉**：10px 槽、透明轨道（露出卡片/行底色）、滑块圆角内缩 2px 悬浮、悬停与拖动提亮；**无箭头按钮**、corner 透明
+- **只走 `::-webkit-scrollbar`**：扩展只发 `chrome-mv3`（Chrome / Edge / 手机端 Chromium fork 全覆盖）。**禁止同时写 `scrollbar-width` / `scrollbar-color`**——Chromium 一旦看到标准属性就整段忽略 `::-webkit-scrollbar` 规则，槽退回 15px 原生（v0.6.25 实测踩过）
+- **不改布局**：皮肤只改槽的绘制，容器可用宽只是少 10px（`.tbl-wrap` 仍按定宽契约横滚），不参与列宽计算
+- 任何 `overflow: auto/scroll` 容器自动获得，无需额外 class；新增页面不必也不应再写滚动条样式

@@ -16,8 +16,11 @@ const notes = getDomain('employee-notes')!;
 const finRow = (date: string, income: number) => ({ date, ts: 0, source: 'collect', raw: { dailyIncome: income } });
 
 describe('备份域注册表', () => {
-  it('5 个域 id 与 store/keyPath 冻结映射（需求 §3）', () => {
-    expect(BACKUP_DOMAINS.map((d) => d.id)).toEqual(['company-finance', 'employee-snapshots', 'employee-notes', 'faction-targets', 'settings']);
+  it('11 个域 id 与 store/keyPath 冻结映射（需求 §3；v0.5.8 增训练快照域，v0.6 增经济收益四域，v0.7 增行业周快照域）', () => {
+    expect(BACKUP_DOMAINS.map((d) => d.id)).toEqual([
+      'company-finance', 'employee-snapshots', 'employee-notes', 'industry-weekly', 'faction-targets', 'training-snapshots',
+      'economy-logs', 'economy-snapshots', 'economy-manual', 'economy-config', 'settings',
+    ]);
     expect(finance.store).toBe('finance_daily');
     expect(snapshots.store).toBe('snapshots');
     expect(notes.store).toBe('employee_notes');
@@ -26,6 +29,19 @@ describe('备份域注册表', () => {
     expect(finance.dateKey).toBeDefined();
     expect(notes.dateKey).toBeUndefined();   // 无日期键 → 单文件域
     expect(getDomain('faction-targets')!.store).toBe('faction_targets');  // v3：帮派战目标快照（单文件域）
+    const training = getDomain('training-snapshots')!;                    // v4：训练规划每日快照（按年分片）
+    expect(training.store).toBe('training_daily');
+    expect(training.keyPath).toBe('date');
+    expect(training.dateKey).toBeDefined();
+    // 经济收益（docs/经济收益/需求文档.md §11）：日志按年分片，快照按日期，手动项/配置单文件
+    expect(getDomain('economy-logs')!.dateKey?.({ ts: 1_700_000_000 })).toBe('2023');
+    expect(getDomain('economy-snapshots')!.dateKey?.({ date: '2026-11-30' })).toBe('2026-11-30');
+    expect(getDomain('economy-manual')!.dateKey).toBeUndefined();
+    // 行业周快照（docs/行业分析/技术文档.md §11）：按 week 年份分片，只备份不可再生的周聚合
+    const industry = getDomain('industry-weekly')!;
+    expect(industry.store).toBe('industry_week');
+    expect(industry.keyPath).toBe('key');
+    expect(industry.dateKey?.({ week: '2026-11-30' })).toBe('2026-11-30');
   });
 
   it('settings 行过滤：backup.* 与敏感键剔除，普通设置保留', () => {

@@ -2,14 +2,21 @@
 // v1 表：settings / snapshots / xan_cache / positions_cache / employee_notes
 // v2 表：finance_daily（经营数据模块，每日一条，keyPath date；需求 docs/经营数据/需求文档.md §3）
 // v3 表：faction_targets（帮派战目标看板，每帮派一条快照，keyPath factionId；需求 docs/帮派战目标看板/需求文档.md）
+// v4 表：training_daily（训练规划每日快照，keyPath date；需求 docs/训练规划/需求文档.md §7）
+// v5 表：econ_log / econ_snapshot / econ_manual / econ_config（经济收益模块；需求 docs/经济收益/需求文档.md §11）
+// v6：econ_log 增加 ts 索引（区间报表按时间扫，跨年 10 万行时不必全表读）
+// v7：新增 cache 表（公共缓存 L2，规范 docs/common/公共缓存模块.md）；同时清掉旧版塞在 settings 里的缓存键
+// v8：新增行业分析四表（industry_company / industry_prev / industry_week / industry_meta，均带 by_type 索引）；
+//     同时给 DB 补一个通用 getAllByIndex（此前只有 getAll，取"某类型全部行"无路可走）
 // （旧版还建过 employee_history，从未被读写——新装库不再创建；已有库中的残留 store 由 clearAll 动态遍历清理）
 
-export type StoreName = 'settings' | 'snapshots' | 'xan_cache' | 'positions_cache' | 'employee_notes' | 'finance_daily' | 'faction_targets';
+export type StoreName = 'settings' | 'snapshots' | 'xan_cache' | 'positions_cache' | 'employee_notes' | 'finance_daily' | 'faction_targets' | 'training_daily' | 'econ_log' | 'econ_snapshot' | 'econ_manual' | 'econ_config' | 'cache'
+  | 'industry_company' | 'industry_prev' | 'industry_week' | 'industry_meta';
 
 export const DB = {
   db: null as IDBDatabase | null,
   NAME: 'torn-company-helper',
-  VERSION: 3,
+  VERSION: 8,
 
   init(): Promise<IDBDatabase> {
     if (this.db) return Promise.resolve(this.db);
@@ -30,14 +37,61 @@ export const DB = {
         if (!db.objectStoreNames.contains('faction_targets')) {
           db.createObjectStore('faction_targets', { keyPath: 'factionId' }); // {factionId, factionName, tag, membersScannedAt, ffScannedAt, members}
         }
+        if (!db.objectStoreNames.contains('training_daily')) {
+          db.createObjectStore('training_daily', { keyPath: 'date' });      // {date, ts, strength, defense, speed, dexterity, happyCur, happyMax, energyMax, xantaken, donator, gymId}
+        }
         if (!db.objectStoreNames.contains('xan_cache')) {
           db.createObjectStore('xan_cache', { keyPath: 'player_id' });      // {player_id, ts, xantaken, age, perDay}
         }
         if (!db.objectStoreNames.contains('positions_cache')) {
           db.createObjectStore('positions_cache', { keyPath: 'type_id' });  // {type_id, ts, positions}
         }
+        if (!db.objectStoreNames.contains('econ_log')) {
+          db.createObjectStore('econ_log', { keyPath: 'id' });             // {id, ts, title, category, data, params} 原始日志行
+        }
+        if (!db.objectStoreNames.contains('econ_snapshot')) {
+          db.createObjectStore('econ_snapshot', { keyPath: 'date' });      // {date, ts, money?, networth?, personalstats?}
+        }
+        if (!db.objectStoreNames.contains('econ_manual')) {
+          db.createObjectStore('econ_manual', { keyPath: 'id' });          // {id, type, label, principal?, rate?, ...}
+        }
+        if (!db.objectStoreNames.contains('econ_config')) {
+          db.createObjectStore('econ_config', { keyPath: 'id' });          // {id:'main', ...EconConfig}
+        }
+        // v6：日志按 ts 建索引（存量库同步补建）
+        if (db.objectStoreNames.contains('econ_log')) {
+          const logStore = req.transaction!.objectStore('econ_log');
+          if (!logStore.indexNames.contains('ts')) logStore.createIndex('ts', 'ts');
+        }
         if (!db.objectStoreNames.contains('employee_notes')) {
           db.createObjectStore('employee_notes', { keyPath: 'player_id' }); // {player_id, text, updated}
+        }
+        // v7：公共缓存 L2（{key, value, ts, exp}；exp 索引供 sweep 清扫）
+        // v8：行业分析（需求 docs/行业分析/需求文档.md §4）
+        if (!db.objectStoreNames.contains('industry_company')) {
+          const s = db.createObjectStore('industry_company', { keyPath: 'key' });   // key = `${typeId}:${companyId}`
+          s.createIndex('by_type', 'typeId');
+        }
+        if (!db.objectStoreNames.contains('industry_prev')) {
+          const s = db.createObjectStore('industry_prev', { keyPath: 'key' });
+          s.createIndex('by_type', 'typeId');
+        }
+        if (!db.objectStoreNames.contains('industry_week')) {
+          const s = db.createObjectStore('industry_week', { keyPath: 'key' });      // key = `${typeId}:${week}`
+          s.createIndex('by_type', 'typeId');
+        }
+        if (!db.objectStoreNames.contains('industry_meta')) {
+          db.createObjectStore('industry_meta', { keyPath: 'typeId' });
+        }
+        if (!db.objectStoreNames.contains('cache')) {
+          const cacheStore = db.createObjectStore('cache', { keyPath: 'key' });
+          cacheStore.createIndex('exp', 'exp');
+        }
+        // v7 迁移：旧版把缓存写在 settings（prices:cache / econ:items / econ:quotes），还进过备份域；
+        // 缓存可再生，直接删掉不迁移，避免陈旧报价残留
+        if (db.objectStoreNames.contains('settings')) {
+          const settings = req.transaction!.objectStore('settings');
+          for (const legacy of ['prices:cache', 'econ:items', 'econ:quotes']) settings.delete(legacy);
         }
       };
       req.onsuccess = (e) => { this.db = (e.target as IDBOpenDBRequest).result; resolve(this.db); };
@@ -64,6 +118,18 @@ export const DB = {
     return this._wrap<T>(this._tx(storeName, 'readonly').get(key) as IDBRequest<T>);
   },
 
+  /** 批量按主键取（公共缓存 getMany 用：一个 readonly 事务里并发 get，避免 N 次事务开销） */
+  async getMany<T = unknown>(storeName: StoreName, keys: IDBValidKey[]): Promise<Map<IDBValidKey, T>> {
+    const out = new Map<IDBValidKey, T>();
+    if (!keys.length) return out;
+    const os = this._tx(storeName, 'readonly');
+    await Promise.all(keys.map(async (k) => {
+      const v = await this._wrap<T | undefined>(os.get(k) as IDBRequest<T | undefined>);
+      if (v !== undefined) out.set(k, v);
+    }));
+    return out;
+  },
+
   async getAll<T = unknown>(storeName: StoreName): Promise<T[]> {
     return this._wrap<T[]>(this._tx(storeName, 'readonly').getAll() as IDBRequest<T[]>);
   },
@@ -71,6 +137,12 @@ export const DB = {
   /** 按主键删除（v3 新增：帮派战看板单帮派清缓存用） */
   async remove(storeName: StoreName, key: IDBValidKey): Promise<undefined> {
     return this._wrap(this._tx(storeName, 'readwrite').delete(key));
+  },
+
+  /** 按二级索引取一组行（行业分析用 by_type；不存在索引名时由 IDB 抛错） */
+  async getAllByIndex<T = unknown>(storeName: StoreName, indexName: string, query: IDBValidKey | IDBKeyRange): Promise<T[]> {
+    const req = this._tx(storeName, 'readonly').index(indexName).getAll(query);
+    return this._wrap<T[]>(req as IDBRequest<T[]>);
   },
 
   async getAllKeys(storeName: StoreName): Promise<IDBValidKey[]> {

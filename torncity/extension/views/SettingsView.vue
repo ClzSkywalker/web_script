@@ -3,16 +3,19 @@
     <div class="page-section card">
       <div class="panel-title">API Key（矿业公司 Director 的 Limited Access key）</div>
       <div class="form-row">
-        <input v-model="st.keyInput" class="in" type="text" autocomplete="off" spellcheck="false" style="flex:1"
+        <input v-model="st.keyInput" class="in" :type="showMainKey ? 'text' : 'password'" autocomplete="off" spellcheck="false" style="flex:1"
           placeholder="粘贴 key，仅保存在本机，只发送至 api.torn.com"
           @keydown.enter="st.validateKey(true)">
+        <button class="btn" :title="showMainKey ? '隐藏密钥' : '显示完整密钥（核对用）'" @click="showMainKey = !showMainKey">
+          {{ showMainKey ? '隐藏' : '显示' }}
+        </button>
         <button class="btn btn-pri" :disabled="st.validating" @click="st.validateKey(true)">
           {{ st.validating ? '校验中…' : '保存并校验' }}
         </button>
       </div>
       <div class="dim" style="font-size:12px">
         需要 <b>Director</b> 账号的 <b>Limited Access</b> key；员工完整效能数据（工作属性/效能分量）仅对 Director 返回。
-        key 只存于本机 chrome.storage.local，只发送至 api.torn.com。
+        key 只存于本机 chrome.storage.local，只发送至 api.torn.com。默认掩码显示——录屏 / 共享屏幕时不要点「显示」。
       </div>
       <div style="margin-top:8px">
         <div v-if="!st.keyInfo" class="dim">尚未校验</div>
@@ -26,11 +29,30 @@
     </div>
 
     <div class="page-section card">
+      <div class="panel-title">经济收益 · 日志权限自检</div>
+      <div class="dim" style="font-size:12px;line-height:1.8">
+        经济收益靠官方事件日志记账，而 <b>user → log 是 Full Access 级选择</b>：Limited key 永远读不到。
+        本模块与主 key 共用同一把（Full Access），不需要单独配置。点下面按钮会实测拉一条日志。
+      </div>
+      <div class="toolbar" style="margin-top:8px">
+        <button class="btn" :disabled="st.logChecking" @click="st.checkEconomyLog()">
+          {{ st.logChecking ? '校验中…' : '校验日志权限' }}
+        </button>
+        <span v-if="st.logAccess" :class="st.logAccess.ok ? 'c-green' : 'c-red'" style="font-size:12px">
+          {{ st.logAccess.ok ? '✓ ' : '✗ ' }}{{ st.logAccess.text }}
+        </span>
+      </div>
+    </div>
+
+    <div class="page-section card">
       <div class="panel-title">FF Scouter Key（帮派战目标看板 · 阅兵数据源）</div>
       <div class="form-row">
-        <input v-model="st.ffKeyInput" class="in" type="text" autocomplete="off" spellcheck="false" style="flex:1"
+        <input v-model="st.ffKeyInput" class="in" :type="showFfKey ? 'text' : 'password'" autocomplete="off" spellcheck="false" style="flex:1"
           placeholder="留空 = 复用上方主 key；若 ffscouter 注册的是另一把 key，请填那把"
           @keydown.enter="st.validateFFKey()">
+        <button class="btn" :title="showFfKey ? '隐藏密钥' : '显示完整密钥（核对用）'" @click="showFfKey = !showFfKey">
+          {{ showFfKey ? '隐藏' : '显示' }}
+        </button>
         <button class="btn btn-pri" :disabled="st.ffValidating" @click="st.validateFFKey()">
           {{ st.ffValidating ? '校验中…' : (st.ffHasCustomKey ? '更新并校验' : '保存并校验') }}
         </button>
@@ -39,7 +61,8 @@
         ffscouter 的 key 不是专门签发的 key，而是<b>已注册到 ffscouter.com 的那把 Torn API key</b>：
         到 <a href="https://ffscouter.com/" target="_blank" rel="noopener">ffscouter.com</a> 用你的 Torn key 注册即可。
         不确定用的是哪把时，Torn「偏好 → API」页的历史记录里找 <b>FFScouter3</b> 那条。
-        该 key 仅存本机，只发送至 ffscouter.com（与主 key 互相独立，可随时清除回退主 key）。
+        该 key 仅存本机；首次阅兵/校验时会请求 ffscouter.com 的访问权限，授权后 key 以<b>查询参数</b>形式
+        随请求发送给该服务（其官方客户端同款用法）。与主 key 互相独立，可随时清除回退主 key。
       </div>
       <div style="margin-top:8px">
         <div v-if="!st.ffInfo" class="dim">
@@ -56,6 +79,20 @@
           </div>
         </template>
       </div>
+    </div>
+
+    <div class="page-section card">
+      <div class="panel-title">原生私聊调起（帮派战看板）</div>
+      <div class="dim" style="font-size:12px;line-height:1.8">
+        <b>关闭（默认）</b>：看板点「私聊」= 新标签打开对方资料页并复制用户名，你自己点 Start chat——扩展不碰 torn.com 页面。
+        <br><b>开启后</b>：扩展会遍历 Torn 聊天应用的 React fiber 直接调用其内部 <code>openDm</code> 动作，兜底还会合成 input 事件
+        驱动 People 面板搜索，自动弹出原生聊天窗（仅你逐个手点触发一次，不批量、不自动发消息、零网络请求）。
+        <br><b class="c-red">这段交互属于 Torn《SCRIPTING ABUSE》禁止的「驱动站点交互」范畴，被判定时风险落在账号上，由你承担。</b>
+      </div>
+      <label style="display:flex;align-items:center;gap:6px;margin-top:8px;cursor:pointer">
+        <input type="checkbox" :checked="st.dmBridge" @change="onDmBridge">
+        我了解上述风险，开启原生私聊调起
+      </label>
     </div>
 
     <div class="page-section card">
@@ -127,7 +164,8 @@
       </div>
       <div class="form-row">
         <label style="width:88px">应用密码</label>
-        <input v-model="bk.wdPass" class="in" type="text" style="flex:1" placeholder="建议使用网盘提供的应用密码，而非主密码" autocomplete="off" spellcheck="false">
+        <input v-model="bk.wdPass" class="in" :type="showWdPass ? 'text' : 'password'" style="flex:1" placeholder="建议使用网盘提供的应用密码，而非主密码" autocomplete="off" spellcheck="false">
+        <button class="btn" :title="showWdPass ? '隐藏密码' : '显示密码'" @click="showWdPass = !showWdPass">{{ showWdPass ? '隐藏' : '显示' }}</button>
       </div>
       <div class="form-row">
         <label style="width:88px">远端目录</label>
@@ -156,6 +194,14 @@
     </div>
 
     <div class="page-section card">
+      <div class="panel-title">行业分析数据</div>
+      <div class="dim" style="font-size:12px;margin-bottom:8px">
+        清空行业名录快照与周聚合（4 张表）。清空后下次同步会重建名录；<b>周历史若已备份</b>可从本地备份或云端恢复。
+      </div>
+      <button class="btn" :disabled="ind.loading" @click="showIndWipe = true">清除行业数据</button>
+    </div>
+
+    <div class="page-section card">
       <div class="panel-title">合规声明</div>
       <div class="dim" style="font-size:12px;line-height:1.8">
         本工具仅通过 Torn 官方 API（api.torn.com）只读获取数据，串行限速 670ms（≈90 次/分，低于官方 100 次/分）。<br>
@@ -163,6 +209,15 @@
         不代替玩家执行任何游戏内操作：不自动攻击、不批量私信；私聊按钮仅在你手动逐个点击时调起原生聊天窗。岗位分配建议仅供参考，请在游戏内自行调整。
       </div>
     </div>
+
+    <AppModal :open="showIndWipe" @close="showIndWipe = false">
+      <div class="panel-title">确认清除行业数据？</div>
+      <div class="dim" style="margin-bottom:10px">将删除：行业名录快照（当前/上一份）、周聚合历史、同步元信息。周历史不可再生，请确认已备份。</div>
+      <div style="display:flex;gap:8px;justify-content:flex-end">
+        <button class="btn" @click="showIndWipe = false">取消</button>
+        <button class="btn btn-danger" @click="onWipeIndustry">确认清除</button>
+      </div>
+    </AppModal>
 
     <AppModal :open="showWipe" @close="showWipe = false">
       <div class="panel-title">确认清除全部本地数据？</div>
@@ -196,13 +251,26 @@
 import { onMounted, ref } from 'vue';
 import { useSettingsStore } from '../lib/stores/settings';
 import { useBackupStore, fmtTs } from '../lib/stores/backup';
+import { useIndustryStore } from '../lib/stores/industry';
 import { type FileImportResult } from '../lib/core/backup/io';
 import { toast } from '../components/toast';
 import AppModal from '../components/AppModal.vue';
 
 const st = useSettingsStore();
 const bk = useBackupStore();
+const ind = useIndustryStore();
+const showIndWipe = ref(false);
+
+async function onWipeIndustry(): Promise<void> {
+  await ind.clearAll();
+  showIndWipe.value = false;
+  toast('已清除行业数据');
+}
 const showWipe = ref(false);
+// 密钥/密码默认掩码：录屏、共享屏幕、远程协助时不该整串露在界面上
+const showMainKey = ref(false);
+const showFfKey = ref(false);
+const showWdPass = ref(false);
 
 const folderInput = ref<HTMLInputElement | null>(null);
 const filesInput = ref<HTMLInputElement | null>(null);
@@ -233,6 +301,8 @@ async function onPick(e: Event) {
   if (!files.length) return;
   report.value = await bk.restore(files, overwriteMode.value ? 'overwrite' : 'merge');
 }
+
+function onDmBridge(e: Event) { void st.setDmBridge((e.target as HTMLInputElement).checked); }
 
 async function onWebdavSave() {
   await bk.saveWebdav();

@@ -1,0 +1,3413 @@
+{
+ "window": {
+  "days": 400,
+  "pages": 900,
+  "total": 89916,
+  "classes": 279,
+  "capturedAt": "2026-11-30"
+ },
+ "classes": [
+  {
+   "id": 8340,
+   "cat": "Casino",
+   "title": "Casino lottery bet",
+   "count": 17270,
+   "data": {
+    "lottery": "Daily Dime",
+    "cost": 100
+   }
+  },
+  {
+   "id": 9010,
+   "cat": "Crimes",
+   "title": "Crime success",
+   "count": 10764,
+   "data": {
+    "crime_action": "brute forcing a password",
+    "outcome": 14940,
+    "nerve": 7,
+    "unique": ""
+   }
+  },
+  {
+   "id": 2030,
+   "cat": "Item use",
+   "title": "Item use alcohol",
+   "count": 8762,
+   "data": {
+    "item": 180,
+    "faction": 0,
+    "nerve_increased": 2
+   }
+  },
+  {
+   "id": 5300,
+   "cat": "Gym",
+   "title": "Gym train strength",
+   "count": 5376,
+   "data": {
+    "trains": 3,
+    "energy_used": 75,
+    "strength_before": "269183145.92884",
+    "strength_after": 269389813.2408075,
+    "strength_increased": 206667.31196746803,
+    "happy_used": 38,
+    "gym": 26
+   }
+  },
+  {
+   "id": 9015,
+   "cat": "Crimes",
+   "title": "Crime success money gain (new)",
+   "count": 4941,
+   "data": {
+    "crime_action": "cracking a password",
+    "outcome": 15115,
+    "nerve": 5,
+    "money_gained": 199600,
+    "unique": ""
+   }
+  },
+  {
+   "id": 9020,
+   "cat": "Crimes",
+   "title": "Crime success item gain (new)",
+   "count": 4723,
+   "data": {
+    "crime_action": "burgling a printing works",
+    "outcome": 10404,
+    "nerve": 6,
+    "items_gained": {
+     "1228": 10,
+     "1347": 6
+    },
+    "unique": ""
+   }
+  },
+  {
+   "id": 5302,
+   "cat": "Gym",
+   "title": "Gym train speed",
+   "count": 4543,
+   "data": {
+    "trains": 4,
+    "energy_used": 100,
+    "speed_before": "270894660.32027",
+    "speed_after": 271189287.04092336,
+    "speed_increased": 294626.720653367,
+    "happy_used": 60,
+    "gym": 26
+   }
+  },
+  {
+   "id": 1225,
+   "cat": "Bazaars",
+   "title": "Bazaar buy",
+   "count": 2432,
+   "data": {
+    "seller": 3163914,
+    "items": [
+     {
+      "id": 1318,
+      "uid": null,
+      "qty": 4
+     }
+    ],
+    "cost_each": 674,
+    "cost_total": 2696
+   }
+  },
+  {
+   "id": 2080,
+   "cat": "Item use",
+   "title": "Item use small first aid kit",
+   "count": 2208,
+   "data": {
+    "item": 68,
+    "faction": 9356,
+    "life_increased": 171,
+    "hospital_time_decreased": 173
+   }
+  },
+  {
+   "id": 9361,
+   "cat": "Crimes",
+   "title": "Crime use items for arson",
+   "count": 2029,
+   "data": {
+    "items_used": {
+     "1219": 1
+    }
+   }
+  },
+  {
+   "id": 9360,
+   "cat": "Crimes",
+   "title": "Crime arson inquire",
+   "count": 1629,
+   "data": {
+    "target": "Gas Station (Blown to High Heaven)"
+   }
+  },
+  {
+   "id": 4210,
+   "cat": "Shops",
+   "title": "Item shop sell",
+   "count": 1450,
+   "data": {
+    "item": 1486,
+    "quantity": 16,
+    "value_each": 98000,
+    "total_value": 1568000,
+    "area": "to Jewelry Store"
+   }
+  },
+  {
+   "id": 4442,
+   "cat": "Trades",
+   "title": "Trade money add",
+   "count": 1394,
+   "data": {
+    "user": 4001525,
+    "trade_id": "[<a href = \"/trade.php#step=view&ID=14021261\"target = \"_self\">view</a>]",
+    "parsed_trade_id": 14021261,
+    "money": 1345083,
+    "total": 1345083
+   }
+  },
+  {
+   "id": 8150,
+   "cat": "Attacking",
+   "title": "Attack leave",
+   "count": 1287,
+   "data": {
+    "defender": 2969916,
+    "anonymous": 0,
+    "energy_used": 25,
+    "attackers": 1,
+    "chain": 1,
+    "log": "[<a href = \"/page.php?sid=attackLog&ID=2c8cb6a3503d523257d0d9e9e3e1ef48\"target = \"_self\">view</a>]"
+   }
+  },
+  {
+   "id": 6000,
+   "cat": "Travel",
+   "title": "Travel depart",
+   "count": 1263,
+   "data": {
+    "origin": 1,
+    "destination": 3,
+    "travel_method": "personal",
+    "duration": 5220
+   }
+  },
+  {
+   "id": 9050,
+   "cat": "Crimes",
+   "title": "Crime success bootlegging copy DVDs",
+   "count": 1095,
+   "data": {
+    "crime_action": "copying DVDs",
+    "outcome": 11774,
+    "nerve": 2,
+    "dvds": 20,
+    "dvdtype": 8,
+    "unique": ""
+   }
+  },
+  {
+   "id": 4443,
+   "cat": "Trades",
+   "title": "Trade money remove",
+   "count": 1086,
+   "data": {
+    "user": 4001525,
+    "trade_id": "[<a href = \"/trade.php#step=view&ID=13982978\"target = \"_self\">view</a>]",
+    "parsed_trade_id": 13982978,
+    "money": 2000000,
+    "total": 3895904
+   }
+  },
+  {
+   "id": 9150,
+   "cat": "Crimes",
+   "title": "Crime fail (new)",
+   "count": 1079,
+   "data": {
+    "crime_action": "burgling a printing works",
+    "outcome": 10440,
+    "nerve": 6
+   }
+  },
+  {
+   "id": 5400,
+   "cat": "Hospital",
+   "title": "Hospital",
+   "count": 975,
+   "data": {
+    "time": 2349,
+    "reason": "Mugged by someone"
+   }
+  },
+  {
+   "id": 1222,
+   "cat": "Bazaars",
+   "title": "Bazaar add",
+   "count": 810,
+   "data": {
+    "items": [
+     {
+      "id": 1487,
+      "uid": null,
+      "qty": 2
+     }
+    ],
+    "price": 664999
+   }
+  },
+  {
+   "id": 2290,
+   "cat": "Drugs",
+   "title": "Item use xanax",
+   "count": 741,
+   "data": {
+    "item": 206,
+    "faction": 0
+   }
+  },
+  {
+   "id": 1226,
+   "cat": "Bazaars",
+   "title": "Bazaar sell",
+   "count": 727,
+   "data": {
+    "buyer": 1758021,
+    "items": [
+     {
+      "id": 94,
+      "uid": 0,
+      "qty": 1
+     }
+    ],
+    "cost_each": 77255,
+    "cost_total": 77255
+   }
+  },
+  {
+   "id": 2100,
+   "cat": "Item use",
+   "title": "Item use blood bag",
+   "count": 707,
+   "data": {
+    "item": 739,
+    "faction": 0,
+    "life_increased": 1316,
+    "hospital_time_decreased": 2214
+   }
+  },
+  {
+   "id": 9005,
+   "cat": "Crimes",
+   "title": "Crime skill level up",
+   "count": 701,
+   "data": {
+    "crime": "forgery",
+    "skill_level": 14
+   }
+  },
+  {
+   "id": 4201,
+   "cat": "Travel",
+   "title": "Item abroad buy",
+   "count": 700,
+   "data": {
+    "item": 1486,
+    "quantity": 27,
+    "cost_each": 65576,
+    "cost_total": 1770552,
+    "area": 3
+   }
+  },
+  {
+   "id": 6003,
+   "cat": "Travel",
+   "title": "Travel arrive",
+   "count": 676,
+   "data": {
+    "destination": 1
+   }
+  },
+  {
+   "id": 8151,
+   "cat": "Attacking",
+   "title": "Attack leave receive",
+   "count": 608,
+   "data": {
+    "attacker": 2744382,
+    "anonymous": 0,
+    "attackers": 1,
+    "hospital_time_increased": 1234,
+    "log": "[<a href = \"/page.php?sid=attackLog&ID=57b97c52d815266890427d14544366d6\"target = \"_self\">view</a>]"
+   }
+  },
+  {
+   "id": 8370,
+   "cat": "Casino",
+   "title": "Casino spin the wheel start",
+   "count": 524,
+   "data": {
+    "wheel": "the Wheel of Mediocrity",
+    "cost": 50000
+   }
+  },
+  {
+   "id": 9356,
+   "cat": "Crimes",
+   "title": "Crime scamming read email",
+   "count": 413,
+   "data": {
+    "target": "a professional female",
+    "method": "Tax Scam"
+   }
+  },
+  {
+   "id": 9060,
+   "cat": "Crimes",
+   "title": "Crime success burglary scout target",
+   "count": 354,
+   "data": {
+    "crime_action": "scouting for an industrial burglary target",
+    "outcome": 7183,
+    "nerve": 3,
+    "target": "Printing Works",
+    "unique": ""
+   }
+  },
+  {
+   "id": 2070,
+   "cat": "Item use",
+   "title": "Item use first aid kit",
+   "count": 308,
+   "data": {
+    "item": 67,
+    "faction": 9356,
+    "life_increased": 424,
+    "hospital_time_decreased": 1317
+   }
+  },
+  {
+   "id": 9304,
+   "cat": "Crimes",
+   "title": "Crime use items for disposal",
+   "count": 300,
+   "data": {
+    "items_used": {
+     "172": 1
+    }
+   }
+  },
+  {
+   "id": 8715,
+   "cat": "Racing",
+   "title": "Racing join official race",
+   "count": 270,
+   "data": {
+    "car": 511,
+    "race_id": 21408748,
+    "track": 11
+   }
+  },
+  {
+   "id": 8731,
+   "cat": "Racing",
+   "title": "Racing finish official race",
+   "count": 264,
+   "data": {
+    "car": 511,
+    "race_id": 21408748,
+    "track": 11,
+    "position": "6th",
+    "racing_points": "0 racing points",
+    "racing_skill": "and gained 0.0076 racing skill"
+   }
+  },
+  {
+   "id": 2536,
+   "cat": "Halloween basket",
+   "title": "Halloween treat receive",
+   "count": 261,
+   "data": {
+    "treats": 2,
+    "type": "(Trick or Treat)"
+   }
+  },
+  {
+   "id": 8155,
+   "cat": "Attacking",
+   "title": "Attack mug",
+   "count": 246,
+   "data": {
+    "defender": 475603,
+    "anonymous": 0,
+    "energy_used": 25,
+    "money_mugged": 5128,
+    "attackers": 1,
+    "chain": 267,
+    "log": "[<a href = \"/page.php?sid=attackLog&ID=14172a6a3c6b5a8cd2426699ffd6e41d\"target = \"_self\">view</a>]"
+   }
+  },
+  {
+   "id": 4400,
+   "cat": "Trades",
+   "title": "Trade initiate outgoing",
+   "count": 226,
+   "data": {
+    "user": 4001525,
+    "trade_id": "[<a href = \"/trade.php#step=view&ID=14021261\"target = \"_self\">view</a>]",
+    "parsed_trade_id": 14021261,
+    "description": "gt"
+   }
+  },
+  {
+   "id": 2340,
+   "cat": "Item use",
+   "title": "Item use empty blood bag",
+   "count": 219,
+   "data": {
+    "item": 731,
+    "faction": 9356,
+    "blood_bag": 732,
+    "life_decreased": 657,
+    "armory_deposit": 0
+   }
+  },
+  {
+   "id": 4200,
+   "cat": "Shops",
+   "title": "Item shop buy",
+   "count": 208,
+   "data": {
+    "item": 186,
+    "quantity": 100,
+    "cost_each": 25,
+    "cost_total": 2500,
+    "area": 103
+   }
+  },
+  {
+   "id": 4900,
+   "cat": "Points building",
+   "title": "Points energy refill use",
+   "count": 198,
+   "data": {
+    "points_used": 30,
+    "energy_increased": 150,
+    "faction": " "
+   }
+  },
+  {
+   "id": 6221,
+   "cat": "Company",
+   "title": "Company employee pay",
+   "count": 191,
+   "data": {
+    "pay": 1000000,
+    "job_points": 7,
+    "working_stats_received": "0,41,21",
+    "company": 111410
+   }
+  },
+  {
+   "id": 9305,
+   "cat": "Crimes",
+   "title": "Crime item add component",
+   "count": 181,
+   "data": {
+    "items_added": 1306
+   }
+  },
+  {
+   "id": 4700,
+   "cat": "Equipping",
+   "title": "Items equip",
+   "count": 173,
+   "data": {
+    "item": [
+     {
+      "id": 242,
+      "uid": 19887890688,
+      "qty": 1
+     }
+    ]
+   }
+  },
+  {
+   "id": 4710,
+   "cat": "Equipping",
+   "title": "Items unequip",
+   "count": 166,
+   "data": {
+    "item": [
+     {
+      "id": 278,
+      "uid": 21625850718,
+      "qty": 1
+     }
+    ],
+    "weapon_id": null
+   }
+  },
+  {
+   "id": 4410,
+   "cat": "Trades",
+   "title": "Trade cancel outgoing",
+   "count": 133,
+   "data": {
+    "user": 4001525,
+    "trade_id": 14021261,
+    "parsed_trade_id": 14021261
+   }
+  },
+  {
+   "id": 8374,
+   "cat": "Casino",
+   "title": "Casino spin the wheel win money",
+   "count": 129,
+   "data": {
+    "wheel": "the Wheel of Lame",
+    "money": 500
+   }
+  },
+  {
+   "id": 6726,
+   "cat": "Faction",
+   "title": "Faction deposit money",
+   "count": 127,
+   "data": {
+    "faction": 9356,
+    "money_deposited": 3800000
+   }
+  },
+  {
+   "id": 9070,
+   "cat": "Crimes",
+   "title": "Crime success scamming farm emails",
+   "count": 124,
+   "data": {
+    "crime_action": "farming email addresses",
+    "outcome": 16242,
+    "nerve": 8,
+    "farming_details": 134,
+    "unique": ""
+   }
+  },
+  {
+   "id": 9306,
+   "cat": "Crimes",
+   "title": "Crime item remove component",
+   "count": 116,
+   "data": {
+    "items_removed": 1304
+   }
+  },
+  {
+   "id": 8377,
+   "cat": "Casino",
+   "title": "Casino spin the wheel win item",
+   "count": 110,
+   "data": {
+    "wheel": "the Wheel of Mediocrity",
+    "item": 233
+   }
+  },
+  {
+   "id": 8711,
+   "cat": "Racing",
+   "title": "Racing join custom race",
+   "count": 102,
+   "data": {
+    "car": 511,
+    "race_id": 21409342,
+    "track": 10,
+    "race_name": "1hr Start - Docks",
+    "passworded": ""
+   }
+  },
+  {
+   "id": 8730,
+   "cat": "Racing",
+   "title": "Racing finish custom race",
+   "count": 101,
+   "data": {
+    "car": 511,
+    "race_id": 21409342,
+    "track": 10,
+    "race_name": "1hr Start - Docks",
+    "passworded": "",
+    "position": "91st",
+    "racing_skill": "and gained 0.0779 racing skill"
+   }
+  },
+  {
+   "id": 9302,
+   "cat": "Crimes",
+   "title": "Crime use items for skimming",
+   "count": 97,
+   "data": {
+    "first_item": 1123,
+    "second_item": 1125
+   }
+  },
+  {
+   "id": 1202,
+   "cat": "Bazaars",
+   "title": "Bazaar open / close",
+   "count": 95,
+   "data": {
+    "result": "opened"
+   }
+  },
+  {
+   "id": 5544,
+   "cat": "Stocks",
+   "title": "Stock special withdrawal ready",
+   "count": 95,
+   "data": {
+    "stock": 7
+   }
+  },
+  {
+   "id": 7800,
+   "cat": "Missions",
+   "title": "Missions accept",
+   "count": 93,
+   "data": {
+    "type": "contract",
+    "agent": 3,
+    "mission": 102,
+    "difficulty": "hard"
+   }
+  },
+  {
+   "id": 7815,
+   "cat": "Missions",
+   "title": "Missions complete",
+   "count": 90,
+   "data": {
+    "type": "contract",
+    "agent": 3,
+    "mission": 102,
+    "difficulty": "hard",
+    "money": 26000,
+    "credits": 19
+   }
+  },
+  {
+   "id": 8145,
+   "cat": "Attacking",
+   "title": "Attack assist",
+   "count": 89,
+   "data": {
+    "defender": 4044618,
+    "energy_used": 25,
+    "log": "[<a href = \"/page.php?sid=attackLog&ID=bcbe7df6a3d19906ad8955b5567a67c1\"target = \"_self\">view</a>]"
+   }
+  },
+  {
+   "id": 6770,
+   "cat": "Faction",
+   "title": "Faction organized crimes join",
+   "count": 89,
+   "data": {
+    "faction": 9356,
+    "scenario": "Blast from the Past",
+    "role": "Picklock #2"
+   }
+  },
+  {
+   "id": 6263,
+   "cat": "Company",
+   "title": "Company train send",
+   "count": 85,
+   "data": {
+    "receiver": 2278250,
+    "company": 98594,
+    "working_stats_received": "50,0,25"
+   }
+  },
+  {
+   "id": 6220,
+   "cat": "Job",
+   "title": "Job pay",
+   "count": 83,
+   "data": {
+    "pay": 600,
+    "job_points": 2,
+    "working_stats_received": "17,20,23",
+    "job": "Law"
+   }
+  },
+  {
+   "id": 8100,
+   "cat": "Attacking",
+   "title": "Attack lost",
+   "count": 82,
+   "data": {
+    "defender": 3927271,
+    "energy_used": 25,
+    "hospital_time_increased": 1705,
+    "log": "[<a href = \"/page.php?sid=attackLog&ID=68133b49c086a56fb50e5de3be283f6a\"target = \"_self\">view</a>]"
+   }
+  },
+  {
+   "id": 6264,
+   "cat": "Company",
+   "title": "Company train receive",
+   "count": 81,
+   "data": {
+    "sender": 2625339,
+    "company": 111410,
+    "working_stats_received": ",50,25"
+   }
+  },
+  {
+   "id": 5530,
+   "cat": "Stocks",
+   "title": "Stock special item",
+   "count": 80,
+   "data": {
+    "stock": 7,
+    "item": {
+     "365": 1
+    }
+   }
+  },
+  {
+   "id": 2101,
+   "cat": "Item use",
+   "title": "Item use blood bag wrong type",
+   "count": 79,
+   "data": {
+    "item": 734,
+    "faction": 9356,
+    "hospital_time_increased": 5285
+   }
+  },
+  {
+   "id": 4420,
+   "cat": "Trades",
+   "title": "Trade expire",
+   "count": 78,
+   "data": {
+    "user": 4001525,
+    "trade_id": 13982978,
+    "parsed_trade_id": 13982978
+   }
+  },
+  {
+   "id": 8371,
+   "cat": "Casino",
+   "title": "Casino spin the wheel free spin",
+   "count": 72,
+   "data": {
+    "wheel": "the Wheel of Lame"
+   }
+  },
+  {
+   "id": 5350,
+   "cat": "Jail",
+   "title": "Jail",
+   "count": 72,
+   "data": {
+    "time": 7560,
+    "reason": "Was caught trying to break out <a class=\\'t-blue\\' href=profiles.php?XID=2712139>XXOO</a>."
+   }
+  },
+  {
+   "id": 5010,
+   "cat": "Points market",
+   "title": "Points market buy",
+   "count": 72,
+   "data": {
+    "seller": 3603417,
+    "quantity": 50,
+    "cost_each": 33461,
+    "cost_total": 1673050,
+    "listing_id": 21931289
+   }
+  },
+  {
+   "id": 5360,
+   "cat": "Jail",
+   "title": "Bust success",
+   "count": 71,
+   "data": {
+    "user": 3281616,
+    "nerve_used": 3
+   }
+  },
+  {
+   "id": 6746,
+   "cat": "Faction",
+   "title": "Faction loan item receive",
+   "count": 71,
+   "data": {
+    "sender": 4013687,
+    "faction": 9356,
+    "item": [
+     {
+      "id": 242,
+      "uid": null,
+      "qty": 50
+     }
+    ],
+    "quantity": 50
+   }
+  },
+  {
+   "id": 6745,
+   "cat": "Faction",
+   "title": "Faction loan item send",
+   "count": 71,
+   "data": {
+    "receiver": 4013687,
+    "faction": 9356,
+    "item": [
+     {
+      "id": 242,
+      "uid": null,
+      "qty": 50
+     }
+    ],
+    "quantity": 50
+   }
+  },
+  {
+   "id": 5120,
+   "cat": "Merits",
+   "title": "Medal awarded",
+   "count": 69,
+   "data": {
+    "medal": 201
+   }
+  },
+  {
+   "id": 9027,
+   "cat": "Crimes",
+   "title": "Crime success ammo gain",
+   "count": 66,
+   "data": {
+    "crime_action": "burgling a dockside warehouse",
+    "outcome": 10238,
+    "nerve": 6,
+    "ammo_gained": {
+     "11": {
+      "2": 150
+     }
+    },
+    "unique": ""
+   }
+  },
+  {
+   "id": 7805,
+   "cat": "Missions",
+   "title": "Missions decline",
+   "count": 66,
+   "data": {
+    "type": "contract",
+    "agent": 3,
+    "mission": 43,
+    "difficulty": "hard"
+   }
+  },
+  {
+   "id": 323,
+   "cat": "Preferences",
+   "title": "Revive preference",
+   "count": 66,
+   "data": {
+    "result": "allow friends & faction"
+   }
+  },
+  {
+   "id": 5361,
+   "cat": "Jail",
+   "title": "Bust receive success",
+   "count": 65,
+   "data": {
+    "buster": 1694867
+   }
+  },
+  {
+   "id": 8160,
+   "cat": "Attacking",
+   "title": "Attack hospitalize",
+   "count": 64,
+   "data": {
+    "defender": 1363448,
+    "anonymous": 0,
+    "energy_used": 25,
+    "attackers": 1,
+    "chain": 281,
+    "log": "[<a href = \"/page.php?sid=attackLog&ID=408476cf2d316c8f61aa075edc407cd5\"target = \"_self\">view</a>]"
+   }
+  },
+  {
+   "id": 5110,
+   "cat": "Merits",
+   "title": "Honor awarded",
+   "count": 63,
+   "data": {
+    "honor": 546
+   }
+  },
+  {
+   "id": 8161,
+   "cat": "Attacking",
+   "title": "Attack hospitalize receive",
+   "count": 61,
+   "data": {
+    "attacker": 2241143,
+    "anonymous": 0,
+    "attackers": 1,
+    "hospital_time_increased": 17934,
+    "log": "[<a href = \"/page.php?sid=attackLog&ID=7a7d5c2c2718653f1dc31e33ebf73968\"target = \"_self\">view</a>]"
+   }
+  },
+  {
+   "id": 8846,
+   "cat": "Life",
+   "title": "Life maximum increase",
+   "count": 60,
+   "data": {
+    "maximum_life_before": 4387,
+    "maximum_life_after": 4825
+   }
+  },
+  {
+   "id": 8101,
+   "cat": "Attacking",
+   "title": "Attack lost receive",
+   "count": 59,
+   "data": {
+    "attacker": 4036749,
+    "log": "[<a href = \"/page.php?sid=attackLog&ID=7fd36b7ae65a9de4d99cd92715ac0fe0\"target = \"_self\">view</a>]"
+   }
+  },
+  {
+   "id": 6774,
+   "cat": "Faction",
+   "title": "Faction organized crimes success",
+   "count": 58,
+   "data": {
+    "faction": 9356,
+    "scenario": "Blast from the Past",
+    "replay": 2501573
+   }
+  },
+  {
+   "id": 8372,
+   "cat": "Casino",
+   "title": "Casino spin the wheel lose",
+   "count": 55,
+   "data": {
+    "wheel": "the Wheel of Mediocrity"
+   }
+  },
+  {
+   "id": 6710,
+   "cat": "Bounties",
+   "title": "Bounty claim",
+   "count": 54,
+   "data": {
+    "lister": 0,
+    "anonymous": 1,
+    "target": 1363448,
+    "bounty_reward": 200000
+   }
+  },
+  {
+   "id": 6529,
+   "cat": "Company",
+   "title": "Company special gain defense",
+   "count": 53,
+   "data": {
+    "special_used": 183,
+    "job_points_used": 39,
+    "job_points": 39,
+    "defense_before": "92009.92898618401",
+    "defense_after": 94712.518986184,
+    "defense_increased": 2702.59
+   }
+  },
+  {
+   "id": 8156,
+   "cat": "Attacking",
+   "title": "Attack mug receive",
+   "count": 52,
+   "data": {
+    "attacker": 0,
+    "anonymous": 1,
+    "money_mugged": 208569,
+    "attackers": 1,
+    "hospital_time_increased": 2349,
+    "log": "[<a href = \"/page.php?sid=attackLog&ID=9afc97eee697e0072613d9b8b7b84c82\"target = \"_self\">view</a>]"
+   }
+  },
+  {
+   "id": 6738,
+   "cat": "Faction",
+   "title": "Faction money balance change receive",
+   "count": 52,
+   "data": {
+    "user": 3871292,
+    "faction": 9356,
+    "balance_before": -2918406672,
+    "balance_after": -2797794098
+   }
+  },
+  {
+   "id": 8376,
+   "cat": "Casino",
+   "title": "Casino spin the wheel win casino tokens",
+   "count": 51,
+   "data": {
+    "wheel": "the Wheel of Mediocrity",
+    "casino_tokens_increased": 10
+   }
+  },
+  {
+   "id": 8733,
+   "cat": "Racing",
+   "title": "Racing personal best",
+   "count": 50,
+   "data": {
+    "car": 511,
+    "track": 19,
+    "time": "01:49.99"
+   }
+  },
+  {
+   "id": 9155,
+   "cat": "Crimes",
+   "title": "Crime critical fail jail",
+   "count": 49,
+   "data": {
+    "crime_action": "burgling a shipyard",
+    "outcome": 10184,
+    "nerve": 6,
+    "jail_time_increased": 6301
+   }
+  },
+  {
+   "id": 8375,
+   "cat": "Casino",
+   "title": "Casino spin the wheel win points",
+   "count": 48,
+   "data": {
+    "wheel": "the Wheel of Mediocrity",
+    "points": 5
+   }
+  },
+  {
+   "id": 9006,
+   "cat": "Crimes",
+   "title": "Crime skill level down",
+   "count": 43,
+   "data": {
+    "crime": "forgery",
+    "skill_level": 11
+   }
+  },
+  {
+   "id": 4103,
+   "cat": "Item sending",
+   "title": "Item receive",
+   "count": 43,
+   "data": {
+    "sender": 3947539,
+    "items": [
+     {
+      "id": 206,
+      "uid": 21973716907,
+      "qty": 1
+     }
+    ],
+    "message": "Oi&#65306;&#25105;&#20204;&#26159;&#26368;&#26834;&#30340;&#23567;&#32650;&#65281;"
+   }
+  },
+  {
+   "id": 6736,
+   "cat": "Faction",
+   "title": "Faction give money receive",
+   "count": 41,
+   "data": {
+    "sender": 2807246,
+    "faction": 9356,
+    "money_given": 20000000
+   }
+  },
+  {
+   "id": 8705,
+   "cat": "Racing",
+   "title": "Racing upgrade car",
+   "count": 40,
+   "data": {
+    "car": 511,
+    "upgrade": 77,
+    "racing_points": "8 racing points",
+    "cost": 27000
+   }
+  },
+  {
+   "id": 6005,
+   "cat": "Travel",
+   "title": "Rehab",
+   "count": 37,
+   "data": {
+    "cost": 1800000,
+    "rehab_times": 9,
+    "addiction": 77.68,
+    "happy_increased": 136
+   }
+  },
+  {
+   "id": 5362,
+   "cat": "Jail",
+   "title": "Bust failure",
+   "count": 34,
+   "data": {
+    "user": 2712139,
+    "nerve_used": 3
+   }
+  },
+  {
+   "id": 6700,
+   "cat": "Bounties",
+   "title": "Bounty place",
+   "count": 33,
+   "data": {
+    "target": 216507,
+    "anonymous": null,
+    "quantity": 1,
+    "bounty_reward": 1,
+    "cost": 2,
+    "reason": ""
+   }
+  },
+  {
+   "id": 8373,
+   "cat": "Casino",
+   "title": "Casino spin the wheel hospital",
+   "count": 33,
+   "data": {
+    "wheel": "the Wheel of Lame",
+    "hospital_time_increased": 677
+   }
+  },
+  {
+   "id": 6711,
+   "cat": "Bounties",
+   "title": "Bounty claim lister",
+   "count": 32,
+   "data": {
+    "claimer": 3804502,
+    "anonymous": 0,
+    "target": 216507,
+    "bounty_reward": 1
+   }
+  },
+  {
+   "id": 2040,
+   "cat": "Item use",
+   "title": "Item use energy drink",
+   "count": 32,
+   "data": {
+    "item": 986,
+    "faction": 0,
+    "energy_increased": 15
+   }
+  },
+  {
+   "id": 5200,
+   "cat": "Level up",
+   "title": "Level up",
+   "count": 32,
+   "data": {
+    "level": 61
+   }
+  },
+  {
+   "id": 8842,
+   "cat": "Nerve",
+   "title": "Nerve maximum increase",
+   "count": 32,
+   "data": {
+    "maximum_nerve_before": 75,
+    "maximum_nerve_after": 115
+   }
+  },
+  {
+   "id": 2105,
+   "cat": "Item use",
+   "title": "Item use ipecac syrup",
+   "count": 29,
+   "data": {
+    "item": 1363,
+    "faction": 9356,
+    "hospital_time_increased": 4979
+   }
+  },
+  {
+   "id": 126,
+   "cat": "Authentication",
+   "title": "2FA Email code entry successful",
+   "count": 27,
+   "data": {
+    "ip_address": "hidden"
+   }
+  },
+  {
+   "id": 125,
+   "cat": "Authentication",
+   "title": "2FA Email code sent",
+   "count": 27,
+   "data": {
+    "ip_address": "hidden"
+   }
+  },
+  {
+   "id": 313,
+   "cat": "Preferences",
+   "title": "Authorised device add/remove",
+   "count": 27,
+   "data": {
+    "result": "added",
+    "device_removed": "Computer (Windows & Edge)"
+   }
+  },
+  {
+   "id": 5411,
+   "cat": "Hospital",
+   "title": "Revive receive",
+   "count": 27,
+   "data": {
+    "reviver": 3900377,
+    "life_increased": 1584,
+    "chance": "100.00"
+   }
+  },
+  {
+   "id": 8378,
+   "cat": "Casino",
+   "title": "Casino spin the wheel win property",
+   "count": 26,
+   "data": {
+    "wheel": "the Wheel of Lame",
+    "property": 1
+   }
+  },
+  {
+   "id": 5770,
+   "cat": "Lists",
+   "title": "Recently met list remove",
+   "count": 25,
+   "data": {
+    "user": 4134991
+   }
+  },
+  {
+   "id": 9158,
+   "cat": "Crimes",
+   "title": "Crime critical fail injury",
+   "count": 24,
+   "data": {
+    "crime_action": "shoplifting from the Pharmacy",
+    "outcome": 15387,
+    "nerve": 4,
+    "life_decreased": 442
+   }
+  },
+  {
+   "id": 5100,
+   "cat": "Merits",
+   "title": "Merit assign",
+   "count": 24,
+   "data": {
+    "merit_upgrade": "Critical Hit Rate",
+    "merits_level": 7
+   }
+  },
+  {
+   "id": 1223,
+   "cat": "Bazaars",
+   "title": "Bazaar remove",
+   "count": 23,
+   "data": {
+    "items": [
+     {
+      "id": 366,
+      "uid": null,
+      "qty": 2
+     }
+    ]
+   }
+  },
+  {
+   "id": 4102,
+   "cat": "Item sending",
+   "title": "Item send",
+   "count": 23,
+   "data": {
+    "receiver": 4,
+    "items": [
+     {
+      "id": 804,
+      "uid": 22112005466,
+      "qty": 1
+     }
+    ],
+    "message": ""
+   }
+  },
+  {
+   "id": 1224,
+   "cat": "Bazaars",
+   "title": "Bazaar edit",
+   "count": 22,
+   "data": {
+    "items": [
+     {
+      "id": 256,
+      "uid": null,
+      "qty": 233
+     }
+    ],
+    "price_before": 57000,
+    "price_after": 55500
+   }
+  },
+  {
+   "id": 5963,
+   "cat": "Education",
+   "title": "Education complete",
+   "count": 22,
+   "data": {
+    "course": 88,
+    "working_stats_received": "0,50,25"
+   }
+  },
+  {
+   "id": 5960,
+   "cat": "Education",
+   "title": "Education start",
+   "count": 22,
+   "data": {
+    "course": 100,
+    "duration": 1088640,
+    "cost": 2350
+   }
+  },
+  {
+   "id": 101,
+   "cat": "Authentication",
+   "title": "Successful login",
+   "count": 22,
+   "data": {
+    "ip_address": "hidden"
+   }
+  },
+  {
+   "id": 4447,
+   "cat": "Trades",
+   "title": "Trade items add",
+   "count": 22,
+   "data": {
+    "user": 2893264,
+    "trade_id": "[<a href = \"/trade.php#step=view&ID=13901995\"target = \"_self\">view</a>]",
+    "parsed_trade_id": 13901995,
+    "items": [
+     {
+      "id": 1485,
+      "uid": null,
+      "qty": 614
+     },
+     {
+      "id": 1486,
+      "uid": null,
+      "qty": 237
+     },
+     {
+      "id": 273,
+      "uid": null,
+      "qty": 29
+     },
+     {
+      "id": 215,
+      "uid": null,
+      "qty": 707
+     },
+     {
+      "id": 269,
+      "uid": null,
+      "qty": 1509
+     },
+     {
+      "id": 266,
+      "uid": null,
+      "qty": 183
+     },
+     {
+      "id": 274,
+      "uid": 21917970855,
+      "qty": 1
+     },
+     {
+      "id": 268,
+      "uid": null,
+      "qty": 293
+     },
+     {
+      "id": 186,
+      "uid": null,
+      "qty": 1469
+     },
+     {
+      "id": 187,
+      "uid": null,
+      "qty": 2800
+     },
+     {
+      "id": 261,
+      "uid": null,
+      "qty": 877
+     },
+     {
+      "id": 271,
+      "uid": null,
+      "qty": 590
+     },
+     {
+      "id": 263,
+      "uid": null,
+      "qty": 165
+     },
+     {
+      "id": 260,
+      "uid": null,
+      "qty": 28
+     },
+     {
+      "id": 272,
+      "uid": null,
+      "qty": 36
+     },
+     {
+      "id": 267,
+      "uid": null,
+      "qty": 79
+     }
+    ]
+   }
+  },
+  {
+   "id": 7011,
+   "cat": "City finds",
+   "title": "City item find",
+   "count": 20,
+   "data": {
+    "item": 56
+   }
+  },
+  {
+   "id": 9310,
+   "cat": "Crimes",
+   "title": "Crime use items for forgery",
+   "count": 20,
+   "data": {
+    "items_used": {
+     "1261": 1
+    }
+   }
+  },
+  {
+   "id": 8847,
+   "cat": "Life",
+   "title": "Life maximum decrease",
+   "count": 20,
+   "data": {
+    "maximum_life_before": 4743,
+    "maximum_life_after": 4312
+   }
+  },
+  {
+   "id": 5760,
+   "cat": "Targets list",
+   "title": "Targets list add",
+   "count": 19,
+   "data": {
+    "target": 4559426,
+    "description": " with the description : &#20013;&#22870;"
+   }
+  },
+  {
+   "id": 4431,
+   "cat": "Trades",
+   "title": "Trade accepted",
+   "count": 19,
+   "data": {
+    "user": 4001525,
+    "trade_id": "[<a href = \"/trade.php#step=view&ID=13960721\"target = \"_self\">view</a>]",
+    "parsed_trade_id": 13960721
+   }
+  },
+  {
+   "id": 4430,
+   "cat": "Trades",
+   "title": "Trade completed",
+   "count": 19,
+   "data": {
+    "user": 4001525,
+    "trade_id": "[<a href = \"/trade.php#step=view&ID=13960721\"target = \"_self\">view</a>]",
+    "parsed_trade_id": 13960721
+   }
+  },
+  {
+   "id": 5363,
+   "cat": "Jail",
+   "title": "Bust receive failure",
+   "count": 18,
+   "data": {
+    "buster": 2435136,
+    "bust_result": "failed"
+   }
+  },
+  {
+   "id": 6267,
+   "cat": "Company",
+   "title": "Company rank change send",
+   "count": 18,
+   "data": {
+    "employee": 4551691,
+    "company": 98594,
+    "previous_rank": 380,
+    "new_rank": 379
+   }
+  },
+  {
+   "id": 6768,
+   "cat": "Faction",
+   "title": "Faction organized crimes use items",
+   "count": 18,
+   "data": {
+    "faction": 9356,
+    "scenario": "Blast from the Past",
+    "items_added": {
+     "103": 1
+    }
+   }
+  },
+  {
+   "id": 4810,
+   "cat": "Money sending",
+   "title": "Money receive",
+   "count": 17,
+   "data": {
+    "sender": 3982794,
+    "anonymous": 0,
+    "money": 7140000,
+    "message": "&#26222;&#29031; form paomian [2994108]"
+   }
+  },
+  {
+   "id": 8843,
+   "cat": "Nerve",
+   "title": "Nerve maximum decrease",
+   "count": 17,
+   "data": {
+    "maximum_nerve_before": 115,
+    "maximum_nerve_after": 75
+   }
+  },
+  {
+   "id": 5928,
+   "cat": "Property",
+   "title": "Property sell",
+   "count": 17,
+   "data": {
+    "property": 1,
+    "property_id": 6272575,
+    "cost": 3750,
+    "happy": 110,
+    "buyer": -1
+   }
+  },
+  {
+   "id": 5761,
+   "cat": "Targets list",
+   "title": "Targets list remove",
+   "count": 17,
+   "data": {
+    "target": 4559426
+   }
+  },
+  {
+   "id": 2291,
+   "cat": "Drugs",
+   "title": "Item use xanax overdose",
+   "count": 16,
+   "data": {
+    "item": 206,
+    "faction": 0,
+    "hospital_time_increased": 300000,
+    "nerve_decreased": 9,
+    "energy_decreased": 20,
+    "happy_decreased": 4871
+   }
+  },
+  {
+   "id": 6222,
+   "cat": "Company",
+   "title": "Company director pay",
+   "count": 15,
+   "data": {
+    "job_points": 7,
+    "working_stats_received": "50,50,50",
+    "company": 98594
+   }
+  },
+  {
+   "id": 5531,
+   "cat": "Stocks",
+   "title": "Stock special money",
+   "count": 15,
+   "data": {
+    "stock": 9,
+    "money": 1000000
+   }
+  },
+  {
+   "id": 7205,
+   "cat": "Messages",
+   "title": "Message read",
+   "count": 14,
+   "data": {
+    "message": 292358012
+   }
+  },
+  {
+   "id": 4800,
+   "cat": "Money sending",
+   "title": "Money send",
+   "count": 14,
+   "data": {
+    "receiver": 4258901,
+    "anonymous": 0,
+    "money": 99999,
+    "message": "Thank you, friend. May good luck stay with you."
+   }
+  },
+  {
+   "id": 6215,
+   "cat": "Job",
+   "title": "Job promote",
+   "count": 13,
+   "data": {
+    "job": "Law",
+    "promotion": "Paralegal",
+    "job_points": 5
+   }
+  },
+  {
+   "id": 7201,
+   "cat": "Messages",
+   "title": "Message receive",
+   "count": 13,
+   "data": {
+    "sender": 4520021,
+    "anonymous_sender": 0,
+    "anonymous_receiver": 0,
+    "message": 292358012
+   }
+  },
+  {
+   "id": 4500,
+   "cat": "Ammo",
+   "title": "Ammo buy",
+   "count": 12,
+   "data": {
+    "ammo": 15,
+    "quantity": 200,
+    "value": 20000
+   }
+  },
+  {
+   "id": 6749,
+   "cat": "Faction",
+   "title": "Faction loan item retrieve receive",
+   "count": 12,
+   "data": {
+    "retriever": 2625339,
+    "faction": 9356,
+    "item": [
+     {
+      "id": 220,
+      "uid": null,
+      "qty": 94
+     }
+    ],
+    "quantity": 94
+   }
+  },
+  {
+   "id": 2540,
+   "cat": "Halloween basket",
+   "title": "Halloween basket upgrade",
+   "count": 12,
+   "data": {
+    "upgrade": 11,
+    "cost": 45
+   }
+  },
+  {
+   "id": 8732,
+   "cat": "Racing",
+   "title": "Racing skill level up",
+   "count": 12,
+   "data": {
+    "skill_level": 25
+   }
+  },
+  {
+   "id": 9309,
+   "cat": "Crimes",
+   "title": "Crime item add for forgery",
+   "count": 11,
+   "data": {
+    "items_added": {
+     "1318": 1
+    }
+   }
+  },
+  {
+   "id": 5755,
+   "cat": "Enemies list",
+   "title": "Enemies list add",
+   "count": 11,
+   "data": {
+    "enemy": 2808435,
+    "description": " with the description : mug165k"
+   }
+  },
+  {
+   "id": 4480,
+   "cat": "Trades",
+   "title": "Trade money add other user",
+   "count": 11,
+   "data": {
+    "user": 2893264,
+    "trade_id": "[<a href = \"/trade.php#step=view&ID=13901995\"target = \"_self\">view</a>]",
+    "parsed_trade_id": 13901995,
+    "money": 92261974,
+    "total": 92261974
+   }
+  },
+  {
+   "id": 4441,
+   "cat": "Trades",
+   "title": "Trade money incoming",
+   "count": 11,
+   "data": {
+    "user": 2893264,
+    "trade_id": "[<a href = \"/trade.php#step=view&ID=13901995\"target = \"_self\">view</a>]",
+    "parsed_trade_id": 13901995,
+    "money": 92261974
+   }
+  },
+  {
+   "id": 9154,
+   "cat": "Crimes",
+   "title": "Crime critical fail",
+   "count": 10,
+   "data": {
+    "crime_action": "assembling a Collection Bucket",
+    "outcome": 21225,
+    "nerve": 5
+   }
+  },
+  {
+   "id": 6771,
+   "cat": "Faction",
+   "title": "Faction organized crimes leave",
+   "count": 10,
+   "data": {
+    "faction": 9356,
+    "scenario": "Blast from the Past",
+    "role": "Muscle"
+   }
+  },
+  {
+   "id": 5930,
+   "cat": "Property",
+   "title": "Property rental market add",
+   "count": 10,
+   "data": {
+    "property": 1,
+    "property_id": 6109685,
+    "rent": 1,
+    "days": 100,
+    "happy": 110
+   }
+  },
+  {
+   "id": 4445,
+   "cat": "Trades",
+   "title": "Trade items outgoing",
+   "count": 10,
+   "data": {
+    "user": 2893264,
+    "trade_id": "[<a href = \"/trade.php#step=view&ID=13901995\"target = \"_self\">view</a>]",
+    "parsed_trade_id": 13901995,
+    "items": [
+     {
+      "id": 271,
+      "uid": null,
+      "qty": 590
+     },
+     {
+      "id": 273,
+      "uid": null,
+      "qty": 29
+     },
+     {
+      "id": 263,
+      "uid": null,
+      "qty": 165
+     },
+     {
+      "id": 260,
+      "uid": null,
+      "qty": 28
+     },
+     {
+      "id": 272,
+      "uid": null,
+      "qty": 36
+     },
+     {
+      "id": 267,
+      "uid": null,
+      "qty": 79
+     },
+     {
+      "id": 215,
+      "uid": null,
+      "qty": 707
+     },
+     {
+      "id": 269,
+      "uid": null,
+      "qty": 1509
+     },
+     {
+      "id": 266,
+      "uid": null,
+      "qty": 183
+     },
+     {
+      "id": 274,
+      "uid": 0,
+      "qty": 1
+     },
+     {
+      "id": 268,
+      "uid": null,
+      "qty": 293
+     },
+     {
+      "id": 186,
+      "uid": null,
+      "qty": 1469
+     },
+     {
+      "id": 187,
+      "uid": null,
+      "qty": 2800
+     },
+     {
+      "id": 261,
+      "uid": null,
+      "qty": 877
+     }
+    ]
+   }
+  },
+  {
+   "id": 4520,
+   "cat": "Ammo",
+   "title": "Ammo priority",
+   "count": 9,
+   "data": {
+    "ammo": 5,
+    "special": 5
+   }
+  },
+  {
+   "id": 6281,
+   "cat": "Company",
+   "title": "Company stock pricing",
+   "count": 9,
+   "data": {
+    "company": 98594,
+    "price_changes": {
+     "178": 9350
+    }
+   }
+  },
+  {
+   "id": 2330,
+   "cat": "Item use",
+   "title": "Item use donator pack",
+   "count": 9,
+   "data": {
+    "item": 283,
+    "faction": 0,
+    "donator_days": 31,
+    "points": 60
+   }
+  },
+  {
+   "id": 5130,
+   "cat": "Awards",
+   "title": "Rank change",
+   "count": 9,
+   "data": {
+    "rank": 22
+   }
+  },
+  {
+   "id": 8141,
+   "cat": "Attacking",
+   "title": "Attack failed receive",
+   "count": 8,
+   "data": {
+    "attacker": 2829953,
+    "log": "[<a href = \"/page.php?sid=attackLog&ID=f6ceda54c6a226f2bd2dd976d47771a1\"target = \"_self\">view</a>]"
+   }
+  },
+  {
+   "id": 7200,
+   "cat": "Messages",
+   "title": "Message send",
+   "count": 8,
+   "data": {
+    "receiver": 2356929,
+    "anonymous_sender": 0,
+    "anonymous_receiver": 0,
+    "message": 291930603
+   }
+  },
+  {
+   "id": 4000,
+   "cat": "Parcels",
+   "title": "Parcel create",
+   "count": 8,
+   "data": {
+    "parcel_id": 21274511592,
+    "items": [
+     {
+      "id": 1228,
+      "uid": 0,
+      "qty": 1
+     }
+    ]
+   }
+  },
+  {
+   "id": 4002,
+   "cat": "Parcels",
+   "title": "Parcel wrap",
+   "count": 8,
+   "data": {
+    "parcel_id": 21274511592,
+    "wrapping_paper": 379,
+    "parcel_type": 376
+   }
+  },
+  {
+   "id": 5510,
+   "cat": "Stocks",
+   "title": "Stock buy",
+   "count": 8,
+   "data": {
+    "stock": 18,
+    "amount": 1000000,
+    "worth": 642820000,
+    "price": "642.82"
+   }
+  },
+  {
+   "id": 4440,
+   "cat": "Trades",
+   "title": "Trade money outgoing",
+   "count": 8,
+   "data": {
+    "user": 4001525,
+    "trade_id": "[<a href = \"/trade.php#step=view&ID=13960721\"target = \"_self\">view</a>]",
+    "parsed_trade_id": 13960721,
+    "money": 45112500
+   }
+  },
+  {
+   "id": 5800,
+   "cat": "Viruses",
+   "title": "Virus programming start",
+   "count": 8,
+   "data": {
+    "virus": "a tunneling",
+    "days": 40
+   }
+  },
+  {
+   "id": 346,
+   "cat": "Preferences",
+   "title": "API key add",
+   "count": 7,
+   "data": {
+    "access_level": "Full Access",
+    "key_name": "company full"
+   }
+  },
+  {
+   "id": 8330,
+   "cat": "Casino",
+   "title": "Casino craps bet",
+   "count": 7,
+   "data": {
+    "roll": "3,3",
+    "bets": [
+     {
+      "dontPass_13": 10000
+     }
+    ]
+   }
+  },
+  {
+   "id": 2390,
+   "cat": "Item use",
+   "title": "Item use drug pack",
+   "count": 7,
+   "data": {
+    "item": 370,
+    "faction": 0,
+    "item2": 206,
+    "quantity": 10
+   }
+  },
+  {
+   "id": 2060,
+   "cat": "Item use",
+   "title": "Item use morphine",
+   "count": 7,
+   "data": {
+    "item": 66,
+    "faction": 9356,
+    "life_increased": 182,
+    "hospital_time_decreased": 0
+   }
+  },
+  {
+   "id": 6012,
+   "cat": "Travel",
+   "title": "Offshore bank interest",
+   "count": 7,
+   "data": {
+    "interest": 211,
+    "balance": 40404
+   }
+  },
+  {
+   "id": 5802,
+   "cat": "Viruses",
+   "title": "Virus programming complete",
+   "count": 7,
+   "data": {
+    "virus": "a simple"
+   }
+  },
+  {
+   "id": 6242,
+   "cat": "Company",
+   "title": "Company application accept send",
+   "count": 6,
+   "data": {
+    "receiver": 3466173,
+    "company": 98594
+   }
+  },
+  {
+   "id": 6265,
+   "cat": "Company",
+   "title": "Company wage change send",
+   "count": 6,
+   "data": {
+    "employee": 3466173,
+    "company": 98594,
+    "previous_wage": 0,
+    "new_wage": 80000
+   }
+  },
+  {
+   "id": 8980,
+   "cat": "Easter egg hunt",
+   "title": "Easter egg hunt pickup egg",
+   "count": 6,
+   "data": {
+    "egg": 475
+   }
+  },
+  {
+   "id": 7420,
+   "cat": "Forums",
+   "title": "Forums rate",
+   "count": 6,
+   "data": {
+    "thread": 16622422,
+    "forum": 17,
+    "post": 28177714,
+    "type": "thread",
+    "rating": "liked",
+    "author": 2893026
+   }
+  },
+  {
+   "id": 8140,
+   "cat": "Attacking",
+   "title": "Attack failed",
+   "count": 5,
+   "data": {
+    "defender": 4208071,
+    "energy_used": 25,
+    "log": "[<a href = \"/page.php?sid=attackLog&ID=f4a5cd4d869a5e2d633fe97b734e1148\"target = \"_self\">view</a>]"
+   }
+  },
+  {
+   "id": 8332,
+   "cat": "Casino",
+   "title": "Casino craps lose",
+   "count": 5,
+   "data": {
+    "roll": "6,1",
+    "losses": [
+     {
+      "dontPass": 10000
+     }
+    ]
+   }
+  },
+  {
+   "id": 8301,
+   "cat": "Casino",
+   "title": "Casino slots lose",
+   "count": 5,
+   "data": {
+    "bet_amount": 10000,
+    "barrel_positions": [
+     3,
+     2,
+     6
+    ]
+   }
+  },
+  {
+   "id": 6268,
+   "cat": "Company",
+   "title": "Company rank change receive",
+   "count": 5,
+   "data": {
+    "director": 2625339,
+    "company": 111410,
+    "previous_rank": 380,
+    "new_rank": 382
+   }
+  },
+  {
+   "id": 9303,
+   "cat": "Crimes",
+   "title": "Crime item retrieve spy camera and card skimmer",
+   "count": 5,
+   "data": {
+    "first_item": 1123,
+    "second_item": 1125
+   }
+  },
+  {
+   "id": 9055,
+   "cat": "Crimes",
+   "title": "Crime success skimming collect card details",
+   "count": 5,
+   "data": {
+    "crime_action": "recovering a skimmer at a gas station",
+    "outcome": 13204,
+    "nerve": 4,
+    "card_details": 2611,
+    "unique": ""
+   }
+  },
+  {
+   "id": 2538,
+   "cat": "Halloween basket",
+   "title": "Halloween basket evolution",
+   "count": 5,
+   "data": {
+    "basket": 1007
+   }
+  },
+  {
+   "id": 2090,
+   "cat": "Item use",
+   "title": "Item use neumune tablet",
+   "count": 5,
+   "data": {
+    "item": 361,
+    "faction": 9356,
+    "life_increased": 0,
+    "hospital_time_decreased": 10800
+   }
+  },
+  {
+   "id": 6401,
+   "cat": "Job",
+   "title": "Job special gain item",
+   "count": 5,
+   "data": {
+    "special_used": "Steal small first aid kit (Medical)",
+    "job_points_used": 2,
+    "job_points": 2,
+    "item": 68,
+    "quantity": 1
+   }
+  },
+  {
+   "id": 8166,
+   "cat": "Attacking",
+   "title": "Attack arrest receive",
+   "count": 4,
+   "data": {
+    "attacker": 1612413,
+    "wanted_reward": 3985352,
+    "attackers": 1,
+    "jail_time_increased": 7028,
+    "log": "[<a href = \"/page.php?sid=attackLog&ID=4089e5bf9bc235fb201ba15ac8fe2bdd\"target = \"_self\">view</a>]"
+   }
+  },
+  {
+   "id": 5371,
+   "cat": "Bail",
+   "title": "Bail receive",
+   "count": 4,
+   "data": {
+    "bailer": 1445491,
+    "cost": 292581
+   }
+  },
+  {
+   "id": 5450,
+   "cat": "Bank",
+   "title": "Bank invest",
+   "count": 4,
+   "data": {
+    "amount": 2000000000,
+    "worth": 2356200000,
+    "duration": 7776000,
+    "percent": 17.81
+   }
+  },
+  {
+   "id": 5451,
+   "cat": "Bank",
+   "title": "Bank withdraw",
+   "count": 4,
+   "data": {
+    "amount": 2349800000
+   }
+  },
+  {
+   "id": 6712,
+   "cat": "Bounties",
+   "title": "Bounty claim target",
+   "count": 4,
+   "data": {
+    "claimer": 0,
+    "anonymous": 1,
+    "lister": 0,
+    "bounty_reward": 300000
+   }
+  },
+  {
+   "id": 6701,
+   "cat": "Bounties",
+   "title": "Bounty place receive",
+   "count": 4,
+   "data": {
+    "user": 0,
+    "anonymous": true,
+    "quantity": 1,
+    "bounty_reward": 300000,
+    "reason": ""
+   }
+  },
+  {
+   "id": 8313,
+   "cat": "Casino",
+   "title": "Casino high-low win",
+   "count": 4,
+   "data": {
+    "round": 1,
+    "pot": 1250,
+    "pot_increase": 250,
+    "action": "low",
+    "result": "low",
+    "dealer_card": 36,
+    "player_card": 11
+   }
+  },
+  {
+   "id": 6261,
+   "cat": "Company",
+   "title": "Company fire send",
+   "count": 4,
+   "data": {
+    "receiver": 3792066,
+    "company": 98594
+   }
+  },
+  {
+   "id": 9160,
+   "cat": "Crimes",
+   "title": "Crime critical fail hospital",
+   "count": 4,
+   "data": {
+    "crime_action": "pickpocketing a businessman",
+    "outcome": 13436,
+    "nerve": 5,
+    "hospital_time_increased": 65204
+   }
+  },
+  {
+   "id": 9071,
+   "cat": "Crimes",
+   "title": "Crime success scamming farm emails money paid",
+   "count": 4,
+   "data": {
+    "crime_action": "farming email addresses",
+    "outcome": 16284,
+    "nerve": 8,
+    "farming_details": 412,
+    "money_lost": 450,
+    "unique": ""
+   }
+  },
+  {
+   "id": 6783,
+   "cat": "Faction",
+   "title": "Faction organized crimes success hospital",
+   "count": 4,
+   "data": {
+    "faction": 9356,
+    "scenario": "Dish It Out",
+    "hospital_time_increased": 68549,
+    "replay": 2457871
+   }
+  },
+  {
+   "id": 8721,
+   "cat": "Racing",
+   "title": "Racing leave official race",
+   "count": 4,
+   "data": {
+    "race_id": 18694490
+   }
+  },
+  {
+   "id": 9362,
+   "cat": "Crimes",
+   "title": "Crime unlock item for arson",
+   "count": 3,
+   "data": {
+    "item_unlocked": 1462
+   }
+  },
+  {
+   "id": 6778,
+   "cat": "Faction",
+   "title": "Faction organized crimes failure injury",
+   "count": 3,
+   "data": {
+    "faction": 9356,
+    "scenario": "Window of Opportunity",
+    "life_decreased": 2159,
+    "replay": 2358227
+   }
+  },
+  {
+   "id": 1113,
+   "cat": "Item market",
+   "title": "Item market sell",
+   "count": 3,
+   "data": {
+    "buyer": 2070312,
+    "anonymous": 0,
+    "items": [
+     {
+      "id": 1345,
+      "uid": null,
+      "qty": 4
+     }
+    ],
+    "cost_total": 372400,
+    "fee": 19600,
+    "cost_each": 98000
+   }
+  },
+  {
+   "id": 2460,
+   "cat": "Item use",
+   "title": "Item use felovax",
+   "count": 3,
+   "data": {
+    "item": 796,
+    "faction": 0,
+    "jail_time_decreased": 7554,
+    "hospital_time_increased": 1219
+   }
+  },
+  {
+   "id": 2470,
+   "cat": "Item use",
+   "title": "Item use zylkene",
+   "count": 3,
+   "data": {
+    "item": 797,
+    "faction": 0,
+    "hospital_time_decreased": 1208
+   }
+  },
+  {
+   "id": 6210,
+   "cat": "Job",
+   "title": "Job join",
+   "count": 3,
+   "data": {
+    "job": "Law"
+   }
+  },
+  {
+   "id": 6216,
+   "cat": "Job",
+   "title": "Job quit",
+   "count": 3,
+   "data": {
+    "job": "Law"
+   }
+  },
+  {
+   "id": 7810,
+   "cat": "Missions",
+   "title": "Missions fail",
+   "count": 3,
+   "data": {
+    "type": "contract",
+    "agent": 3,
+    "mission": 105,
+    "difficulty": "hard"
+   }
+  },
+  {
+   "id": 4001,
+   "cat": "Parcels",
+   "title": "Parcel open",
+   "count": 3,
+   "data": {
+    "parcel_id": 9248198887,
+    "parcel_type": 374,
+    "items": [
+     {
+      "id": 412,
+      "uid": null,
+      "qty": 1
+     }
+    ]
+   }
+  },
+  {
+   "id": 400,
+   "cat": "Newsletters",
+   "title": "Seasonal newsletter send",
+   "count": 3,
+   "data": {
+    "newsletter": 99
+   }
+  },
+  {
+   "id": 4401,
+   "cat": "Trades",
+   "title": "Trade initiate incoming",
+   "count": 3,
+   "data": {
+    "user": 3627936,
+    "trade_id": "[<a href = \"/trade.php#step=view&ID=11651361\"target = \"_self\">view</a>]",
+    "parsed_trade_id": 11651361,
+    "description": "Grenades"
+   }
+  },
+  {
+   "id": 4482,
+   "cat": "Trades",
+   "title": "Trade items add other user",
+   "count": 3,
+   "data": {
+    "user": 3839044,
+    "trade_id": "[<a href = \"/trade.php#step=view&ID=11729528\"target = \"_self\">view</a>]",
+    "parsed_trade_id": 11729528,
+    "items": [
+     {
+      "id": 511,
+      "uid": 18256093069,
+      "qty": 1
+     }
+    ]
+   }
+  },
+  {
+   "id": 4446,
+   "cat": "Trades",
+   "title": "Trade items incoming",
+   "count": 3,
+   "data": {
+    "user": 3839044,
+    "trade_id": "[<a href = \"/trade.php#step=view&ID=11729528\"target = \"_self\">view</a>]",
+    "parsed_trade_id": 11729528,
+    "items": [
+     {
+      "id": 511,
+      "uid": 0,
+      "qty": 1
+     }
+    ]
+   }
+  },
+  {
+   "id": 127,
+   "cat": "Authentication",
+   "title": "2FA Email code entry failed",
+   "count": 2,
+   "data": {
+    "ip_address": "hidden"
+   }
+  },
+  {
+   "id": 347,
+   "cat": "Preferences",
+   "title": "API key delete",
+   "count": 2,
+   "data": {
+    "access_level": "Public Only",
+    "key_name": "w3b"
+   }
+  },
+  {
+   "id": 8351,
+   "cat": "Casino",
+   "title": "Casino blackjack hit",
+   "count": 2,
+   "data": {
+    "player_cards": "11,7,19,27",
+    "dealer_cards": 5,
+    "card": 27
+   }
+  },
+  {
+   "id": 8331,
+   "cat": "Casino",
+   "title": "Casino craps win",
+   "count": 2,
+   "data": {
+    "roll": "6,1",
+    "winnings": [
+     {
+      "dontPass_13": 20000
+     }
+    ]
+   }
+  },
+  {
+   "id": 8312,
+   "cat": "Casino",
+   "title": "Casino high-low draw",
+   "count": 2,
+   "data": {
+    "round": 1,
+    "pot": 1000,
+    "pot_increase": 0,
+    "action": "low",
+    "result": "draw",
+    "dealer_card": 48,
+    "player_card": 46
+   }
+  },
+  {
+   "id": 8310,
+   "cat": "Casino",
+   "title": "Casino high-low start",
+   "count": 2,
+   "data": {
+    "bet_amount": 1000
+   }
+  },
+  {
+   "id": 8300,
+   "cat": "Casino",
+   "title": "Casino slots win",
+   "count": 2,
+   "data": {
+    "bet_amount": 10000,
+    "won_amount": 30000,
+    "barrel_positions": [
+     1,
+     4,
+     1
+    ],
+    "combination": 26
+   }
+  },
+  {
+   "id": 6243,
+   "cat": "Company",
+   "title": "Company application accept receive",
+   "count": 2,
+   "data": {
+    "sender": 2625339,
+    "company": 98594
+   }
+  },
+  {
+   "id": 6240,
+   "cat": "Company",
+   "title": "Company application send",
+   "count": 2,
+   "data": {
+    "company": 98594
+   }
+  },
+  {
+   "id": 6262,
+   "cat": "Company",
+   "title": "Company fire receive",
+   "count": 2,
+   "data": {
+    "sender": 3932576,
+    "company": 111410
+   }
+  },
+  {
+   "id": 9163,
+   "cat": "Crimes",
+   "title": "Crime critical fail item loss",
+   "count": 2,
+   "data": {
+    "crime_action": "burgling a farm storage unit",
+    "outcome": 10359,
+    "nerve": 6,
+    "items_lost": {
+     "568": 1
+    }
+   }
+  },
+  {
+   "id": 6748,
+   "cat": "Faction",
+   "title": "Faction loan item retrieve send",
+   "count": 2,
+   "data": {
+    "loaner": 3599097,
+    "faction": 9356,
+    "item": [
+     {
+      "id": 225,
+      "uid": 17461406896,
+      "qty": 1
+     }
+    ],
+    "quantity": 1
+   }
+  },
+  {
+   "id": 6775,
+   "cat": "Faction",
+   "title": "Faction organized crimes failure",
+   "count": 2,
+   "data": {
+    "faction": 9356,
+    "scenario": "Dish It Out",
+    "replay": 2457875
+   }
+  },
+  {
+   "id": 6776,
+   "cat": "Faction",
+   "title": "Faction organized crimes failure jail",
+   "count": 2,
+   "data": {
+    "faction": 9356,
+    "scenario": "Stage Fright",
+    "jail_time_increased": 69362,
+    "replay": 1505685
+   }
+  },
+  {
+   "id": 5752,
+   "cat": "Friends list",
+   "title": "Friends list description",
+   "count": 2,
+   "data": {
+    "friend": 3682058,
+    "description": " to : guide"
+   }
+  },
+  {
+   "id": 5321,
+   "cat": "Gym",
+   "title": "Gym activate",
+   "count": 2,
+   "data": {
+    "gym": 26
+   }
+  },
+  {
+   "id": 5320,
+   "cat": "Gym",
+   "title": "Gym purchase",
+   "count": 2,
+   "data": {
+    "gym": 26,
+    "cost": 50000000
+   }
+  },
+  {
+   "id": 8845,
+   "cat": "Happy",
+   "title": "Happy maximum decrease",
+   "count": 2,
+   "data": {
+    "maximum_happy_before": 5025,
+    "maximum_happy_after": 4225
+   }
+  },
+  {
+   "id": 8844,
+   "cat": "Happy",
+   "title": "Happy maximum increase",
+   "count": 2,
+   "data": {
+    "maximum_happy_before": 4225,
+    "maximum_happy_after": 5025
+   }
+  },
+  {
+   "id": 1112,
+   "cat": "Item market",
+   "title": "Item market buy",
+   "count": 2,
+   "data": {
+    "seller": 4463277,
+    "anonymous": 0,
+    "items": [
+     {
+      "id": 1080,
+      "uid": null,
+      "qty": 1
+     }
+    ],
+    "cost_total": 38500,
+    "cost_each": 38500
+   }
+  },
+  {
+   "id": 2102,
+   "cat": "Item use",
+   "title": "Item use blood bag irradiated",
+   "count": 2,
+   "data": {
+    "item": 1012,
+    "faction": 9356,
+    "radiation_increased": 29749,
+    "hospital_time_increased": 5219
+   }
+  },
+  {
+   "id": 2450,
+   "cat": "Item use",
+   "title": "Item use cake frosting / lock picking kit",
+   "count": 2,
+   "data": {
+    "item": 794,
+    "faction": 0
+   }
+  },
+  {
+   "id": 2480,
+   "cat": "Item use",
+   "title": "Item use dukes safe",
+   "count": 2,
+   "data": {
+    "item": 798,
+    "faction": 0,
+    "item2": 804
+   }
+  },
+  {
+   "id": 2190,
+   "cat": "Item use",
+   "title": "Item use feathery hotel coupon",
+   "count": 2,
+   "data": {
+    "item": 367,
+    "faction": 0,
+    "energy_increased": 145,
+    "happy_increased": 500
+   }
+  },
+  {
+   "id": 6203,
+   "cat": "Loan",
+   "title": "Loan fees increase",
+   "count": 2,
+   "data": {
+    "fee_applied": 6463,
+    "fee_balance": 6463
+   }
+  },
+  {
+   "id": 6204,
+   "cat": "Loan",
+   "title": "Loan fees pay",
+   "count": 2,
+   "data": {
+    "fee_paid": 6463,
+    "fee_balance": 0
+   }
+  },
+  {
+   "id": 103,
+   "cat": "Authentication",
+   "title": "Logout",
+   "count": 2,
+   "data": {
+    "ip_address": "hidden"
+   }
+  },
+  {
+   "id": 5910,
+   "cat": "Property",
+   "title": "Property move",
+   "count": 2,
+   "data": {
+    "happy": 4225,
+    "ownership": "spouse's rented",
+    "property": 13,
+    "property_id": 6468027
+   }
+  },
+  {
+   "id": 8745,
+   "cat": "Racing",
+   "title": "Racing class increase",
+   "count": 2,
+   "data": {
+    "new_class": "A"
+   }
+  },
+  {
+   "id": 8735,
+   "cat": "Racing",
+   "title": "Racing crash",
+   "count": 2,
+   "data": {
+    "car": 511,
+    "upgrades_lost": [
+     63,
+     87,
+     40
+    ]
+   }
+  },
+  {
+   "id": 8700,
+   "cat": "Racing",
+   "title": "Racing enlist car",
+   "count": 2,
+   "data": {
+    "car": 511
+   }
+  },
+  {
+   "id": 8720,
+   "cat": "Racing",
+   "title": "Racing leave custom race",
+   "count": 2,
+   "data": {
+    "race_id": 18957883
+   }
+  },
+  {
+   "id": 8706,
+   "cat": "Racing",
+   "title": "Racing remove upgrade",
+   "count": 2,
+   "data": {
+    "car": 511,
+    "upgrade": 65
+   }
+  },
+  {
+   "id": 5545,
+   "cat": "Stocks",
+   "title": "Stock special passive active",
+   "count": 2,
+   "data": {
+    "stock": 13
+   }
+  },
+  {
+   "id": 5762,
+   "cat": "Targets list",
+   "title": "Targets list description",
+   "count": 2,
+   "data": {
+    "target": 2159583,
+    "description": " to : 150k"
+   }
+  },
+  {
+   "id": 4448,
+   "cat": "Trades",
+   "title": "Trade items remove",
+   "count": 2,
+   "data": {
+    "user": 2893264,
+    "trade_id": "[<a href = \"/trade.php#step=view&ID=13901995\"target = \"_self\">view</a>]",
+    "parsed_trade_id": 13901995,
+    "items": [
+     {
+      "id": 1486,
+      "uid": null,
+      "qty": 237
+     }
+    ]
+   }
+  },
+  {
+   "id": 8921,
+   "cat": "Seasonal gift",
+   "title": "Anniversary cake o",
+   "count": 1,
+   "data": {
+    "nerve_increased": 10
+   }
+  },
+  {
+   "id": 1205,
+   "cat": "Bazaars",
+   "title": "Bazaar favorite",
+   "count": 1,
+   "data": {
+    "bazaar": 3912897
+   }
+  },
+  {
+   "id": 1200,
+   "cat": "Bazaars",
+   "title": "Bazaar name change",
+   "count": 1,
+   "data": {
+    "old_name": "nothing",
+    "new_name": "'Star War'"
+   }
+  },
+  {
+   "id": 8354,
+   "cat": "Casino",
+   "title": "Casino blackjack lose",
+   "count": 1,
+   "data": {
+    "player_cards": "33,29",
+    "dealer_cards": "17,32,51,11",
+    "losses": 10,
+    "lose_state": "lost to the dealer"
+   }
+  },
+  {
+   "id": 8350,
+   "cat": "Casino",
+   "title": "Casino blackjack start",
+   "count": 1,
+   "data": {
+    "player_cards": "11,7",
+    "dealer_cards": 5,
+    "bet": 10000
+   }
+  },
+  {
+   "id": 8355,
+   "cat": "Casino",
+   "title": "Casino blackjack win",
+   "count": 1,
+   "data": {
+    "player_cards": "11,7,19,27",
+    "dealer_cards": "5,5,26,10",
+    "winnings": 20000,
+    "win_state": ""
+   }
+  },
+  {
+   "id": 8314,
+   "cat": "Casino",
+   "title": "Casino high-low cash in full",
+   "count": 1,
+   "data": {
+    "round": 1,
+    "pot": 1250
+   }
+  },
+  {
+   "id": 8311,
+   "cat": "Casino",
+   "title": "Casino high-low lose",
+   "count": 1,
+   "data": {
+    "round": 4,
+    "pot": 195,
+    "pot_increase": 0,
+    "action": "high",
+    "result": "low",
+    "dealer_card": 29,
+    "player_card": 9
+   }
+  },
+  {
+   "id": 6295,
+   "cat": "Company",
+   "title": "Company director change receive",
+   "count": 1,
+   "data": {
+    "company": 98594,
+    "old_director": 2625339
+   }
+  },
+  {
+   "id": 6266,
+   "cat": "Company",
+   "title": "Company wage change receive",
+   "count": 1,
+   "data": {
+    "director": 2789123,
+    "company": 111410,
+    "previous_wage": 0,
+    "new_wage": 1000000
+   }
+  },
+  {
+   "id": 9025,
+   "cat": "Crimes",
+   "title": "Crime success points gain (new)",
+   "count": 1,
+   "data": {
+    "crime_action": "shoplifting from Cyber Force",
+    "outcome": 15247,
+    "nerve": 4,
+    "points_gained": 7,
+    "unique": "(unique)"
+   }
+  },
+  {
+   "id": 9072,
+   "cat": "Crimes",
+   "title": "Crime success scamming farm emails initiate phishing website",
+   "count": 1,
+   "data": {
+    "crime_action": "farming email addresses",
+    "outcome": 16311,
+    "nerve": 8,
+    "unique": ""
+   }
+  },
+  {
+   "id": 2443,
+   "cat": "Dirty bomb",
+   "title": "Dirty bomb radiation",
+   "count": 1,
+   "data": {
+    "hospital_time_increased": 51868,
+    "nerve_decreased": 16,
+    "energy_decreased": 45,
+    "happy_decreased": 4759
+   }
+  },
+  {
+   "id": 5420,
+   "cat": "Hospital",
+   "title": "Early discharge",
+   "count": 1,
+   "data": {
+    "life_increased": 2601,
+    "hospital_time_decreased": 1139
+   }
+  },
+  {
+   "id": 5756,
+   "cat": "Enemies list",
+   "title": "Enemies list remove",
+   "count": 1,
+   "data": {
+    "enemy": 2607776
+   }
+  },
+  {
+   "id": 8850,
+   "cat": "Preferences",
+   "title": "Event start time change",
+   "count": 1,
+   "data": {
+    "timeslot_before": "10:45",
+    "timeslot_after": "11:00"
+   }
+  },
+  {
+   "id": 6747,
+   "cat": "Faction",
+   "title": "Faction loan item return",
+   "count": 1,
+   "data": {
+    "faction": 9356,
+    "item": [
+     {
+      "id": 539,
+      "uid": 2230423902,
+      "qty": 1
+     }
+    ],
+    "quantity": 1
+   }
+  },
+  {
+   "id": 6826,
+   "cat": "Faction",
+   "title": "Faction member position change receive",
+   "count": 1,
+   "data": {
+    "faction": 9356,
+    "changer": 2848822,
+    "position_before": 31000,
+    "position_after": 735
+   }
+  },
+  {
+   "id": 6806,
+   "cat": "Messages",
+   "title": "Faction newsletter receive",
+   "count": 1,
+   "data": {
+    "sender": 2733158,
+    "faction": 9356,
+    "message": 287012731
+   }
+  },
+  {
+   "id": 6777,
+   "cat": "Faction",
+   "title": "Faction organized crimes failure hospital",
+   "count": 1,
+   "data": {
+    "faction": 9356,
+    "scenario": "Plucking the Lotus Petal",
+    "hospital_time_increased": 21853,
+    "replay": 1917705
+   }
+  },
+  {
+   "id": 6773,
+   "cat": "Faction",
+   "title": "Faction organized crimes remove receive",
+   "count": 1,
+   "data": {
+    "faction": 9356,
+    "scenario": "Stage Fright",
+    "role": "Sniper",
+    "user": 3135348
+   }
+  },
+  {
+   "id": 102,
+   "cat": "Authentication",
+   "title": "Failed login",
+   "count": 1,
+   "data": {
+    "ip_address": "hidden"
+   }
+  },
+  {
+   "id": 7401,
+   "cat": "Forums",
+   "title": "Forums create post",
+   "count": 1,
+   "data": {
+    "thread": 16539634,
+    "forum": 54,
+    "post": 26997590
+   }
+  },
+  {
+   "id": 5750,
+   "cat": "Friends list",
+   "title": "Friends list add",
+   "count": 1,
+   "data": {
+    "friend": 3714036,
+    "description": " with the description : &#33457;&#20598;"
+   }
+  },
+  {
+   "id": 305,
+   "cat": "Preferences",
+   "title": "Gender change",
+   "count": 1,
+   "data": {
+    "new_gender": "Enby"
+   }
+  },
+  {
+   "id": 1110,
+   "cat": "Item market",
+   "title": "Item market add",
+   "count": 1,
+   "data": {
+    "anonymous": 0,
+    "items": [
+     {
+      "id": 870,
+      "uid": null,
+      "qty": 1
+     }
+    ],
+    "price": 3759993
+   }
+  },
+  {
+   "id": 6410,
+   "cat": "Job",
+   "title": "Job special gain working stats",
+   "count": 1,
+   "data": {
+    "special_used": "Perseverance (Education)",
+    "job_points_used": 10,
+    "job_points": 15,
+    "working_stats_received": "0,0,100"
+   }
+  },
+  {
+   "id": 6201,
+   "cat": "Loan",
+   "title": "Loan decrease",
+   "count": 1,
+   "data": {
+    "returned": 258500,
+    "loan_balance": 0
+   }
+  },
+  {
+   "id": 7215,
+   "cat": "Messages",
+   "title": "Message save",
+   "count": 1,
+   "data": {
+    "message": 276222294
+   }
+  },
+  {
+   "id": 6011,
+   "cat": "Travel",
+   "title": "Offshore bank withdraw",
+   "count": 1,
+   "data": {
+    "withdrawn": 40404,
+    "balance": 0
+   }
+  },
+  {
+   "id": 4926,
+   "cat": "Points building",
+   "title": "Points target capacity increase",
+   "count": 1,
+   "data": {
+    "points_used": 50,
+    "added_target_capacity": 10,
+    "new_target_capacity": 20
+   }
+  },
+  {
+   "id": 401,
+   "cat": "Newsletters",
+   "title": "Seasonal newsletter energy bonus",
+   "count": 1,
+   "data": {
+    "bonus_code": "AUTUMN26",
+    "received": "a boost of +250 energy"
+   }
+  },
+  {
+   "id": 5140,
+   "cat": "Awards",
+   "title": "Title change",
+   "count": 1,
+   "data": {
+    "title": "Alcoholic"
+   }
+  },
+  {
+   "id": 4498,
+   "cat": "Trades",
+   "title": "Trade comment",
+   "count": 1,
+   "data": {
+    "user": 4001525,
+    "trade_id": "[<a href = \"/trade.php#step=view&ID=13022617\"target = \"_self\">view</a>]",
+    "parsed_trade_id": 13022617,
+    "comment": "&#25151;&#31199;"
+   }
+  },
+  {
+   "id": 4499,
+   "cat": "Trades",
+   "title": "Trade comment other user",
+   "count": 1,
+   "data": {
+    "user": 3946265,
+    "trade_id": "[<a href = \"/trade.php#step=view&ID=11608029\"target = \"_self\">view</a>]",
+    "parsed_trade_id": 11608029,
+    "comment": "-.-&#25918;&#20102;&#38065;&#30830;&#35748;&#21834;  &#22823;&#20332;"
+   }
+  },
+  {
+   "id": 4412,
+   "cat": "Trades",
+   "title": "Trade decline outgoing",
+   "count": 1,
+   "data": {
+    "user": 4001525,
+    "trade_id": "[<a href = \"/trade.php#step=view&ID=11862344\"target = \"_self\">view</a>]",
+    "parsed_trade_id": 11862344
+   }
+  }
+ ]
+}

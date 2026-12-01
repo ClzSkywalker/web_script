@@ -34,9 +34,10 @@
 import { computed } from 'vue';
 import { useRouter } from 'vue-router';
 import { fmtMoney, kfmt } from '../../lib/utils/format';
-import type { SparkPoint, WeekProfit } from '../../lib/modules/dashboard';
+import type { DashboardView } from '../../lib/app/dashboard';
+import type { SparkPoint } from '../../lib/finance';
 
-const props = defineProps<{ week: WeekProfit; spark: SparkPoint[] }>();
+const props = defineProps<{ week: DashboardView['week']; spark: DashboardView['spark'] }>();
 const router = useRouter();
 
 const profitCls = computed(() => (props.week.profit > 0 ? 'c-green' : props.week.profit < 0 ? 'c-red' : ''));

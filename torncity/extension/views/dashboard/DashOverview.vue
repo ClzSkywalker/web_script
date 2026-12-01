@@ -39,11 +39,11 @@
 
 <script setup lang="ts">
 import { computed } from 'vue';
-import { Registry } from '../../lib/core/registry';
 import { fmtInt, kfmt } from '../../lib/utils/format';
-import type { DashInfo, DashStats } from '../../lib/modules/dashboard';
+import type { DashboardView } from '../../lib/app/dashboard';
+import { Registry } from '../../lib/employees';
 
-const props = defineProps<{ info: DashInfo; stats: DashStats; capacity: number }>();
+const props = defineProps<{ info: DashboardView['info']; stats: DashboardView['stats']; capacity: number }>();
 
 const typeName = computed(() => {
   const a = props.info.typeId ? Registry.get(props.info.typeId) : null;

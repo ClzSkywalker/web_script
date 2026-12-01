@@ -1,6 +1,7 @@
 // 定宽列表格骨架（布局契约算法层，见 docs/common/UI布局规范.md「表格规范」）
 // 原则：零 DOM 测量、零 resize 监听——列宽是常量，窗口缩放只触发容器滚动，永不改变表格内部布局。
-// Stage 4 的 DataTable.vue 在内部使用本函数；sticky 偏移 = 前置定宽列之和（常量）。
+// 宽度策略（v0.7.4）：min-width = Σ列宽（常量下界）+ width:100%——宽窗口按比例填满、不留右侧空白，
+// 窄窗口退回 min-width 并由容器横向滚动（仍零测量）。sticky 偏移 = 前置定宽列之和（常量）。
 import { esc } from '../utils/format';
 
 export interface TableCol {
@@ -22,19 +23,21 @@ export interface TableShellOpts {
   sortDir?: number;
   /** key → 表头 ? 释义 */
   tips?: Record<string, string>;
+  /** false = 静态表（无排序交互）：th 不带 data-key / 排序箭头、游标恢复默认。默认 true */
+  sortable?: boolean;
 }
 
 export interface TableShell {
   colgroup: string;
   ths: string;
-  /** 各列 w 之和（表格定宽；窗口更宽留白、更窄容器横滚） */
+  /** 各列 w 之和（表格宽度下界；容器更宽则按比例填满、更窄则容器横滚） */
   width: number;
   stickyLeft: number;
   /** 内联到 <table> 的样式串（定宽 + fixed 布局 + --sticky-left 变量） */
   style: string;
 }
 
-export function tableShell(cols: TableCol[], { sortKey = '', sortDir = 0, tips = {} }: TableShellOpts = {}): TableShell {
+export function tableShell(cols: TableCol[], { sortKey = '', sortDir = 0, tips = {}, sortable = true }: TableShellOpts = {}): TableShell {
   let stickyLeft = 0;
   let stickyDone = false;
   let width = 0;
@@ -47,12 +50,15 @@ export function tableShell(cols: TableCol[], { sortKey = '', sortDir = 0, tips =
   }).join('') + '</colgroup>';
 
   const ths = cols.map((c) => {
-    const ind = sortKey === c.key && sortDir ? (sortDir === 1 ? '▲' : '▼') : '';
+    const ind = sortable && sortKey === c.key && sortDir ? (sortDir === 1 ? '▲' : '▼') : '';
     const tip = tips[c.key] || '';
-    return `<th class="g-${c.group}${c.sticky ? ' sticky-col' : ''}" data-key="${c.key}" ${c.sticky ? 'data-sticky="1"' : ''}
-      title="点击排序（升→降→默认）">${c.label}${tip ? `<span class="th-q" title="${esc(tip)}">?</span>` : ''}${ind ? ` <span class="sort-ind">${ind}</span>` : ''}</th>`;
+    const cls = `g-${c.group}${c.sticky ? ' sticky-col' : ''}${sortable ? '' : ' no-sort'}`;
+    const sortAttr = sortable ? `data-key="${c.key}" title="点击排序（升→降→默认）"` : '';
+    const stickyAttr = c.sticky ? 'data-sticky="1"' : '';
+    return `<th class="${cls}" ${sortAttr} ${stickyAttr}>${c.label}${tip ? `<span class="th-q" title="${esc(tip)}">?</span>` : ''}${ind ? ` <span class="sort-ind">${ind}</span>` : ''}</th>`;
   }).join('');
 
-  const style = `width:${width}px;table-layout:fixed;--sticky-left:${stickyLeft}px`;
+  // min-width 是常量下界、width:100% 让宽窗口填满（不留右侧空白），窄窗口容器横滚——零测量契约不变
+  const style = `min-width:${width}px;width:100%;table-layout:fixed;--sticky-left:${stickyLeft}px`;
   return { colgroup, ths, width, stickyLeft, style };
 }

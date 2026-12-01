@@ -1,9 +1,13 @@
 import { defineBackground, browser } from '#imports';
-import { collectFinance } from '../lib/finance/collect';
 import { maybeAutoBackup, runAutoBackup, runManualBackup } from '../lib/core/backup/io';
 import { getWebdavConfig } from '../lib/core/backup/webdavConfig';
-import { setSetting } from '../lib/core/db';
+import { DB, setSetting } from '../lib/core/db';
+import { sweepCaches } from '../lib/core/cache';
 import { MSG_OPEN_BOARD } from '../lib/torn-site/protocol';
+import { logger } from '../lib/core/log';
+import { collectFinance } from '../lib/finance';
+
+const log = logger('background');
 
 // 经营数据每日采集（需求 docs/经营数据/需求文档.md §4）：
 // B1/B2 闹钟 18:25 / 19:30 UTC（TCT，日报 ~18:03 生成后）→ 闸门采集，每日至多 1 条先到先得；
@@ -34,17 +38,29 @@ function ensureAlarms() {
   void browser.alarms.create(BACKUP_ALARM, { delayInMinutes: 120, periodInMinutes: 7 * 1440 });
 }
 
+/** 清扫过期缓存行（L2 `cache` 的 exp 已过）：只在 SW 启动 / 周闹钟 / 采集成功后做，天然低频 */
+async function runSweep() {
+  try {
+    await DB.init();
+    const n = await sweepCaches();
+    if (n > 0) log.info(`缓存清扫：删除 ${n} 条过期行`);
+  } catch (e) {
+    log.warn('缓存清扫失败', e);
+  }
+}
+
 async function runCollect(tag: string) {
   try {
     const r = await collectFinance();
     if (r.status === 'collected') {
-      console.log(`[finance] ${tag}: ${r.message}`);
+      log.info(`经营采集 ${tag}: ${r.message}`);
       await maybeAutoBackup('collect');            // 数据有更新 → 顺带节流备份（内部自行判水位线）
+      void runSweep();                             // 顺便清一次过期缓存（每天至多一次）
     } else {
-      console.log(`[finance] ${tag}: ${r.status} ${r.message}`);
+      log.info(`经营采集 ${tag}: ${r.status} ${r.message}`);
     }
   } catch (e) {
-    console.warn(`[finance] ${tag} 采集异常`, e);
+    log.warn(`经营采集 ${tag} 异常`, e);
   }
 }
 
@@ -54,10 +70,14 @@ export default defineBackground(() => {
     ensureAlarms();
     await runCollect('启动补采');
     await maybeAutoBackup('startup');
+    await runSweep();
   });
   browser.alarms.onAlarm.addListener(async (alarm) => {
     if (ALARMS.some((a) => a.name === alarm.name)) await runCollect(alarm.name);
-    else if (alarm.name === BACKUP_ALARM) await maybeAutoBackup('alarm');
+    else if (alarm.name === BACKUP_ALARM) {
+      await maybeAutoBackup('alarm');
+      await runSweep();                            // 周兜底：顺手清过期缓存行
+    }
   });
   // 备份执行统一在 SW；本地落盘路径在弹窗开启期间一律延迟（2026-11-29「点图标弹窗闪退」最终修复）：
   // 下载 UI（下载气泡/下载栏）抢焦点会顶掉 action popup——即使下载由 SW 发起也一样；叠加
@@ -72,45 +92,59 @@ export default defineBackground(() => {
     const jobs = pendingJobs.splice(0);
     for (const job of jobs) {
       try { await job(); } catch (e) {
-        console.warn('[backup] 延迟备份任务失败', e);
+        log.warn('延迟备份任务失败', e);
         await setSetting('backup.lastError', `延迟备份任务失败：${(e as Error)?.message ?? e}`).catch(() => { /* ignore */ });
       }
     }
   };
+  // 端口名由页面自己声明（main.ts）：只有 action popup 用 'backup-ui'，全屏标签页用 'backup-ui-full'。
+  // 不再用 sender.url 猜「带参数 = 非弹窗」——那条启发式方向是反的，且某版本 sender.tab 缺失时会误判。
   browser.runtime.onConnect.addListener((port) => {
     if (port.name !== 'backup-ui') return;
-    if (port.sender?.tab) return;                  // 标签页（含 ?mode=full 全屏页）不受下载影响，不纳入门控
-    if ((port.sender?.url ?? '').includes('?')) return;  // 兜底：带参数的页面不是弹窗（个别环境 sender.tab 可能缺失）
     uiPorts.add(port);
     port.onDisconnect.addListener(() => {
       uiPorts.delete(port);
       if (uiPorts.size === 0) void flushJobs();
     });
   });
-  browser.runtime.onMessage.addListener(async (msg: unknown) => {
-    const m = msg as { type?: string; kind?: string; channel?: string };
-    // 帮派战看板入口：torn.com 内容脚本 🎯 按钮 → 在新标签页打开看板（?mode=full 全屏布局 + /targets 路由）
-    if (m?.type === MSG_OPEN_BOARD) {
-      void browser.tabs.create({ url: browser.runtime.getURL('/popup.html?mode=full#/targets') });
-      return { ok: true };
-    }
-    // 云备份模式（WebDAV 启用）不产生本地下载 → 无下载 UI 抢焦点，弹窗开启期间也立即执行；
-    // 仅本地落盘路径需要门控延迟（2026-11-29，随 runAutoBackup 云优先一并调整）
-    const cloudOnly = async () => await getWebdavConfig().then((c) => !!c?.enabled).catch(() => false);
-    if (m?.type === 'backup:maybe') {
+  // 云备份模式（WebDAV 启用）不产生本地下载 → 无下载 UI 抢焦点，弹窗开启期间也立即执行；
+  // 仅本地落盘路径需要门控延迟（2026-11-29，随 runAutoBackup 云优先一并调整）
+  const cloudOnly = async () => await getWebdavConfig().then((c) => !!c?.enabled).catch(() => false);
+
+  /** 备份消息编排：返回给页面的结果（deferred / 各轮次结果） */
+  async function routeBackup(m: { type?: string; kind?: string; channel?: string }): Promise<unknown> {
+    if (m.type === 'backup:maybe') {
       const ch = m.channel === 'collect' || m.channel === 'startup' || m.channel === 'alarm' ? m.channel : 'page';
       if (await cloudOnly()) return await maybeAutoBackup(ch);
       if (isUiOpen()) { pendingJobs.push(() => maybeAutoBackup(ch)); return { deferred: true }; }
       return await maybeAutoBackup(ch);
     }
-    if (m?.type === 'backup:run') {
-      if (m.kind !== 'manual' && await cloudOnly()) return await runAutoBackup();
-      const job = m.kind === 'manual' ? runManualBackup : runAutoBackup;
-      if (isUiOpen()) { pendingJobs.push(job); return { deferred: true }; }
-      return await job();
+    if (m.kind !== 'manual' && await cloudOnly()) return await runAutoBackup();
+    const job = m.kind === 'manual' ? runManualBackup : runAutoBackup;
+    if (isUiOpen()) { pendingJobs.push(job); return { deferred: true }; }
+    return await job();
+  }
+
+  // 回应一律走 sendResponse + 同步 return true：Chrome 148 之前的 onMessage 不认「监听器返回 Promise」，
+  // 那时页面侧收到的是 undefined，备份按钮会误报「失败」、私聊桥会误判「桥未就绪」。
+  browser.runtime.onMessage.addListener((msg: unknown, _sender, sendResponse) => {
+    const m = msg as { type?: string; kind?: string; channel?: string };
+    // 帮派战看板入口：torn.com 内容脚本 🎯 按钮 → 在新标签页打开看板（?mode=full 全屏布局 + /targets 路由）
+    if (m?.type === MSG_OPEN_BOARD) {
+      void browser.tabs.create({ url: browser.runtime.getURL('/popup.html?mode=full#/targets') });
+      sendResponse({ ok: true });
+      return false;
     }
-    return undefined;
+    if (m?.type !== 'backup:maybe' && m?.type !== 'backup:run') return false;
+    void routeBackup(m).then(
+      (r) => sendResponse(r),
+      (e: unknown) => {
+        log.warn('备份消息处理失败', e);
+        sendResponse({ error: (e as Error)?.message ?? String(e) });
+      },
+    );
+    return true;                                   // 保持消息通道直到 sendResponse 被调用
   });
   // 就绪日志带构建标记：用于向用户确认运行的 SW 是否为最新代码（「备份门控v2」出现=门控+分片容错+DB.init 修复已生效）
-  console.log('[Torn 工作台] background ready（经营数据采集闹钟 + 备份周闹钟 + 备份门控v2）');
+  log.info('background ready（经营数据采集闹钟 + 备份周闹钟 + 备份门控v2）');
 });

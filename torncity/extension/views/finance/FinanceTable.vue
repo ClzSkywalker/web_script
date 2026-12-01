@@ -16,7 +16,7 @@ import { computed } from 'vue';
 import ShellTable from '../../components/ShellTable.vue';
 import { tableShell, type TableCol } from '../../lib/ui/tableShell';
 import { fmtInt, fmtMoney } from '../../lib/utils/format';
-import type { FinanceRow } from '../../lib/modules/finance';
+import type { FinanceRow } from '../../lib/finance';
 
 const props = defineProps<{ rows: FinanceRow[]; sortKey?: string | null; sortDir?: 0 | 1 | 2 }>();
 const emit = defineEmits<{ sort: [key: string] }>();

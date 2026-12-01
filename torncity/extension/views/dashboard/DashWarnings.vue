@@ -79,9 +79,9 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { fmtInt } from '../../lib/utils/format';
-import type { DebuffEmp, StockWarnResult, TrainsWarn } from '../../lib/modules/dashboard';
+import type { DashboardView } from '../../lib/app/dashboard';
 
-const props = defineProps<{ trains: TrainsWarn; stock: StockWarnResult; stockDate: string | null; stockKind: 'raw' | 'aggregate' | 'none'; debuff: DebuffEmp[] }>();
+const props = defineProps<{ trains: DashboardView['trains']; stock: DashboardView['stock']; stockDate: string | null; stockKind: 'raw' | 'aggregate' | 'none'; debuff: DashboardView['debuff'] }>();
 
 const badgeCls = computed(() =>
   props.trains.current == null ? 'b-gray' : props.trains.over ? 'b-red' : 'b-green');

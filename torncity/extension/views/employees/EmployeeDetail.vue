@@ -37,12 +37,10 @@
 // 行详情卡（旧 renderDetail 移植）：效能分量条 / 岗位拟合 / TOP4 / 官方口径预测 / 备注（500ms 防抖保存）
 import { computed } from 'vue';
 import { useEmployeesStore } from '../../lib/stores/employees';
-import * as Eff from '../../lib/modules/effectiveness';
-import { calibrateRow, positionPredictions } from '../../lib/modules/allocation';
-import { STAT_TITLES } from '../../lib/employees/rows';
 import { esc, fmtInt } from '../../lib/utils/format';
 import { debounce } from '../../lib/utils/async';
-import type { EmpRow } from '../../lib/employees/types';
+import * as Eff from '../../lib/employees';
+import { calibrateRow, positionPredictions, STAT_TITLES, type EmpRow } from '../../lib/employees';
 
 const props = defineProps<{ row: EmpRow }>();
 const st = useEmployeesStore();

@@ -23,7 +23,7 @@
 // 旧版手写 portal（appendChild 到 body + fixed 锚定）→ Vue Teleport + 生命周期化 document 监听（修复旧版监听泄漏）
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { esc, kfmt } from '../../lib/utils/format';
-import type { CompanyAdapter, PositionDef } from '../../lib/company/types/adapter';
+import type { CompanyAdapter, PositionDef } from '../../lib/employees';
 
 interface Item {
   key: string;

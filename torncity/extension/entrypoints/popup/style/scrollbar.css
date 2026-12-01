@@ -1,0 +1,20 @@
+/* 内部滚动条统一皮肤 —— 契约见 docs/common/UI布局规范.md §4
+   原生滚动条（Windows 灰槽 + 上下箭头）在暗色卡片上非常扎眼，这里统一成
+   「透明槽 + 圆角滑块内缩悬浮」：滑块在卡片底色上浮起 2px，悬停提亮，无箭头按钮。
+   只走 ::-webkit-scrollbar（Chromium 系）：扩展只发 chrome-mv3，Chrome / Edge /
+   手机端 Chromium 内核浏览器全覆盖。**不写 scrollbar-width / scrollbar-color**——
+   Chromium 一旦看到标准属性就整段忽略 ::-webkit-scrollbar 规则（实测槽会退回 15px 原生）。
+   只影响有滚动的容器，不改变任何布局尺寸。 */
+
+*::-webkit-scrollbar { width: var(--c-sb-size); height: var(--c-sb-size); }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb {
+  background: var(--c-sb-thumb);
+  border: 2px solid transparent;   /* 滑块内缩，槽上看不出一条实心色带 */
+  background-clip: content-box;
+  border-radius: 5px;
+}
+*::-webkit-scrollbar-thumb:hover { background: var(--c-sb-thumb-hover); background-clip: content-box; }
+*::-webkit-scrollbar-thumb:active { background: var(--c-sb-thumb-active); background-clip: content-box; }
+*::-webkit-scrollbar-corner { background: transparent; }
+*::-webkit-scrollbar-button { display: none; width: 0; height: 0; }

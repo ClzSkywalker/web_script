@@ -1,0 +1,68 @@
+/* 行业分析模块样式（表格/卡片/按钮复用 ui.css + employees.css 通用层） */
+.page-shell { display: flex; flex-direction: column; gap: 10px; }
+.page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.page-head > div { min-width: 0; }
+.page-head .toolbar { margin: 0; }
+.ind-kpis { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin-bottom: 10px; }
+.ind-kpis.four { grid-template-columns: repeat(4, 1fr); }
+.ind-kpi { background: var(--c-card); border: 1px solid var(--c-border); border-radius: 8px; padding: 8px 10px; min-width: 0; }
+.ind-kpi .k { font-size: 11px; color: var(--c-dim); display: flex; justify-content: space-between; gap: 6px; }
+.ind-kpi .v { font-size: 17px; font-weight: 700; color: #fff; font-variant-numeric: tabular-nums;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ind-kpi .d { font-size: 11px; margin-top: 2px; color: var(--c-dim); }
+.up { color: var(--c-green); } .down { color: var(--c-red); } .neu { color: var(--c-blue); } .flat { color: var(--c-dim); }
+
+.ind-grid2 { display: grid; grid-template-columns: 6fr 4fr; gap: 10px; }
+.ind-card { background: var(--c-card); border: 1px solid var(--c-border); border-radius: 8px; padding: 10px 12px; min-width: 0; }
+.ind-card h4 { margin: 0 0 8px; font-size: 12.5px; color: #fff; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.ind-scroll { overflow: auto; max-width: 100%; }
+
+.chip { display: inline-block; font-size: 10px; padding: 0 6px; border-radius: 9px; border: 1px solid; }
+.chip.hi { color: var(--c-green); border-color: #2c4536; background: #17251c; }
+.chip.mid { color: var(--c-yellow); border-color: #4a4020; background: #241f10; }
+.chip.lo { color: var(--c-red); border-color: #4a2a2e; background: #261517; }
+.chip.est { color: var(--c-dim); border-color: var(--c-border); background: #22272d; }
+
+.ind-note { margin: 8px 0 0; padding: 6px 10px; border-left: 2px solid #4a4020; background: #211d13;
+  color: #c9b98a; font-size: 11px; border-radius: 0 4px 4px 0; }
+
+table.emp tr.mine td { background: #231c1e; box-shadow: inset 2px 0 0 var(--c-accent); }
+table.emp tr.clickable { cursor: pointer; }
+table.emp td.desc { white-space: normal; max-width: 520px; color: var(--c-dim); }
+.bar { display: inline-block; height: 6px; border-radius: 2px; background: var(--c-yellow); vertical-align: middle; }
+
+/* 成本计算器 */
+.cost-blocks { display: grid; grid-template-columns: repeat(3, 1fr) auto; gap: 10px; align-items: center; }
+.cost-blocks .v { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.cost-blocks .k { font-size: 11px; color: var(--c-dim); }
+.seg { display: flex; gap: 4px; flex-wrap: wrap; }
+.seg button { background: #2a2f36; border: 1px solid #3d444d; border-radius: 5px; color: var(--c-text);
+  padding: 3px 7px; font-size: 11px; cursor: pointer; text-align: center; line-height: 1.25; }
+.seg button.on { border-color: var(--c-accent); background: #2a1a1e; color: #fff; }
+.seg button[disabled] { opacity: .4; cursor: not-allowed; }
+.seg button .fee { display: block; font-size: 9.5px; color: var(--c-dim); }
+.seg button.on .fee { color: #e6a0aa; }
+.calc-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 6px; }
+.calc-row .lbl { width: 52px; color: var(--c-dim); font-size: 11px; flex: none; }
+.share { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: #262b31; margin: 6px 0; }
+.share i { display: block; height: 100%; }
+.legend { display: flex; gap: 10px; flex-wrap: wrap; font-size: 11px; color: var(--c-dim); }
+.legend b { color: var(--c-text); font-variant-numeric: tabular-nums; }
+
+/* 趋势图 */
+.ind-trends { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+.trend-hd { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 4px; }
+.trend-hd .t { font-size: 12px; color: #fff; }
+.trend-hd .v { font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.ind-trends svg { display: block; width: 100%; height: 96px; }
+
+@media (max-width: 960px) {
+  .ind-kpis { grid-template-columns: repeat(3, 1fr); }
+  .ind-grid2 { grid-template-columns: 1fr; }
+  .cost-blocks { grid-template-columns: repeat(2, 1fr); }
+}
+@media (max-width: 719px) {
+  .ind-kpis, .ind-kpis.four { grid-template-columns: repeat(2, 1fr); }
+  .ind-trends { grid-template-columns: 1fr; }
+  .cost-blocks { grid-template-columns: 1fr; }
+}

@@ -3,6 +3,9 @@
 // 与 webdav.ts（纯协议，Node 可测）分离：本文件带存储/权限副作用（chrome 全局），不可被单测导入。
 import { parseOrigin } from './davError';
 import type { WebdavConfig } from './webdav';
+import { logger } from '../log';
+
+const log = logger('backup');
 
 export interface WebdavState {
   lastSyncAt: number;
@@ -59,7 +62,7 @@ export async function getWebdavState(): Promise<WebdavState> {
     return (r.webdavState as WebdavState | undefined) ?? { lastSyncAt: 0, lastError: null };
   }
   if (typeof localStorage !== 'undefined') {
-    try { return JSON.parse(localStorage.getItem(LS_KEY + '.state') || '{"lastSyncAt":0,"lastError":null}') as WebdavState; } catch { /* fallthrough */ }
+    try { return JSON.parse(localStorage.getItem(LS_KEY + '.state') || '{"lastSyncAt":0,"lastError":null}') as WebdavState; } catch (e) { log.debug('预览环境 WebDAV 状态解析失败，按未同步处理', e); }
   }
   return { lastSyncAt: 0, lastError: null };
 }
@@ -95,7 +98,7 @@ export async function ensureWebdavPermission(url: string): Promise<void> {
     if (!ok) throw new Error('授权弹窗被拒绝（或未弹出）');
   } catch (e) {
     const msg = (e as Error)?.message || String(e);
-    console.warn('[backup] WebDAV 权限申请失败', e);
+    log.warn('WebDAV 权限申请失败', e);
     throw new Error(`授权失败：${msg}`);
   }
 }

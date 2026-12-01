@@ -66,7 +66,7 @@ function ffCell(r: FactionMemberRow): string {
 }
 
 function actionsCell(r: FactionMemberRow): string {
-  const chat = `<a class="tgt-chat" data-chat="${r.xid}" data-name="${esc(r.name)}" title="打开 Torn 原生 DM 聊天窗（仅单次手动点击）">私聊</a>`;
+  const chat = `<a class="tgt-chat" data-chat="${r.xid}" data-name="${esc(r.name)}" title="打开 DM：默认新标签开资料页并复制用户名；开启「原生私聊调起」后直接弹聊天窗（单次手点触发）">私聊</a>`;
   const atk = `<a class="user-link" href="https://www.torn.com/page.php?sid=attack&user2ID=${r.xid}" target="_blank" rel="noopener" title="跳转攻击页（不自动攻击）">打</a>`;
   return `${chat} ${atk}`;
 }
@@ -92,5 +92,5 @@ export const TIPS: Record<string, string> = {
   lastActionTs: '最后行动距现在的时间',
   bs: 'ffscouter BS 估算值（众包数据）；超 14 天灰色提示重扫；未收录成员不参与 BS/FF 过滤',
   ff: 'FF Scouter 估算的 Fair Fight（按你的 BS 服务端计算，上限 3）：≥3 = 尊重收益上限；<2 = 弱目标',
-  act: '私聊 = 打开 Torn 原生 DM 窗口（需 torn.com 标签页在线，单次手动点击）；打 = 跳转攻击页',
+  act: '私聊 = 打开 DM（默认开资料页 + 复制用户名；设置页开启「原生私聊调起」后直接弹聊天窗）；打 = 跳转攻击页',
 };

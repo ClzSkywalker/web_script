@@ -5,20 +5,28 @@ import { browser } from '#imports';
 import App from './App.vue';
 import { router } from './router';
 import { DB } from '../../lib/core/db';
+import { loadCatalog } from '../../lib/catalog';
 import './style/index.css';
+import { logger } from '../../lib/core/log';
+
+const log = logger('app');
 
 // 弹窗存活报备（2026-11-29「点图标弹窗闪退」最终修复）：下载 UI（下载气泡/下载栏）会抢焦点
 // 顶掉 action popup——即使下载由后台 SW 发起也一样。弹窗经此端口向 SW 报备存活，SW 在弹窗
 // 存活期间延迟一切备份落盘，弹窗关闭（端口自动断开）后再执行；下载从此不可能与弹窗抢焦点。
-// SW 侧按 port.sender.tab 区分：弹窗无 tab、全屏标签页（mode=full）有 → 后者不纳入门控。
+// 端口名自己声明模式：只有 action popup 用 'backup-ui'（纳入门控），全屏标签页用 'backup-ui-full'
+//（不受下载影响，SW 直接忽略）——不再让 SW 用 sender.url 反推页面模式。
 try {
   if ((browser as { runtime?: { id?: string } } | undefined)?.runtime?.id) {
-    browser.runtime.connect({ name: 'backup-ui' });
+    const isFull = new URLSearchParams(location.search).get('mode') === 'full';
+    browser.runtime.connect({ name: isFull ? 'backup-ui-full' : 'backup-ui' });
   }
 } catch { /* 非扩展环境（localhost 预览）无 SW，跳过 */ }
 
 void (async () => {
   // 与旧 app.js 一致：先开 IndexedDB（getSetting 等操作依赖），失败不阻塞渲染
-  try { await DB.init(); } catch (e) { console.error('[app] DB 初始化失败', e); }
+  try { await DB.init(); } catch (e) { log.error('DB 初始化失败', e); }
+  // 固定信息表（物品/股票/商店名字与图片）：本地 JSON，一次读取常驻内存；失败只退化为 #id
+  await loadCatalog();
   createApp(App).use(createPinia()).use(router).mount('#app');
 })();

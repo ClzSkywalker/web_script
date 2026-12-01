@@ -1,5 +1,5 @@
 <template>
-  <div class="tbl-wrap">
+  <div :class="bare ? 'tbl-wrap tbl-bare' : 'tbl-wrap'">
     <table class="emp" :style="shell.style">
       <colgroup v-html="shell.colgroup"></colgroup>
       <thead><tr v-html="shell.ths" @click="onThClick"></tr></thead>
@@ -16,9 +16,10 @@
 // - 表头 ? 释义不触发排序（closest('.th-q') 守卫，契约同 DataTable）；
 //   点击 th → emit('sort', data-key)（升→降→默认的循环在调用方 store）
 // - tbody 行由调用方通过默认 slot 渲染；需要行内交互（如目标看板私聊按钮事件委托）时监听 body-click
+// - bare：去掉外框/最小高度（嵌在 .card/.ind-card 里的表用），其余（吸顶、定宽、横滚）不变
 import type { TableShell } from '../lib/ui/tableShell';
 
-defineProps<{ shell: TableShell }>();
+defineProps<{ shell: TableShell; bare?: boolean }>();
 const emit = defineEmits<{ sort: [key: string]; 'body-click': [e: MouseEvent] }>();
 
 function onThClick(e: MouseEvent) {

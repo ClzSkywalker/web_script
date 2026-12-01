@@ -1,11 +1,6 @@
 // 员工域单测：行构建（风险分/红旗/安定期）/ 过滤排序 / CSV 映射（旧版这些逻辑困在页面里无测试，Stage 3 补齐）
 import { describe, it, expect } from 'vitest';
-import { buildRows, parseNewsTrains, filterSortRows } from '../lib/employees/rows';
-import { buildCsvRows } from '../lib/employees/csv';
-import { COLS } from '../lib/employees/columns';
-import adapter from '../lib/company/types/38-mining';
-import { mergePositions, resolveHardPositions } from '../lib/core/registry';
-import type { CellCtx, CompanyData, EmpRow, PosBundle, RawEmployee } from '../lib/employees/types';
+import { buildRows, parseNewsTrains, filterSortRows, buildCsvRows, COLS, mining as adapter, mergePositions, resolveHardPositions, type CellCtx, type CompanyData, type EmpRow, type PosBundle, type RawEmployee } from '../lib/employees';
 
 const posBundle: PosBundle = {
   map: mergePositions(adapter, {}),

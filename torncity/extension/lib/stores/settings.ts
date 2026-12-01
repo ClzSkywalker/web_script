@@ -8,8 +8,9 @@ import { getSetting, setSetting } from '../core/db';
 import { CONFIG } from '../core/config';
 import { toast } from '../../components/toast';
 import { useAppStore } from './app';
-import { storageGetFFKey, storageSetFFKey } from '../faction-war/ffKey';
-import { checkFFKey, type FfKeyInfo } from '../faction-war/ffscouter';
+import { storageGetFFKey, storageSetFFKey, checkFFKey, ensureFfPermission, type FfKeyInfo } from '../faction-war';
+import { checkLogAccess } from '../economy/collect';
+import { DM_BRIDGE_KEY, isDmBridgeEnabled } from '../torn-site/chatClient';
 
 export interface KeyInfo {
   user_id?: number;
@@ -28,17 +29,23 @@ export const useSettingsStore = defineStore('settings', () => {
   const ffHasCustomKey = ref(false);        // 已保存过独立 FF key（否则运行时回退主 key）
   const ffInfo = ref<FfKeyInfo | null>(null);
   const ffValidating = ref(false);
+  // —— 经济收益：日志权限自检（user → log 需 Full Access；与主 key 同一把） ——
+  const logAccess = ref<{ ok: boolean; text: string } | null>(null);
+  const logChecking = ref(false);
+  // —— 原生私聊调起（React fiber 直调，默认关闭；见 chatClient.ts 的合规说明） ——
+  const dmBridge = ref(false);
 
   /** 进入设置页的初始化：key 徽标 / 已存 key 明文回显 / 阈值回填 / 已配置 key 的静默校验 */
   async function init() {
     const app = useAppStore();
     const key = await API.getKey();
-    if (key) keyInput.value = key;                      // 明文回显已存主 key（密钥全部明文展示，便于核对；清空改填即换 key）
+    if (key) keyInput.value = key;                      // 回显已存主 key（输入框默认掩码，点「显示」才可见；清空改填即换 key）
     app.setKeyBadge(!!key);
     xanRed.value = (await getSetting<number>('xanRed')) ?? CONFIG.XAN_RED_DEFAULT;
     xanYellow.value = (await getSetting<number>('xanYellow')) ?? CONFIG.XAN_YELLOW_DEFAULT;
+    dmBridge.value = await isDmBridgeEnabled();
     const ffKey = await storageGetFFKey();
-    if (ffKey) ffKeyInput.value = ffKey;                // 独立 FF key 同样明文回显；清空输入框再保存 = 回退主 key（语义不变）
+    if (ffKey) ffKeyInput.value = ffKey;                // 独立 FF key 同样回显（掩码显示）；清空输入框再保存 = 回退主 key（语义不变）
     ffHasCustomKey.value = !!ffKey;
     if (key) await validateKey(false);
   }
@@ -105,6 +112,11 @@ export const useSettingsStore = defineStore('settings', () => {
         toast('已清除独立 FF key（阅兵将使用主 key）', 'info');
         return true;
       }
+      // 校验要把 key 发给 ffscouter 一次：先拿下该域的 optional 权限（仍在该按钮的手势上下文里）
+      if (!(await ensureFfPermission())) {
+        toast('需要授权 ffscouter.com 才能校验 FF key（授权弹窗被拒绝）', 'warning', 5000);
+        return false;
+      }
       const r = await checkFFKey(typed);
       if (!r.ok) {
         ffInfo.value = null;
@@ -121,6 +133,29 @@ export const useSettingsStore = defineStore('settings', () => {
     }
   }
 
+  /** 原生私聊调起开关（默认关闭；开启即接受 Torn《SCRIPTING ABUSE》相关风险） */
+  async function setDmBridge(v: boolean): Promise<void> {
+    dmBridge.value = v;
+    await setSetting(DM_BRIDGE_KEY, v);
+    if (v) toast('已开启原生私聊调起：风险由你承担（说明见设置页）', 'warning', 6000);
+    else toast('已关闭原生私聊调起：私聊将改为打开资料页', 'success');
+  }
+
+  /** 经济收益：实测当前 key 能否读 /user/log（Limited key 会返回 error 16） */
+  async function checkEconomyLog(): Promise<boolean> {
+    logChecking.value = true;
+    try {
+      const r = await checkLogAccess();
+      logAccess.value = r.ok
+        ? { ok: true, text: '可读日志（示例：' + (r.sample ?? '近期无日志') + '）' }
+        : { ok: false, text: r.error ?? '未知错误' };
+      if (!r.ok) toast('日志权限校验失败：' + (r.error ?? ''), 'error', 7000);
+      return r.ok;
+    } finally {
+      logChecking.value = false;
+    }
+  }
+
   /** 清除全部本地数据（IndexedDB 各 store + 本机 API key / FF key） */
   async function wipe() {
     const { DB } = await import('../core/db');
@@ -128,6 +163,7 @@ export const useSettingsStore = defineStore('settings', () => {
     await DB.clearAll();
     await API.setKey(null);
     await storageSetFFKey(null);
+    logAccess.value = null;
     keyInfo.value = null;
     keyInput.value = '';
     ffKeyInput.value = '';
@@ -142,6 +178,7 @@ export const useSettingsStore = defineStore('settings', () => {
   return {
     keyInfo, validating, keyInput, xanRed, xanYellow,
     ffKeyInput, ffHasCustomKey, ffInfo, ffValidating,
-    init, validateKey, saveXan, validateFFKey, wipe,
+    logAccess, logChecking, dmBridge,
+    init, validateKey, saveXan, validateFFKey, setDmBridge, checkEconomyLog, wipe,
   };
 });

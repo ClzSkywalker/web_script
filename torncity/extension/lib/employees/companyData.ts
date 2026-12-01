@@ -1,11 +1,16 @@
 // 公司数据获取/岗位定义/编制目标/每日快照（自旧 employees.js 抽出，行为逐行等价；I/O 但视图无关）
 import { API } from '../core/api';
 import { DB, getSetting } from '../core/db';
-import { AppCache } from '../core/cache';
+import { defineCache } from '../core/cache';
+import { CACHE_POLICIES } from '../core/cachePolicies';
 import { CONFIG } from '../core/config';
-import { Registry, normalizePositions, mergePositions, resolveHardPositions } from '../core/registry';
+import { Registry, normalizePositions, mergePositions, resolveHardPositions } from './company/registry';
+import { resolveStaffing } from './allocation';
 import { todayKey } from '../utils/date';
 import type { CompanyData, PosBundle, RawEmployee, StaffingInfo } from './types';
+import { logger } from '../core/log';
+
+const log = logger('employees');
 
 /** 1 次 v1 请求拉 profile+employees+detailed+news；v1 profile 缺容量时补 v2 /company/profile */
 export async function fetchCompanyData(): Promise<CompanyData> {
@@ -18,13 +23,13 @@ export async function fetchCompanyData(): Promise<CompanyData> {
   // 容量（employees.hired/capacity）：v1 profile 部分版本不返回 —— 用 v2 补齐
   if (!profile.employees?.capacity) {
     try {
-      console.log('[TCM] v1 profile 缺 employees.capacity，改用 v2 /company/profile 补齐');
+      log.info('v1 profile 缺 employees.capacity，改用 v2 /company/profile 补齐');
       const p2 = await API.v2('/company/profile');
       const pr = p2?.profile || p2 || {};
       if (pr.employees) profile.employees = pr.employees;
       if (!typeId && pr.type != null) typeId = Number(pr.type?.id ?? pr.type) || 0;
     } catch (e) {
-      console.warn('[TCM] v2 profile 获取失败（容量将显示为 ?）：', (e as Error).message);
+      log.warn('v2 profile 获取失败（容量将显示为 ?）：', (e as Error).message);
     }
   }
   if (!typeId && detailed.company_type) typeId = Number(detailed.company_type);
@@ -64,7 +69,7 @@ export async function getPositionsData(typeId: number, force = false): Promise<P
       apiMap = normalizePositions(t?.positions);
       await DB.put('positions_cache', { type_id: Number(typeId), ts: Date.now(), positions: apiMap });
     } catch (e) {
-      console.warn('[employees] 岗位定义拉取失败，使用兜底表', e);
+      log.warn('岗位定义拉取失败，使用兜底表', e);
       if (cached) apiMap = cached.positions;
     }
   }
@@ -80,7 +85,6 @@ export async function loadStaffing(pos: PosBundle | null, capacity: number | nul
   if (!adapter) return null;
   const key = `staffing.${adapter.typeId}.${capacity ?? 'x'}`;
   const custom = await getSetting<Record<string, number>>(key, null);
-  const { resolveStaffing } = await import('../modules/allocation');
   return { ...resolveStaffing(adapter, custom, capacity), key };
 }
 
@@ -94,11 +98,12 @@ export async function saveSnapshot(data: CompanyData): Promise<void> {
       detailed: data.detailed,
       employees: data.employees,
     });
-  } catch (e) { console.warn('[employees] 快照保存失败', e); }
+  } catch (e) { log.warn('快照保存失败', e); }
 }
 
-/** 内存缓存键（AppCache：页面内 24h TTL；强刷走 ttl=0） */
-export const COMPANY_CACHE_KEY = 'companyData';
+/** 页面内 24h 缓存（不跨会话持久化，保持既有行为；强刷走 force） */
+const companyCache = defineCache<CompanyData>('employees:companyData', CACHE_POLICIES['employees:companyData']);
+
 export async function cachedCompanyData(force: boolean): Promise<CompanyData> {
-  return AppCache.getOrFetch(COMPANY_CACHE_KEY, fetchCompanyData, force ? 0 : CONFIG.TTL_COMPANY_MS);
+  return (await companyCache.getOrLoad(undefined, fetchCompanyData, { force })).value;
 }

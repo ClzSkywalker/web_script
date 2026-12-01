@@ -3,7 +3,8 @@
 // 三通道共用：background 闹钟/启动补采（无 DOM 环境可用）与页面手动采集；toast 反馈由 store 层负责。
 import { API } from '../core/api';
 import { DB } from '../core/db';
-import { collectGate, numOr0, type FinanceRaw, type FinanceRecord, type StockItemRaw } from '../modules/finance';
+import { collectGate, type FinanceRaw, type FinanceRecord, type StockItemRaw } from './model';
+import { numOr0 } from '../utils/num';
 
 export interface CollectResult {
   status: 'collected' | 'exists' | 'gate-blocked' | 'error';
@@ -13,8 +14,8 @@ export interface CollectResult {
 
 type AnyObj = Record<string, any>;
 
-/** 从 v1 混合响应构造原始字段（字段名经 F1 实测确认，需求 §12；宽容数值化防缺省） */
-function buildRaw(j: AnyObj): FinanceRaw {
+/** 从 v1 混合响应构造原始字段（纯函数，可单测；字段名经 F1 实测确认，需求 §12；宽容数值化防缺省） */
+export function buildRaw(j: AnyObj): FinanceRaw {
   const c = j.company || {};
   const det = j.company_detailed || {};
   const emps = j.company_employees || {};
@@ -53,8 +54,8 @@ function buildRaw(j: AnyObj): FinanceRaw {
   };
 }
 
-/** news 对象 → 闸门输入（text 保留原文，闸门内部剥标签识别日报） */
-function newsItems(j: AnyObj): { text: string; ts: number }[] {
+/** news 对象 → 闸门输入（纯函数，可单测；text 保留原文，闸门内部剥标签识别日报） */
+export function newsItems(j: AnyObj): { text: string; ts: number }[] {
   const news = j.news || {};
   return Object.values(news).map((n) => {
     const it = (n || {}) as AnyObj;

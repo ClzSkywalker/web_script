@@ -10,6 +10,9 @@
 import { defineContentScript } from '#imports';
 import { TORN_POST_FLAG, MSG_OPEN_DM, MSG_OPEN_DM_RESULT, type OpenDmRequest } from '../lib/torn-site/protocol';
 import { handleOpenDm } from '../lib/torn-site/openDm';
+import { logger } from '../lib/core/log';
+
+const log = logger('chat');
 
 export default defineContentScript({
   matches: ['https://www.torn.com/*'],
@@ -23,6 +26,6 @@ export default defineContentScript({
         window.postMessage({ flag: TORN_POST_FLAG, type: MSG_OPEN_DM_RESULT, requestId: d.requestId, ...r }, window.location.origin);
       });
     });
-    console.log('[Torn 工作台] 聊天桥（MAIN 世界）已注入');
+    log.info('聊天桥（MAIN 世界）已注入');
   },
 });

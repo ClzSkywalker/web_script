@@ -1,9 +1,6 @@
 // 矿业适配器完整性 + registry 归一化/合并（移植自旧 tests/run-tests.js）
 import { describe, it, expect } from 'vitest';
-import adapter from '../lib/company/types/38-mining';
-import {
-  Registry, normalizePositions, mergePositions, resolveHardPositions, matchSpecial,
-} from '../lib/core/registry';
+import { mining as adapter, Registry, normalizePositions, mergePositions, resolveHardPositions, matchSpecial } from '../lib/employees';
 
 describe('矿业适配器完整性', () => {
   it('38 岗位兜底表共 8 个岗位', () => {

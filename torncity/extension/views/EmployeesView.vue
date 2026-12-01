@@ -9,8 +9,8 @@
 
     <template v-else>
       <!-- 限速/错误横幅（旧 renderBanner） -->
-      <div v-if="st.rateWait" class="page-section">
-        <div class="banner warn">API 限速，{{ st.rateWait.sec }} 秒后自动重试（已重试 {{ st.rateWait.retry }}/{{ st.rateWait.max }}）…</div>
+      <div v-if="app.rateWait" class="page-section">
+        <div class="banner warn">API 限速，{{ app.rateWait.sec }} 秒后自动重试（已重试 {{ app.rateWait.retry }}/{{ app.rateWait.max }}）…</div>
       </div>
       <div v-if="st.error" class="page-section">
         <div class="banner" :class="st.data ? 'warn' : 'error'">
@@ -35,14 +35,14 @@
           <template v-if="st.pos">
             <!-- 主数据区：填满视口剩余高度（布局契约 .page-primary） -->
             <div v-if="st.filtered.length" class="page-primary">
-              <DataTable :cols="COLS" :rows="pagedRows" :ctx="st.cellCtx"
+              <EmployeesTable :cols="COLS" :rows="pagedRows" :ctx="st.cellCtx"
                 :sort-key="st.sort.key" :sort-dir="st.sort.dir" :tips="COL_TIPS" :open-id="st.open"
                 @sort="st.toggleSort" @row-click="onRowClick">
                 <template #th="{ col }">
                   <span v-if="col.key === 'xan' && st.xanProgress" class="dim"> {{ st.xanProgress.done }}/{{ st.xanProgress.total }}</span>
                 </template>
                 <template #detail="{ row }"><EmployeeDetail :row="row" /></template>
-              </DataTable>
+              </EmployeesTable>
             </div>
             <div v-if="st.filtered.length" class="page-footer">
               <Pager v-if="st.pages > 1" :page="pageModel" :pages="st.pages" :total="st.filtered.length"
@@ -85,12 +85,10 @@
 //           分页+图例 = .page-footer（钉底）。重绘由响应式完成——旧版 scrollTop 补偿不再需要。
 import { computed, onMounted, ref, watch } from 'vue';
 import { useEmployeesStore } from '../lib/stores/employees';
-import { COLS, COL_TIPS, PAGE_SIZE } from '../lib/employees/columns';
 import type { ApiErrorKind } from '../lib/core/config';
 import type { ApiError } from '../lib/core/api';
 import { CONFIG } from '../lib/core/config';
-import type { EmpRow } from '../lib/employees/types';
-import DataTable from '../components/DataTable.vue';
+import EmployeesTable from './employees/EmployeesTable.vue';
 import Pager from '../components/Pager.vue';
 import StaffingPanel from './employees/StaffingPanel.vue';
 import SuggestionsCard from './employees/SuggestionsCard.vue';
@@ -98,8 +96,11 @@ import DiffCard from './employees/DiffCard.vue';
 import EmployeesFilterBar from './employees/EmployeesFilterBar.vue';
 import EmployeeDetail from './employees/EmployeeDetail.vue';
 import StaffingEditor from './employees/StaffingEditor.vue';
+import { COLS, COL_TIPS, PAGE_SIZE, type EmpRow } from '../lib/employees';
+import { useAppStore } from '../lib/stores/app';
 
 const st = useEmployeesStore();
+const app = useAppStore();
 const editorOpen = ref(false);
 
 function onRowClick(r: EmpRow) { void st.toggleRow(r.id); }
