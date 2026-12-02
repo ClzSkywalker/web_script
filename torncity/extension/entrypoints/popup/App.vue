@@ -7,7 +7,11 @@
       <span class="badge" :class="app.keyConfigured ? 'b-green' : 'b-gray'" title="API key 状态">
         {{ app.keyConfigured ? 'key 已配置' : '未配置' }}
       </span>
-      <span class="dim" title="近 60 秒 API 用量（限速 100/分，弹窗与后台共享计数）">{{ app.apiUsage }}/100</span>
+      <span
+        class="dim"
+        :class="{ warn: app.apiUsage >= rateCap }"
+        :title="`近 60 秒真实请求数（弹窗与后台共享计数）。本扩展自压到 ${rateCap}/分，另 ${RATE_LIMIT_PER_MIN - rateCap} 次留给同账号其它工具；扫描时会稳定停在这个上限，说明正在按上限跑，不是卡住`"
+      >{{ app.apiUsage }}/{{ rateCap }}</span>
       <span v-if="app.rateWait" class="badge b-yellow" title="官方 API 返回限速（错误码 5），正在自动退避重试">
         限速 · {{ app.rateWait.sec }}s 后重试
       </span>
@@ -22,14 +26,18 @@
 
   <div class="layout">
     <nav class="sidebar">
-      <RouterLink to="/dashboard" class="nav-item" active-class="active"><span class="nav-ico">🏠</span><span class="nav-txt">仪表盘</span></RouterLink>
-      <RouterLink to="/employees" class="nav-item" active-class="active"><span class="nav-ico">👷</span><span class="nav-txt">员工管理</span></RouterLink>
-      <RouterLink to="/finance" class="nav-item" active-class="active"><span class="nav-ico">📊</span><span class="nav-txt">经营数据</span></RouterLink>
-      <RouterLink to="/targets" class="nav-item" active-class="active"><span class="nav-ico">⚔️</span><span class="nav-txt">帮派战</span></RouterLink>
-      <RouterLink to="/training" class="nav-item" active-class="active"><span class="nav-ico">🏋️</span><span class="nav-txt">训练规划</span></RouterLink>
-      <RouterLink to="/economy" class="nav-item" active-class="active"><span class="nav-ico">💰</span><span class="nav-txt">经济收益</span></RouterLink>
-      <RouterLink to="/industry" class="nav-item" active-class="active"><span class="nav-ico">🏭</span><span class="nav-txt">行业分析</span></RouterLink>
-      <RouterLink to="/settings" class="nav-item" active-class="active"><span class="nav-ico">⚙</span><span class="nav-txt">设置</span></RouterLink>
+      <div v-for="g in NAV_GROUPS" :key="g.title" class="nav-grp">
+        <div class="nav-grp-t">{{ g.title }}</div>
+        <RouterLink v-for="it in g.items" :key="it.to" :to="it.to" class="nav-item" active-class="active">
+          <NavIcon :name="it.icon" /><span class="nav-txt">{{ it.label }}</span>
+          <span v-if="it.to === '/watch' && watchHits > 0" class="nav-badge" :title="`${watchHits} 个目标当前符合监视条件`">{{ watchHits }}</span>
+        </RouterLink>
+      </div>
+      <div class="nav-bottom">
+        <RouterLink :to="NAV_SETTINGS.to" class="nav-item" active-class="active">
+          <NavIcon :name="NAV_SETTINGS.icon" /><span class="nav-txt">{{ NAV_SETTINGS.label }}</span>
+        </RouterLink>
+      </div>
     </nav>
     <main class="content">
       <ToastHost />
@@ -41,10 +49,11 @@
 <script setup lang="ts">
 // AppShell：顶栏 + 侧栏 + 路由出口。替代旧 index.html + app.js + ui/router.js。
 // 模式类与旧版一致：?mode=full → body.is-full；扩展弹窗环境 → html.is-popup（780×600 钳制）；本地预览两者皆非。
-import { computed, onBeforeUnmount, onMounted } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { browser } from '#imports';
 import { useAppStore } from '../../lib/stores/app';
+import { CONFIG } from '../../lib/core/config';
 import { useDashboardStore } from '../../lib/stores/dashboard';
 import { useEmployeesStore } from '../../lib/stores/employees';
 import { useFinanceStore } from '../../lib/stores/finance';
@@ -54,11 +63,30 @@ import { useEconomyStore } from '../../lib/stores/economy';
 import { useIndustryStore } from '../../lib/stores/industry';
 import { useBackupStore } from '../../lib/stores/backup';
 import { API } from '../../lib/core/api';
+import { NAV_GROUPS, NAV_SETTINGS } from '../../lib/ui/nav';
+import { getSetting } from '../../lib/core/db';
+import { useWatchStore } from '../../lib/stores/watch';
 import ToastHost from '../../components/ToastHost.vue';
+import NavIcon from '../../components/NavIcon.vue';
 
 const app = useAppStore();
+/** 侧栏「监视」徽标：轮询那一拍会把命中数写进 settings.watch.stats，这里只读，10s 对一次 */
+const watchStore = useWatchStore();          // 只读，不 init：监视页自己会初始化并轮询
+const watchHitsDb = ref(0);
+/** 监视页开着时用 store 的实时值（改规则立即生效）；在别的页面就读后台写下的快照 */
+const watchHits = computed(() => (watchStore.targets.length ? watchStore.hits : watchHitsDb.value));
+let watchHitsTimer: ReturnType<typeof setInterval> | undefined;
+async function refreshWatchHits() {
+  try {
+    const s = await getSetting<{ hits: number }>('watch.stats');
+    watchHitsDb.value = Math.max(0, s?.hits ?? 0);
+  } catch { /* 读不到就当 0 */ }
+}
 const route = useRoute();
 const router = useRouter();
+/** 顶栏用量分母用自压上限（60），不是官方 100：其余额度留给同账号其它工具 */
+const rateCap = CONFIG.RATE_LIMIT_SHARED_CAP;
+const RATE_LIMIT_PER_MIN = CONFIG.RATE_LIMIT_PER_MIN;
 const dashboard = useDashboardStore();
 const employees = useEmployeesStore();
 const finance = useFinanceStore();
@@ -97,8 +125,15 @@ onMounted(async () => {
 
   // 顶栏 API 用量（1s）
   usageTimer = setInterval(() => app.refreshUsage(), 1000);
+
+  // 侧栏「监视」徽标（命中数）：进页面读一次，之后 10s 对一次
+  void refreshWatchHits();
+  watchHitsTimer = setInterval(() => void refreshWatchHits(), 10_000);
 });
-onBeforeUnmount(() => clearInterval(usageTimer));
+onBeforeUnmount(() => {
+  clearInterval(usageTimer);
+  if (watchHitsTimer) clearInterval(watchHitsTimer);
+});
 
 function onRefresh() {
   // 旧版 Router.refresh()：仪表盘强刷公司数据；员工页重新拉数据；经营数据页重读本地+尝试补采；

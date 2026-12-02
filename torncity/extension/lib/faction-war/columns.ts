@@ -1,6 +1,7 @@
-// 列定义与单元格渲染（输出受控 HTML，插值全部经 esc/kfmt/fmtInt —— XSS 纪律同 lib/employees/columns.ts）
+// 列定义与单元格渲染（输出受控 HTML，插值全部经 esc/fmtShort/fmtInt —— XSS 纪律同 lib/employees/columns.ts）
 // 操作列：私聊为 data-chat 委托按钮（TargetsTable 事件委托 → store.chat），打 = 跳转链接（用户手点非请求）。
-import { esc, fmtInt, kfmt, ago } from '../utils/format';
+// 不分页：全量行交给 .tbl-wrap 内部滚动（需求 v1.1 用户要求）。
+import { esc, fmtInt, fmtShort, ago } from '../utils/format';
 import type { TableCol } from '../ui/tableShell';
 import { hospRemainingSec } from './rows';
 import { CONFIG } from '../core/config';
@@ -10,8 +11,6 @@ export interface TargetCtx { now: number }
 export interface TargetColumn extends TableCol {
   render: (r: FactionMemberRow, ctx: TargetCtx) => string;
 }
-
-export const PAGE_SIZE = 25;
 
 const ONLINE_BADGE: Record<string, string> = {
   Online: '<span class="badge b-green">在线</span>',
@@ -36,7 +35,10 @@ function statusCell(r: FactionMemberRow, ctx: TargetCtx): string {
   const rem = hospRemainingSec(r, ctx.now);
   let body = esc(r.statusDesc || r.state || '—');
   if (rem != null) {
-    body = `住院 剩<b>${esc(dur(rem))}</b>${r.earlyDischarge ? ' <span class="c-blue" title="可早期出院">⏩</span>' : ''}`;
+    // rem = 0：名册快照里的出院时刻已过，但成员状态要等下一次刷新——如实标注，不假装还在院
+    body = rem > 0
+      ? `住院 剩<b>${esc(dur(rem))}</b>${r.earlyDischarge ? ' <span class="c-blue" title="可早期出院">⏩</span>' : ''}`
+      : '<span class="dim">住院已到出院时间（待刷新）</span>';
   } else if (r.state === 'Okay') {
     body = esc(r.details || '正常');
   }
@@ -55,7 +57,8 @@ function bsCell(r: FactionMemberRow): string {
   if (r.bs == null) return '<span class="badge b-gray" title="未阅兵或 ffscouter 未收录该玩家">未收录</span>';
   const stale = r.ffUpdatedAt != null && Date.now() - r.ffUpdatedAt > CONFIG.FF_STALE_MS;
   const updated = r.ffUpdatedAt ? ` · 更新于 ${new Date(r.ffUpdatedAt).toLocaleString('zh-CN')}` : '';
-  return `<span class="${stale ? 'dim' : ''}" title="${esc(r.bsHuman ?? '')}估算${updated}${stale ? '（超 14 天，建议重扫）' : ''}">${kfmt(r.bs)}</span>`;
+  // 单位随量级走：≥1e9 → b、≥1e6 → m（Torn 紧凑口径）；完整值保留在悬停里
+  return `<span class="${stale ? 'dim' : ''}" title="${esc(fmtInt(r.bs))}（${esc(r.bsHuman ?? '')}估算）${updated}${stale ? '（超 14 天，建议重扫）' : ''}">${fmtShort(r.bs)}</span>`;
 }
 
 function ffCell(r: FactionMemberRow): string {

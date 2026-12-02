@@ -1,6 +1,8 @@
-// Torn API 客户端：串行限速（670ms）+ 错误码 5 退避 + 60 秒用量计数 —— 与旧 js/core/api.js 行为等价
-// 计数口径：官方限速按「每把 key 每分钟」算，不按上下文算。popup 与 SW 各持一份内存计数会叠加到
-// ~180/min（两次 90），所以 60s 窗口通过 chrome.storage.session 在两处共享（见 _budget）。
+// Torn API 客户端：串行限速（1000ms，= 60 次/分）+ 错误码 5 退避 + 60 秒用量计数 —— 与旧 js/core/api.js 行为等价
+// 计数口径：官方限速按「账号每分钟」算（该账号所有 key 合计），不按上下文算。多个扩展页（popup/全屏标签）
+// 与 SW 各持一份内存计数会叠加，所以 60s 窗口通过 chrome.storage.session 共享（见 _gate），
+// 且闸门临界区用 Web Locks（同起源跨标签页）串行化——否则两个标签页可能同时读到「窗口还有空位」并各发一个，
+// 把自压上限打穿。本扩展自压到 60 次/分，其余额度留给同账号的其它工具。
 // 合规：仅访问 api.torn.com（manifest host_permissions 硬约束）；只读 selections
 // 变更：死代码 API.keyInfo() 已剔除；key 读写拆至 keyStorage.ts
 import { CONFIG, API_ERROR_KINDS, type ApiErrorKind } from './config';
@@ -15,6 +17,19 @@ export type TornJson = Record<string, any>;
 
 const WINDOW_MS = 60_000;
 const SHARED_WINDOW_KEY = 'api:reqWindow';
+/** 跨标签页闸门锁名（chrome-extension:// 同起源共享；SW 与所有扩展页抢同一把） */
+const GATE_LOCK = 'tci:api-gate';
+
+/**
+ * 在 Web Lock 内执行闸门临界区。
+ * Web Locks 在同起源的任何浏览上下文（扩展页、SW）间互斥；没有该 API 时直接执行（单上下文语义）。
+ */
+function withGateLock(fn: () => Promise<void>): Promise<void> {
+  const locks = (globalThis as { navigator?: { locks?: { request(name: string, cb: () => Promise<void>): Promise<void> } } })
+    .navigator?.locks;
+  if (!locks || typeof locks.request !== 'function') return fn();
+  return locks.request(GATE_LOCK, fn);
+}
 
 interface SessionStore {
   get(key: string): Promise<Record<string, unknown>>;
@@ -43,7 +58,8 @@ type Category = 'company' | 'torn' | 'user' | 'key' | 'faction';
 export const API = {
   _key: null as string | null,
   _lastCall: 0,
-  _window: [] as number[],           // 本上下文对「近 60s 请求时间戳」的本地镜像（usage() 显示用）
+  _window: [] as number[],           // 「近 60s 请求时间戳」的本地镜像（usage() 显示用；由 _gate 随共享窗口刷新）
+  _gateQueue: Promise.resolve<void>(undefined),   // 闸门排队链：同一上下文同一时刻只放一个进去
   /** 依赖注入点（单测用假时钟/假等待；生产即真实实现） */
   _deps: { sleep: (ms: number) => sleep(ms), now: () => Date.now() },
   onRateLimit: null as null | ((waitSeconds: number, retry: number, maxRetries: number) => void),
@@ -66,6 +82,14 @@ export const API = {
     return this._window.length;
   },
 
+  /** 近 60 秒真实请求数（跨 popup/SW 的共享口径，与闸门同一份数据）。
+   *  顶栏用它而不是本地镜像：另一个上下文在跑时本地镜像会停在旧值，看起来像「卡住不动」。 */
+  async usageShared(): Promise<number> {
+    const full = (await this._readWindow()).filter((t) => this._deps.now() - t < WINDOW_MS);
+    this._window = full;
+    return full.length;
+  },
+
   /** 读共享窗口（跨 popup/SW）；无 session 存储时退回本上下文内存 */
   async _readWindow(): Promise<number[]> {
     const st = sessionStore();
@@ -78,29 +102,53 @@ export const API = {
     }
   },
 
-  /** 用量闸门：窗口已满就先等到最老一条滑出 60s，再把本次请求记进共享窗口 */
-  async _budget(): Promise<void> {
-    const window = (await this._readWindow()).sort((a, b) => a - b);
-    let full = window.filter((t) => this._deps.now() - t < WINDOW_MS);
-    if (full.length >= CONFIG.RATE_LIMIT_SHARED_CAP) {
-      const wait = full[0] + WINDOW_MS - this._deps.now() + 50;
-      if (wait > 0) await this._deps.sleep(wait);
-      full = full.filter((t) => this._deps.now() - t < WINDOW_MS);
+  /** 唯一的限速闸门：串行时隙 + 跨上下文 60s 窗口 + 跨标签页互斥，同一上下文内排队放行。
+   *  为什么排队而不是「各自 sleep」：窗口饱和时若每个调用者各自算出同一段等待并各自睡过去，
+   *  醒来会同时发车形成一个突刺（实测 120 个并发调用者能在一瞬间全部放出）。排队后同一时刻
+   *  只有一个调用者在闸门里，它读到的窗口一定是上一个请求刚写下的最新值。 */
+  async _gate(): Promise<void> {
+    const prev = this._gateQueue;
+    let release!: () => void;
+    this._gateQueue = new Promise<void>((r) => { release = r; });
+    await prev;
+    try {
+      // 临界区在 Web Lock 里跑：同起源的其它扩展页/后台标签页/ SW 会排队，不会同时读到同一个空位。
+      // 无 Web Locks 的环境（Node 单测、老浏览器）退回原来的上下文内排队语义。
+      await withGateLock(() => this._gateCritical());
+    } finally {
+      release();
     }
-    full.push(this._deps.now());
-    this._window = full;
-    const st = sessionStore();
-    if (!st) return;
-    try { await st.set({ [SHARED_WINDOW_KEY]: full }); } catch { /* 写不进共享窗口：仅本地计数节流 */ }
   },
 
-  /** 串行预约时隙：并发调用不会穿透最小间隔 */
-  async _slot(): Promise<void> {
-    const now = this._deps.now();
-    const scheduled = Math.max(now, this._lastCall + CONFIG.MIN_REQUEST_INTERVAL_MS);
-    this._lastCall = scheduled;
-    const wait = scheduled - now;
-    if (wait > 0) await this._deps.sleep(wait);
+  /** 闸门临界区：串行时隙 + 共享窗口读-改-写（必须在 GATE_LOCK 内执行） */
+  async _gateCritical(): Promise<void> {
+    for (;;) {
+      const now = this._deps.now();
+      const full = (await this._readWindow())
+        .filter((t) => now - t < WINDOW_MS)
+        .sort((a, b) => a - b);
+      // 串行间隔从「上一次真正发车」算起（不是从入闸时刻算起）：否则等过窗口的调用者
+      // 一放行就会紧跟上一个请求零间隔发车，形成两连发。共享窗口的是其它标签页也可能刚发过车，
+      // 所以取「本上下文 _lastCall」与「窗口里最新一条」的较大者——跨标签页同样保持最小间隔。
+      const last = full.length ? full[full.length - 1] : 0;
+      const gap = Math.max(this._lastCall, last) + CONFIG.MIN_REQUEST_INTERVAL_MS - now;
+      if (gap > 0) { await this._deps.sleep(gap); continue; }
+
+      if (full.length >= CONFIG.RATE_LIMIT_SHARED_CAP) {
+        // 窗口满：等最老一条滑出 60s 后重新判一次，绝不带着满窗口硬发
+        await this._deps.sleep(Math.max(full[0] + WINDOW_MS - now + 50, 50));
+        continue;
+      }
+
+      full.push(now);
+      this._lastCall = now;
+      this._window = full;
+      const st = sessionStore();
+      if (st) {
+        try { await st.set({ [SHARED_WINDOW_KEY]: full }); } catch { /* 写不进共享窗口：仅本地计数节流 */ }
+      }
+      return;
+    }
   },
 
   async _fetchJson(url: string): Promise<TornJson> {
@@ -141,12 +189,11 @@ export const API = {
     return this._request(url);
   },
 
-  /** 限速请求核心：串行时隙 + 错误码 5 退避 + 网络快速失败 */
+  /** 限速请求核心：串行闸门 + 错误码 5 退避 + 网络快速失败 */
   async _request(url: string): Promise<TornJson> {
     let rateRetries = 0, netRetries = 0, lastErr: Error | null = null;
     for (;;) {
-      await this._slot();            // 单上下文 670ms 串行（平滑突发；也是 _budget 读改写之间的间隔）
-      await this._budget();          // 跨上下文 60s 窗口（官方按 key 计，不按上下文）
+      await this._gate();            // 1200ms 串行 + 跨上下文 60s 窗口，排队放行（官方按账号计，不按上下文）
 
       let j: TornJson | null = null;
       try {

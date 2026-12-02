@@ -111,10 +111,6 @@ export interface Report {
   transferred: number;
   cashRows: CashRow[];
   itemRows: ItemRow[];
-  /** 内部往来（帮派 / 公司资金），只展示不参与收支 */
-  internalIn: number;
-  internalOut: number;
-  internalRows: CashRow[];
   recurringIn: number;
   recurringOut: number;
   coverage: number | null;
@@ -144,12 +140,10 @@ export function buildReport(input: ReportInput): Report {
   );
 
   const cashByCat = new Map<CashCategory, { count: number; amount: number; missing: boolean }>();
-  const internalByCat = new Map<CashCategory, { count: number; amount: number; missing: boolean }>();
   const itemMap = new Map<number, ItemRow>();
   const memoMap = new Map<number, MemoRow>();
 
   let cashIn = 0, cashOut = 0, itemIn = 0, itemConsume = 0, itemTransfer = 0;
-  let internalIn = 0, internalOut = 0;
 
   const bump = (map: typeof cashByCat, cat: CashCategory, amount: number, missing: boolean) => {
     const cur = map.get(cat) ?? { count: 0, amount: 0, missing: false };
@@ -204,13 +198,8 @@ export function buildReport(input: ReportInput): Report {
     const cashPosts = e.posts.filter((p) => p.kind === 'cash');
     const cashAmount = cashPosts.reduce((s, p) => s + p.amount, 0);
 
-    if (e.internal) {
-      // 帮派 / 公司资金：只记内部往来，不进收支
-      const dir = cashPosts[0]?.dir ?? 'out';
-      if (dir === 'in') internalIn += cashAmount; else internalOut += cashAmount;
-      if (e.cashCategory) bump(internalByCat, e.cashCategory, cashAmount, !!e.missingAmount);
-      continue;
-    }
+    // 帮派 / 公司 / 银行的资金搬运是内部往来：不进收支，也不单独统计
+    if (e.internal) continue;
 
     for (const p of e.posts) {
       if (p.kind === 'cash') {
@@ -278,8 +267,15 @@ export function buildReport(input: ReportInput): Report {
   }
 
   const itemRows = [...itemMap.values()].sort((a, b) => (b.valueConsume + b.valueSale) - (a.valueConsume + a.valueSale));
+  // 占比按同方向总额算（与现金账一致）：有流出的看「消耗 + 卖出」，只进不出的看「流入」。
+  // 旧口径一律除以「消耗 + 卖出」，只买入 / 收礼的物品永远是 0%——物品账里绝大多数行都是这种。
+  const totalIn = itemRows.reduce((s, r) => s + r.valueIn, 0);
   const totalOut = itemRows.reduce((s, r) => s + r.valueConsume + r.valueSale, 0);
-  for (const r of itemRows) r.share = totalOut > 0 ? (r.valueConsume + r.valueSale) / totalOut : 0;
+  for (const r of itemRows) {
+    const out = r.valueConsume + r.valueSale;
+    const base = out > 0 ? totalOut : totalIn;
+    r.share = base > 0 ? (out > 0 ? out : r.valueIn) / base : 0;
+  }
 
   const toRows = (map: typeof cashByCat): CashRow[] => [...map.entries()].map(([category, v]) => ({
     category,
@@ -300,7 +296,6 @@ export function buildReport(input: ReportInput): Report {
   }
   cashRows.sort((a, b) => (a.dir === b.dir ? b.amount - a.amount : a.dir === 'in' ? -1 : 1));
 
-  const internalRows = toRows(internalByCat);
   const memoRows = [...memoMap.values()].sort((a, b) => b.valueUsed - a.valueUsed);
   const memoValue = memoRows.reduce((s, r) => s + r.valueUsed, 0);
   const unknownGroups = groupUnknown(parsed.unknown);
@@ -326,7 +321,6 @@ export function buildReport(input: ReportInput): Report {
     cashIn, cashOut, itemIn, itemConsume, itemTransfer, itemNet,
     net, spend, consumed, transferred,
     cashRows, itemRows,
-    internalIn, internalOut, internalRows,
     recurringIn, recurringOut,
     coverage: recurringOut > 0 ? recurringIn / recurringOut : null,
     unpricedItems: itemRows.filter((r) => !r.priced).length,

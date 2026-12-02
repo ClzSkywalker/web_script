@@ -1,7 +1,7 @@
 // 训练快照管道（I/O 层：官方 API 只读 + IndexedDB；禁 DOM）—— 需求 docs/训练规划/需求文档.md §7
 // 每日 1 次合并请求：v1 user selections=battlestats,bars,personalstats,basic（todayKey UTC18:00 闸门）
 // gym/perks 低频缓存（公共缓存 24h）：当前健身房 + perks 增益连乘
-// 合规：全部只读 selections；走 API 客户端 670ms 串行限速
+// 合规：全部只读 selections；走 API 客户端 1200ms 串行限速
 import { API, type TornJson } from '../core/api';
 import { defineCache } from '../core/cache';
 import { CACHE_POLICIES } from '../core/cachePolicies';

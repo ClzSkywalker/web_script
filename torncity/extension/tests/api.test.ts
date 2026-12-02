@@ -34,6 +34,7 @@ afterEach(() => {
   API._deps = { ...realDeps };
   API._lastCall = 0;
   API._window = [];
+  API._gateQueue = Promise.resolve();
   API.onRateLimit = null;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -117,6 +118,89 @@ describe('API · 网络失败', () => {
     expect(f).toHaveBeenCalledTimes(CONFIG.NETWORK_MAX_RETRIES + 1);
   });
 });
+
+describe('API · 跨标签页互斥（Web Locks）', () => {
+  it('闸门临界区在 tci:api-gate 锁内执行', async () => {
+    clock();
+    const names: string[] = [];
+    vi.stubGlobal('navigator', {
+      locks: {
+        request: (name: string, cb: () => Promise<void>) => { names.push(name); return cb(); },
+      },
+    });
+    stubFetch(() => ({ body: { ok: 1 } }));
+    await API.setKey('k');
+    await API.raw('user', 'basic');
+    expect(names).toEqual(['tci:api-gate']);
+  });
+
+  it('其它上下文刚发过车时，本上下文按共享窗口补足最小间隔（不只数条数）', async () => {
+    const start = 1_700_000_000_000;
+    const { rows } = stubSessionGlobal([start - 500]);
+    const { sleeps } = clock(start);
+    const f = stubFetch(() => ({ body: { ok: 1 } }));
+    await API.setKey('k');
+    await API.raw('user', 'basic');
+    expect(sleeps).toContain(500);                       // 1000ms 最小间隔 − 已过去的 500ms
+    expect(f).toHaveBeenCalledTimes(1);
+    expect((rows['api:reqWindow'] as number[]).length).toBe(2);
+  });
+});
+
+describe('API · 任意 60 秒内不超自压上限', () => {
+  it('120 个并发调用者被压在自压上限内：间距 ≥ 最小间隔，总时长 ≥ 按上限应有的耗时', async () => {
+    const start = 1_700_000_000_000;
+    clock(start);
+    stubFetch(() => ({ body: { ok: 1 } }));
+    await API.setKey('k');
+    // 记录每次「真正发车」的时刻：_gate 返回后 _lastCall 就是该次 grant 的时间戳
+    const grants: number[] = [];
+    const orig = API._gate.bind(API);
+    API._gate = async () => { await orig(); grants.push(API._lastCall); };
+
+    await Promise.all(Array.from({ length: 120 }, () => API.raw('user', 'basic')));
+    grants.sort((a, b) => a - b);
+
+    expect(grants.length).toBe(120);
+    // 每个相邻 grant 至少隔 MIN_REQUEST_INTERVAL_MS（并发不会同时发车）
+    const gaps = grants.slice(1).map((v, i) => v - grants[i]);
+    expect(Math.min(...gaps)).toBeGreaterThanOrEqual(CONFIG.MIN_REQUEST_INTERVAL_MS);
+    // 吞吐被压住：首个 60s 窗口最多 RATE_LIMIT_SHARED_CAP 次，其余每分钟同量 → 120 次至少要 (120−cap)/cap×60s 的跨度
+    const needMs = Math.ceil((120 - CONFIG.RATE_LIMIT_SHARED_CAP) / CONFIG.RATE_LIMIT_SHARED_CAP) * 60_000;
+    expect(grants[grants.length - 1] - grants[0]).toBeGreaterThanOrEqual(needMs);
+    // 共享窗口自身也从未越过上限
+    expect(API._window.length).toBeLessThanOrEqual(CONFIG.RATE_LIMIT_SHARED_CAP);
+  });
+
+  it('绷住上限时顶栏口径 usageShared() 稳定等于上限（不是卡住，是饱和）', async () => {
+    const start = 1_700_000_000_000;
+    const { rows } = stubSessionGlobal(Array.from({ length: CONFIG.RATE_LIMIT_SHARED_CAP }, () => start - 1_000));
+    clock(start);
+    expect(await API.usageShared()).toBe(CONFIG.RATE_LIMIT_SHARED_CAP);
+    expect((rows['api:reqWindow'] as number[]).length).toBe(CONFIG.RATE_LIMIT_SHARED_CAP);
+  });
+
+  it('usageShared() 读的是共享窗口：另一上下文发的请求也算进来', async () => {
+    const start = 1_700_000_000_000;
+    stubSessionGlobal([start - 2_000, start - 1_000, start - 500]);
+    clock(start);
+    expect(await API.usageShared()).toBe(3);
+  });
+});
+
+/** 假 chrome.storage.session（模块级，供上面两组用例共用） */
+function stubSessionGlobal(seed: number[]) {
+  const rows: Record<string, unknown> = { 'api:reqWindow': seed };
+  vi.stubGlobal('chrome', {
+    storage: {
+      session: {
+        get: (k: string) => Promise.resolve({ [k]: rows[k] }),
+        set: (o: Record<string, unknown>) => { Object.assign(rows, o); return Promise.resolve(); },
+      },
+    },
+  });
+  return { rows };
+}
 
 describe('API · 跨上下文共享 60s 窗口', () => {
   /** 假 chrome.storage.session：模拟另一个上下文已经用掉的配额 */

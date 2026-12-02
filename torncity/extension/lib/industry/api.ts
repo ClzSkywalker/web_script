@@ -1,5 +1,5 @@
 // 行业分析域 · I/O：官方名录分页拉取 + 静态股票价
-// 合规：只走 lib/core/api.ts（670ms 串行 + 跨上下文配额）；本文件不含任何 URL 字面量。
+// 合规：只走 lib/core/api.ts（1200ms 串行 + 跨上下文配额）；本文件不含任何 URL 字面量。
 import { API, type TornJson } from '../core/api';
 import { logger } from '../core/log';
 import type { IndustryCompany, StockPrices } from './types';

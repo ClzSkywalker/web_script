@@ -141,7 +141,7 @@ export const useEmployeesStore = defineStore('employees', () => {
   }
 
   /**
-   * Xan 补拉（手动触发，工具条按钮）：每人 1 次 v1 请求（profile+personalstats），670ms 串行。
+   * Xan 补拉（手动触发，工具条按钮）：每人 1 次 v1 请求（profile+personalstats），1200ms 串行。
    * 以前每次进员工页都自动跑——18 人≈12 秒、18 次请求，在 100/分 的配额里没有意义，
    * 当天已缓存的员工本来也会命中，真正需要的是「用户决定什么时候花这 N 次请求」。
    */

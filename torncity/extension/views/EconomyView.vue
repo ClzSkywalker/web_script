@@ -125,7 +125,7 @@
               <div class="econ-kv"><span class="dim">无价物品</span><span class="num" :class="r.unpricedItems ? 'warn' : ''">{{ r.unpricedItems }}</span></div>
             </div>
 
-            <!-- 资产与往来：资金分布 + 内部往来 + 帮派物资折算，合成一张两列卡 -->
+            <!-- 资产与往来：资金分布 + 帮派物资折算，合成一张两列卡 -->
             <div class="card econ-side-last">
               <div class="panel-title">资产与往来</div>
               <div class="econ-kv2" v-if="pools">
@@ -134,9 +134,7 @@
                 <div class="econ-kv"><span class="dim">公司资金</span><span class="num">{{ fmtShort(pools.company) }}</span></div>
                 <div class="econ-kv"><span class="dim">帮派资金</span><span class="num">{{ fmtShort(pools.faction) }}</span></div>
                 <div class="econ-kv"><span class="dim">公司本期利润</span><span class="num">{{ fmtShort(r.companyIncome) }}</span></div>
-                <div class="econ-kv"><span class="dim">帮派 / 公司 转入</span><span class="num">{{ fmtShort(r.internalIn) }}</span></div>
                 <div class="econ-kv"><span class="dim">帮派物资折算</span><span class="num">{{ fmtShort(r.memoValue) }}</span></div>
-                <div class="econ-kv"><span class="dim">帮派 / 公司 转出</span><span class="num">{{ fmtShort(r.internalOut) }}</span></div>
               </div>
               <div class="econ-kv" v-else><span class="dim">资金分布</span><span class="dim">还没有 /user/money 快照</span></div>
 
@@ -225,8 +223,8 @@ const kailOpen = ref(false);
 const hasMainKey = ref(true);
 
 const RANGES = [
-  { key: '5d' as const, label: '近 5 天', tip: '开发验证用默认区间：数据量小、结果出得快' },
-  { key: '30d' as const, label: '近 30 天', tip: '验收后的默认区间' },
+  { key: '7d' as const, label: '近 7 天', tip: '默认区间：数据量小、结果出得快' },
+  { key: '30d' as const, label: '近 30 天', tip: '完整口径：覆盖一个月，请求量最大' },
   { key: 'month' as const, label: '上月', tip: '上一个 UTC 自然月' },
   { key: 'custom' as const, label: '自定义', tip: '按自然日区间' },
 ];

@@ -1,9 +1,10 @@
 // 帮派战目标看板 · 状态与动作（lib/faction-war 域的数据编排；视图层只渲染）
 // 数据流：输入帮派 ID → 缓存优先（faction_targets store 秒读）→ 强刷走官方 API（2 次请求，限速客户端）
 //        → ffscouter 批量阅兵（200/批，可停）→ mergeStats 落盘。合规边界见 docs/帮派战目标看板/需求文档.md。
-import { computed, reactive, ref, watch } from 'vue';
+import { computed, reactive, ref } from 'vue';
 import { defineStore } from 'pinia';
 import { API } from '../core/api';
+import { CONFIG } from '../core/config';
 import { apiErrorText } from '../core/errors';
 import { getSetting, setSetting } from '../core/db';
 import { toast } from '../../components/toast';
@@ -11,11 +12,19 @@ import { isDmBridgeEnabled, openChatFor } from '../torn-site/chatClient';
 import { useTriSort } from '../ui/triSort';
 import { exportCSV } from '../utils/csv';
 import { logger } from '../core/log';
-import { fetchFactionBoard, mergeStats, statsFromSnapshot, scanFactionStats, filterMembers, sortMembers, buildCsvRows, PAGE_SIZE, loadSnapshot, saveSnapshot, clearSnapshot, listSnapshots, resolveFFKey, ensureFfPermission, makeDefaultFilters, type FactionSnapshot, type SortKey, type TargetsFilters } from '../faction-war';
+import { fetchFactionBoard, mergeStats, normalizeMembers, statsFromSnapshot, scanFactionStats, filterMembers, sortMembers, buildCsvRows, loadSnapshot, saveSnapshot, clearSnapshot, listSnapshots, resolveFFKey, ensureFfPermission, makeDefaultFilters, type FactionSnapshot, type SortKey, type TargetsFilters } from '../faction-war';
 
 const log = logger('faction-war');
 
 const K_LAST_FACTION = 'factionWar.lastFactionId';
+const K_AUTO_REFRESH = 'factionWar.autoRefresh';
+const TICK_MS = 1_000;            // 倒计时逐秒跳动（渲染基准，非请求）
+const AUTO_REFRESH_MS = CONFIG.FW_AUTO_REFRESH_MS;   // 成员状态自动刷新节奏（默认 3s，对齐冰蛙目标）
+const AUTO_REFRESH_MAX_MS = 60_000;  // 连续失败时的退避上限
+const PERSIST_MIN_MS = 15_000;       // 3s 刷新只在内存里转，落盘最多 15s 一次（IDB 写入不必跟满节拍）
+/** 单刷新者锁：同一时刻只允许一个看板标签页轮询（跨标签页互斥，页面卸载自动释放） */
+const REFRESHER_LOCK = 'tci:faction-war-refresher';
+const ELECTION_RETRY_MS = 5_000;     // 非刷新者每隔 5s 试一次抢锁（原刷新者关页后接手）
 
 /** "已缓存帮派"下拉条目 */
 export interface CachedFactionMeta {
@@ -34,8 +43,11 @@ export const useFactionWarStore = defineStore('factionWar', () => {
   const stage = ref('');
   const error = ref<string | null>(null);
   const snap = ref<FactionSnapshot | null>(null);
-  const page = ref(1);
-  const now = ref(Date.now());                       // 30s tick：住院剩余/最后行动相对时间刷新
+  const now = ref(Date.now());                       // 1s tick：住院剩余/最后行动相对时间刷新
+  const autoRefresh = ref(true);                     // 页面可见时按 AUTO_REFRESH_MS 静默刷新成员状态（可关）
+  const refreshing = ref(false);                     // 静默刷新进行中（不与手动加载/阅兵抢请求）
+  const isRefresher = ref(false);                    // 本页是否为「单刷新者」（多标签页时只有一页轮询）
+  const refresherRole = ref<'pending' | 'leader' | 'follower'>('pending');  // 刷新者选举状态（UI 提示用）
   const filters = reactive<TargetsFilters>(makeDefaultFilters());
   const { sort, toggleSort } = useTriSort({ key: 'hospitalUntil', dir: 1 });
   const ffScanning = ref(false);
@@ -45,24 +57,115 @@ export const useFactionWarStore = defineStore('factionWar', () => {
 
   let scanCtl: AbortController | null = null;
   let nowTimer: ReturnType<typeof setInterval> | undefined;
+  let lastRefreshAttempt = 0;                        // 上次自动刷新的发起时刻（失败也计入，避免重试风暴）
+  let lastPersistAt = 0;                             // 上次落盘时刻（自动刷新节流用）
+  let failStreak = 0;                                // 连续失败次数 → 指数退避
+  let lastElection = 0;                              // 上次尝试抢「单刷新者」锁的时刻
+  let refresherRelease: (() => void) | null = null;   // 结束 hold Promise → 释放锁，让别人接手
+  let refresherActive = false;                       // 本页是否持有「单刷新者」锁
+  let electionPending = false;                       // 有一笔抢锁请求在排队（避免每 5s 重复入队）
 
   // ── computed ──
   const scanned = computed(() => snap.value?.ffScannedAt != null);   // 已阅兵过（决定未收录隐藏是否生效）
   const filtered = computed(() => (snap.value
     ? sortMembers(filterMembers(snap.value.members, filters, now.value, scanned.value), sort.key as SortKey | null, sort.dir)
     : []));
-  const pages = computed(() => Math.max(1, Math.ceil(filtered.value.length / PAGE_SIZE)));
-  const paged = computed(() => {
-    const start = (page.value - 1) * PAGE_SIZE;
-    return filtered.value.slice(start, start + PAGE_SIZE);
-  });
+  // 不分页：全量 filtered 直接进表格，纵向滚动交给 .tbl-wrap（需求 v1.1）
 
-  // 过滤变化 → 回到第 1 页（reactive watch 隐式深追踪）
-  watch(filters, () => { page.value = 1; });
+  function pageVisible(): boolean {
+    return typeof document === 'undefined' || document.visibilityState !== 'hidden';
+  }
 
   function ensureTick() {
     if (nowTimer) return;
-    nowTimer = setInterval(() => { now.value = Date.now(); }, 30_000);
+    nowTimer = setInterval(() => {
+      if (!pageVisible()) return;                    // 后台不空转；回前台由 visibilitychange 补一拍
+      now.value = Date.now();
+      maybeAutoRefresh();
+    }, TICK_MS);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (!pageVisible()) { releaseRefresher(); return; }   // 后台页不轮询：交出刷新权
+        now.value = Date.now();
+        lastElection = 0;                                    // 立刻尝试接手刷新
+        maybeAutoRefresh();
+      });
+    }
+  }
+
+  /**
+   * 自动刷新节拍：
+   * - 多标签页保护：同一时刻只有一个页面持 REFRESHER_LOCK，只有它轮询；页面隐藏主动放锁，
+   *   于是「正在看的那个标签页」接手刷新，后台标签页不会跟着打接口
+   * - 距上次刷新（或本次名册拉取）满 AUTO_REFRESH_MS 才发起；连续失败按 2 的幂退避到 60s
+   * - 手动加载 / 阅兵 / 在途静默刷新期间一律让路
+   */
+  function maybeAutoRefresh() {
+    if (!autoRefresh.value || !snap.value) return;
+    if (loading.value || ffScanning.value || refreshing.value) return;
+    if (!refresherActive) {
+      if (now.value - lastElection < ELECTION_RETRY_MS) return;
+      lastElection = now.value;
+      void claimRefresher();
+      return;
+    }
+    // 节拍从「上次发起」算起（响应耗时不该计入周期）；手动加载后 lastRefreshAttempt=0，退回名册时刻
+    const at = lastRefreshAttempt || snap.value.membersScannedAt;
+    const wait = failStreak > 0 ? Math.min(AUTO_REFRESH_MS * 2 ** failStreak, AUTO_REFRESH_MAX_MS) : AUTO_REFRESH_MS;
+    if (now.value - at < wait) return;
+    lastRefreshAttempt = now.value;
+    void refreshMembers();
+  }
+
+  /**
+   * 抢「单刷新者」锁：拿到就持到页面隐藏/卸载；没拿到说明别的标签页在刷（本页只显示）。
+   * 两个 Chrome 实现约束决定了写法：
+   * - `signal` 与 `ifAvailable` 不能同时给（NotSupportedError），所以只能排队请求；
+   * - **中止 signal 不会释放已持有的锁**（实测：abort 后 locks.query() 仍显示 held），
+   *   要放手必须让回调返回的 Promise 完成 → 用一个可手动 resolve 的 hold Promise。
+   * 于是隐藏页在 visibilitychange 里 resolve 掉 hold（锁立刻释放、队列里的下一个可见页接手）；
+   * 若在后台才抢到锁，回调直接返回已完成 Promise，等于立刻让出。
+   */
+  function claimRefresher(): Promise<boolean> {
+    if (electionPending || refresherActive) return Promise.resolve(refresherActive);
+    const locks = (globalThis as {
+      navigator?: { locks?: { request(name: string, cb: (lock: unknown) => Promise<void>): Promise<void> } };
+    }).navigator?.locks;
+    if (!locks || typeof locks.request !== 'function') {
+      refresherActive = true;                        // 无 Web Locks（单测/老浏览器）：退回单页假设
+      isRefresher.value = true;
+      refresherRole.value = 'leader';
+      return Promise.resolve(true);
+    }
+    if (!pageVisible()) return Promise.resolve(false);
+    electionPending = true;
+    return new Promise<boolean>((resolve) => {
+      let releaseHold: () => void = () => {};
+      const hold = new Promise<void>((r) => { releaseHold = r; });
+      const settle = (granted: boolean) => { electionPending = false; resolve(granted); };
+      // 1.5s 还没拿到锁 → 说明别的页在刷（排队中），UI 据此提示「其它标签页在刷新」
+      const hintTimer = setTimeout(() => { if (!refresherActive) refresherRole.value = 'follower'; }, 1_500);
+      void locks.request(REFRESHER_LOCK, (lock): Promise<void> => {
+        clearTimeout(hintTimer);
+        if (!lock || !pageVisible()) return Promise.resolve();   // 后台才抢到 → 立刻让出
+        refresherActive = true;
+        isRefresher.value = true;
+        refresherRole.value = 'leader';
+        failStreak = 0;
+        refresherRelease = releaseHold;
+        settle(true);
+        return hold;                                            // 持锁到 releaseRefresher()
+      }).catch(() => { clearTimeout(hintTimer); settle(false); });
+    });
+  }
+
+  /** 放掉刷新者身份（页面隐藏时调：可见的那个标签页才是该刷新的人） */
+  function releaseRefresher() {
+    refresherRelease?.();
+    refresherRelease = null;
+    refresherActive = false;
+    isRefresher.value = false;
+    refresherRole.value = 'pending';
   }
 
   // 错误文案统一走 lib/core/errors.ts（v0.5.6 自 errText 上移）
@@ -105,7 +208,6 @@ export const useFactionWarStore = defineStore('factionWar', () => {
         if (cached) {
           snap.value = cached;
           factionIdInput.value = String(id);
-          page.value = 1;
           void refreshCachedList();
           return;                                       // 缓存优先：下次打开免重扫（需求 P0-1）
         }
@@ -124,8 +226,9 @@ export const useFactionWarStore = defineStore('factionWar', () => {
       };
       factionIdInput.value = String(id);
       await saveSnapshot(snap.value);
+      lastPersistAt = Date.now();
       await setSetting(K_LAST_FACTION, id);
-      page.value = 1;
+      lastRefreshAttempt = 0;                        // 名册刚拉完，下一个周期才需要自动刷新
       void refreshCachedList();
     } catch (e) {
       error.value = errText(e);
@@ -145,6 +248,8 @@ export const useFactionWarStore = defineStore('factionWar', () => {
   /** 进入页面时自动装载上次帮派（无则静默跳过）；同时刷新"已缓存帮派"下拉 */
   async function loadLast() {
     void refreshCachedList();
+    const saved = await getSetting<boolean>(K_AUTO_REFRESH, true);
+    autoRefresh.value = saved !== false;
     if (snap.value) return;
     const last = Number(await getSetting<number | null>(K_LAST_FACTION, null));
     if (Number.isFinite(last) && last > 0) {
@@ -194,6 +299,48 @@ export const useFactionWarStore = defineStore('factionWar', () => {
   }
 
   function stopScan() { scanCtl?.abort(); }
+
+  /**
+   * 静默刷新成员状态（只打 v2 /faction/{id}/members，1 次请求；保留既有 BS/FF）。
+   * 用途：自动刷新（默认 3s，同冰蛙目标）—— 住院/在线/最后行动随官方数据更新，而阅兵结果不重扫。
+   */
+  async function refreshMembers(): Promise<void> {
+    const cur = snap.value;
+    if (!cur || refreshing.value || ffScanning.value || loading.value) return;
+    if (!(await API.getKey())) return;               // 无 key（纯缓存查看）→ 静默跳过
+    refreshing.value = true;
+    try {
+      const rows = normalizeMembers(await API.v2(`/faction/${cur.factionId}/members`));
+      const latest = snap.value;
+      if (!latest || latest.factionId !== cur.factionId) return;   // 期间切了帮派 → 丢弃本次结果
+      snap.value = {
+        ...latest,
+        membersScannedAt: Date.now(),
+        members: mergeStats(rows, statsFromSnapshot(latest)),
+      };
+      failStreak = 0;
+      // 3s 节拍只更新内存；落盘按 PERSIST_MIN_MS 节流（重开页面时最多看到 ~15s 前的名册）
+      if (Date.now() - lastPersistAt >= PERSIST_MIN_MS) {
+        lastPersistAt = Date.now();
+        await saveSnapshot(snap.value);
+      }
+    } catch (e) {
+      failStreak++;
+      log.warn(`成员状态自动刷新失败（连续 ${failStreak} 次，退避后再试）`, e);
+    } finally {
+      refreshing.value = false;
+    }
+  }
+
+  /** 自动刷新开关（持久化；打开时立刻补一次） */
+  async function setAutoRefresh(on: boolean) {
+    autoRefresh.value = on;
+    await setSetting(K_AUTO_REFRESH, on);
+    if (!on) return;
+    ensureTick();
+    lastRefreshAttempt = 0;
+    maybeAutoRefresh();
+  }
 
   /** 单成员刷新：重新查询该成员的 ffscouter 数据（需求 P0-2） */
   async function refreshMember(xid: number) {
@@ -246,8 +393,8 @@ export const useFactionWarStore = defineStore('factionWar', () => {
   }
 
   return {
-    factionIdInput, loading, stage, error, snap, scanned, page, now, filters, sort,
-    ffScanning, scanProgress, ffWait, cachedFactions, filtered, pages, paged,
-    load, refresh, loadLast, pickCached, scanFF, stopScan, refreshMember, chat, clearCache, toggleSort, exportCsv,
+    factionIdInput, loading, stage, error, snap, scanned, now, autoRefresh, refreshing, isRefresher, refresherRole, filters, sort,
+    ffScanning, scanProgress, ffWait, cachedFactions, filtered,
+    load, refresh, loadLast, pickCached, scanFF, stopScan, refreshMembers, setAutoRefresh, refreshMember, chat, clearCache, toggleSort, exportCsv,
   };
 });

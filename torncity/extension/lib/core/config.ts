@@ -2,11 +2,12 @@
 export const CONFIG = {
   API_BASE: 'https://api.torn.com',
 
-  // 官方限速 100 次/分/密钥；670ms 串行 ≈ 90 次/分，留安全余量
-  MIN_REQUEST_INTERVAL_MS: 670,
+  // 官方限速 100 次/分/账号（该账号所有 key 合计，不是按 key 计）；同账号还有别的工具在跑，
+  // 本扩展自压到 60 次/分：1000ms 串行 = 60 次/分，留 40 次给别的项目（v0.7.9 用户决定 50 → 60）
+  MIN_REQUEST_INTERVAL_MS: 1000,
   RATE_LIMIT_PER_MIN: 100,
-  // 跨上下文共享窗口的硬上限（popup + SW 合计；官方按 key 计 100/分，留 8 次余量）
-  RATE_LIMIT_SHARED_CAP: 92,
+  // 跨上下文共享窗口的硬上限（所有扩展页 + SW 合计，不分 key）：与串行时隙同口径 60 次/分
+  RATE_LIMIT_SHARED_CAP: 60,
   RATE_ERROR_BACKOFF_MS: 10_000,   // 错误码 5 退避：10s × 重试序号
   RATE_MAX_RETRIES: 5,
   NETWORK_MAX_RETRIES: 2,          // 网络/HTTP 失败的额外重试（快速失败，避免长时间假死）
@@ -44,6 +45,7 @@ export const CONFIG = {
   FF_BATCH_DELAY_MS: 1_000,               // 批间节奏（api_default_delay 同款）
   FF_RATE_MAX_WAITS: 2,                   // code 21 限速退避次数上限（超过中止阅兵）
   FF_STALE_MS: 14 * 86_400_000,           // 估算超 14 天视为陈旧（OLD_ESTIMATE_INTERVAL 同款）
+  FW_AUTO_REFRESH_MS: 3_000,              // 看板成员状态自动刷新周期（对齐冰蛙目标：3s 轮询，1 个请求/次）
   FF_FETCH_TIMEOUT_MS: 30_000,            // ffscouter 单请求超时（其脚本 defaultTimeout 30s 同款）
 
   // 训练规划（docs/训练规划/需求文档.md）

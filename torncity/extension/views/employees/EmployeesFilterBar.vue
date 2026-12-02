@@ -15,7 +15,7 @@
     <span v-else class="dim" title="每天首次加载数据时自动留存快照，明天起可用">对比昨日 —</span>
     <span class="spacer"></span>
     <button class="btn" :disabled="st.xanLoading" @click="st.backfillXan()"
-      :title="'Xan/日 数据按人逐个请求官方 API（每人 1 次、670ms 串行）；当天已缓存的员工不发请求'">
+      :title="'Xan/日 数据按人逐个请求官方 API（每人 1 次、1200ms 串行）；当天已缓存的员工不发请求'">
       {{ st.xanLoading ? `补拉中 ${st.xanProgress?.done ?? 0}/${st.xanProgress?.total ?? 0}` : '补拉 Xan' }}
     </button>
     <button class="btn" @click="st.exportCsv()">导出 CSV</button>

@@ -3,9 +3,9 @@ import { maybeAutoBackup, runAutoBackup, runManualBackup } from '../lib/core/bac
 import { getWebdavConfig } from '../lib/core/backup/webdavConfig';
 import { DB, setSetting } from '../lib/core/db';
 import { sweepCaches } from '../lib/core/cache';
-import { MSG_OPEN_BOARD } from '../lib/torn-site/protocol';
 import { logger } from '../lib/core/log';
 import { collectFinance } from '../lib/finance';
+import { bindNotificationClick, pruneEvents, runTick as runWatchTick } from '../lib/watch';
 
 const log = logger('background');
 
@@ -14,7 +14,7 @@ const log = logger('background');
 // A2 启动补采：浏览器启动时尝试一次（F1 实测 daily 字段保留至下次日报，窗口约 24h，可补昨日）。
 // 备份自动触发（需求 docs/common/备份模块-需求文档.md §6.1）：
 //   采集成功后顺带节流检查（'collect'，24h）+ 每周兜底闹钟（'alarm'，绕过节流）+ 启动补漏（'startup'，24h）。
-// 合规：仅定时调用官方 API 只读 selection（每日 ≤2 次闹钟 + ≤1 次启动），走 670ms 串行限速客户端；
+// 合规：仅定时调用官方 API 只读 selection（每日 ≤2 次闹钟 + ≤1 次启动），走 1200ms 串行限速客户端；
 //       备份写用户自有存储（WebDAV 启用 → 云端；未启用 → 本地下载目录 downloads 权限），不碰游戏站请求。
 const ALARMS = [
   { name: 'finance-collect-b1', hour: 18, minute: 25 },
@@ -22,6 +22,11 @@ const ALARMS = [
 ] as const;
 
 const BACKUP_ALARM = 'backup-weekly';
+// 监视（docs/监视/需求文档.md §4.2）：30s 一颗心跳，只在「没有页面持刷新权」时才发请求
+// （页面可见时由页面自管 5s 节拍；后台让出，靠 Web Lock 'tci:watch-poll' 判定）。
+// Chrome 120+ 允许 30s 周期；更老的 Chromium 会退化成 60s，只是慢一点，不影响正确性。
+const WATCH_ALARM = 'watch-tick';
+const WATCH_TICK_MS = 30_000;
 
 /** 下一个 UTC HH:MM 的毫秒时间戳（chrome.alarms 的 when） */
 function nextUtcTime(hour: number, minute: number): number {
@@ -36,6 +41,7 @@ function ensureAlarms() {
   }
   // 备份周闹钟：装上 2h 后先跑一轮，此后每 7 天兜底（页面/采集通道平时 24h 节流覆盖日常）
   void browser.alarms.create(BACKUP_ALARM, { delayInMinutes: 120, periodInMinutes: 7 * 1440 });
+  void browser.alarms.create(WATCH_ALARM, { delayInMinutes: 0.5, periodInMinutes: 0.5 });
 }
 
 /** 清扫过期缓存行（L2 `cache` 的 exp 已过）：只在 SW 启动 / 周闹钟 / 采集成功后做，天然低频 */
@@ -65,6 +71,7 @@ async function runCollect(tag: string) {
 }
 
 export default defineBackground(() => {
+  bindNotificationClick();
   browser.runtime.onInstalled.addListener(ensureAlarms);
   browser.runtime.onStartup.addListener(async () => {
     ensureAlarms();
@@ -74,7 +81,9 @@ export default defineBackground(() => {
   });
   browser.alarms.onAlarm.addListener(async (alarm) => {
     if (ALARMS.some((a) => a.name === alarm.name)) await runCollect(alarm.name);
-    else if (alarm.name === BACKUP_ALARM) {
+    else if (alarm.name === WATCH_ALARM) {
+      try { await runWatchTick(WATCH_TICK_MS); await pruneEvents(); } catch (e) { log.warn('监视 tick 异常', e); }
+    } else if (alarm.name === BACKUP_ALARM) {
       await maybeAutoBackup('alarm');
       await runSweep();                            // 周兜底：顺手清过期缓存行
     }
@@ -129,12 +138,6 @@ export default defineBackground(() => {
   // 那时页面侧收到的是 undefined，备份按钮会误报「失败」、私聊桥会误判「桥未就绪」。
   browser.runtime.onMessage.addListener((msg: unknown, _sender, sendResponse) => {
     const m = msg as { type?: string; kind?: string; channel?: string };
-    // 帮派战看板入口：torn.com 内容脚本 🎯 按钮 → 在新标签页打开看板（?mode=full 全屏布局 + /targets 路由）
-    if (m?.type === MSG_OPEN_BOARD) {
-      void browser.tabs.create({ url: browser.runtime.getURL('/popup.html?mode=full#/targets') });
-      sendResponse({ ok: true });
-      return false;
-    }
     if (m?.type !== 'backup:maybe' && m?.type !== 'backup:run') return false;
     void routeBackup(m).then(
       (r) => sendResponse(r),

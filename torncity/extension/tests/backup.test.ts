@@ -16,10 +16,10 @@ const notes = getDomain('employee-notes')!;
 const finRow = (date: string, income: number) => ({ date, ts: 0, source: 'collect', raw: { dailyIncome: income } });
 
 describe('备份域注册表', () => {
-  it('11 个域 id 与 store/keyPath 冻结映射（需求 §3；v0.5.8 增训练快照域，v0.6 增经济收益四域，v0.7 增行业周快照域）', () => {
+  it('12 个域 id 与 store/keyPath 冻结映射（需求 §3；v0.5.8 增训练快照域，v0.6 增经济收益四域，v0.7 增行业周快照域、监视目标域）', () => {
     expect(BACKUP_DOMAINS.map((d) => d.id)).toEqual([
       'company-finance', 'employee-snapshots', 'employee-notes', 'industry-weekly', 'faction-targets', 'training-snapshots',
-      'economy-logs', 'economy-snapshots', 'economy-manual', 'economy-config', 'settings',
+      'economy-logs', 'economy-snapshots', 'economy-manual', 'economy-config', 'watch-targets', 'settings',
     ]);
     expect(finance.store).toBe('finance_daily');
     expect(snapshots.store).toBe('snapshots');
@@ -29,6 +29,10 @@ describe('备份域注册表', () => {
     expect(finance.dateKey).toBeDefined();
     expect(notes.dateKey).toBeUndefined();   // 无日期键 → 单文件域
     expect(getDomain('faction-targets')!.store).toBe('faction_targets');  // v3：帮派战目标快照（单文件域）
+    const watchTargets = getDomain('watch-targets')!;                     // v10：监视目标（单文件，按 xid 判重）
+    expect(watchTargets.store).toBe('watch_target');
+    expect(watchTargets.keyPath).toBe('xid');
+    expect(watchTargets.dateKey).toBeUndefined();
     const training = getDomain('training-snapshots')!;                    // v4：训练规划每日快照（按年分片）
     expect(training.store).toBe('training_daily');
     expect(training.keyPath).toBe('date');

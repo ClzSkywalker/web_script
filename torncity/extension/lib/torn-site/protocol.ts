@@ -11,8 +11,6 @@ export const TORN_POST_FLAG = '__tornSite';
 export const MSG_OPEN_DM = 'torn:openDm';
 /** MAIN 世界 → 隔离世界桥 → 扩展页：openDm 执行结果 */
 export const MSG_OPEN_DM_RESULT = 'torn:openDmResult';
-/** 内容脚本 🎯 入口 → background：新标签打开扩展页 */
-export const MSG_OPEN_BOARD = 'torn:openBoard';
 
 /** 桥整体兜底超时（MAIN 链内部各级 waitFor 有界，正常亚秒级成功；失败路径超时后扩展页降级开资料页） */
 export const DM_BRIDGE_TIMEOUT_MS = 15_000;

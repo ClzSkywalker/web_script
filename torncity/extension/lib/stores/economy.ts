@@ -11,7 +11,7 @@ import { buildRows, type FinanceRecord } from '../finance';
 import { loadCatalog } from '../catalog';
 import type { EconConfig, EconSnapshot, ItemQuote, ManualEntry, RawLogEntry, Report } from '../economy';
 
-export type RangeKey = '5d' | '30d' | 'month' | 'custom';
+export type RangeKey = '7d' | '30d' | 'month' | 'custom';
 
 const DAY = 86400;
 
@@ -34,7 +34,7 @@ export const useEconomyStore = defineStore('economy', () => {
     memoOverrides: {}, pointsPrice: null,
   });
   const manual = ref<ManualEntry[]>([]);
-  const range = ref<RangeKey>('5d');
+  const range = ref<RangeKey>('7d');
   const customFrom = ref(todayUtc());
   const customTo = ref(todayUtc());
 
@@ -62,13 +62,13 @@ export const useEconomyStore = defineStore('economy', () => {
 
   function computeWindow(): { from: number; to: number } {
     const now = Math.floor(Date.now() / 1000);
-    if (range.value === '5d') return { from: now - 5 * DAY, to: now };
+    if (range.value === '7d') return { from: now - 7 * DAY, to: now };
     if (range.value === '30d') return { from: now - 30 * DAY, to: now };
     if (range.value === 'custom') {
       const from = Date.parse(customFrom.value + 'T00:00:00Z') / 1000;
       const to = Date.parse(customTo.value + 'T23:59:59Z') / 1000;
       return {
-        from: Number.isFinite(from) ? from : now - 5 * DAY,
+        from: Number.isFinite(from) ? from : now - 7 * DAY,
         to: Number.isFinite(to) ? to : now,
       };
     }

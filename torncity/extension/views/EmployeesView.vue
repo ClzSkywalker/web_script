@@ -123,9 +123,9 @@ const kindText = computed(() => {
   const e = st.error;
   if (!e) return '';
   const map: Partial<Record<ApiErrorKind, string>> = {
-    NO_KEY: '未配置 API key，请先到设置页配置 Director 的 Limited Access key',
+    NO_KEY: '未配置 API key，请先到设置页配置 Full Access key',
     BAD_KEY: 'API key 无效，请到设置页重新配置',
-    NO_ACCESS: '当前 key 无权查看该公司员工数据，请确认使用矿业公司 Director 账号的 key',
+    NO_ACCESS: '当前 key 无权查看该公司员工数据，请确认使用矿业公司 Director 账号的 Full Access key',
     RATE: 'API 限速退避中',
     NETWORK: '网络异常或超时：api.torn.com 直连较慢（本机实测约 5.5 秒/次）；若持续失败请检查网络或代理',
   };

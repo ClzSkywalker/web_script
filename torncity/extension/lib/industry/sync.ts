@@ -96,7 +96,7 @@ export interface SyncAllResult {
 
 /**
  * 全量同步：按 catalog 顺序（成本升序）逐类拉。
- * 不并发——39 个行业并发会把 100 次/分 配额瞬间打满，而官方缓存下也没有收益。
+ * 不并发——39 个行业并发会把本扩展自设的 60 次/分 配额瞬间打满，而官方缓存下也没有收益。
  */
 export async function syncAllTypes(typeIds: number[], opts: SyncAllOptions = {}): Promise<SyncAllResult> {
   const out: SyncAllResult = { ok: [], failed: [], aborted: false, weeks: [] };

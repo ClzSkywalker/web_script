@@ -1,7 +1,7 @@
 <template>
   <div class="page">
     <div class="page-section card">
-      <div class="panel-title">API Key（矿业公司 Director 的 Limited Access key）</div>
+      <div class="panel-title">API Key</div>
       <div class="form-row">
         <input v-model="st.keyInput" class="in" :type="showMainKey ? 'text' : 'password'" autocomplete="off" spellcheck="false" style="flex:1"
           placeholder="粘贴 key，仅保存在本机，只发送至 api.torn.com"
@@ -14,7 +14,8 @@
         </button>
       </div>
       <div class="dim" style="font-size:12px">
-        需要 <b>Director</b> 账号的 <b>Limited Access</b> key；员工完整效能数据（工作属性/效能分量）仅对 Director 返回。
+        必须是 <b>Full Access</b> key（Torn「偏好 → API」新建时选 Full Access），其他权限级别一律不接受。
+        员工完整效能数据（工作属性/效能分量）另需该 key 属于矿业公司 Director 账号。
         key 只存于本机 chrome.storage.local，只发送至 api.torn.com。默认掩码显示——录屏 / 共享屏幕时不要点「显示」。
       </div>
       <div style="margin-top:8px">
@@ -22,8 +23,8 @@
         <template v-else>
           <div class="kv"><span class="k">归属玩家</span><span>{{ st.keyInfo.name || '—' }}（ID {{ st.keyInfo.user_id ?? '—' }}）</span></div>
           <div class="kv"><span class="k">权限级别</span><span>{{ LEVELS[st.keyInfo.access_level ?? 0] || '级别 ' + st.keyInfo.access_level }}</span></div>
-          <div v-if="st.keyInfo.access_level === 3" class="kv"><span class="k">校验结果</span><span class="c-green">✔ Limited Access，满足要求</span></div>
-          <div v-else class="kv"><span class="k">校验结果</span><span class="c-yellow">⚠ 非 Limited（级别 3），部分数据可能无法获取</span></div>
+          <div v-if="st.keyInfo.access_level === FULL_LEVEL" class="kv"><span class="k">校验结果</span><span class="c-green">✔ Full Access，满足要求</span></div>
+          <div v-else class="kv"><span class="k">校验结果</span><span class="c-red">✘ 需要 Full Access（当前 {{ LEVELS[st.keyInfo.access_level ?? 0] || '级别 ' + st.keyInfo.access_level }}），该 key 不被接受</span></div>
         </template>
       </div>
     </div>
@@ -31,8 +32,8 @@
     <div class="page-section card">
       <div class="panel-title">经济收益 · 日志权限自检</div>
       <div class="dim" style="font-size:12px;line-height:1.8">
-        经济收益靠官方事件日志记账，而 <b>user → log 是 Full Access 级选择</b>：Limited key 永远读不到。
-        本模块与主 key 共用同一把（Full Access），不需要单独配置。点下面按钮会实测拉一条日志。
+        经济收益靠官方事件日志记账，而 <b>user → log 是 Full Access 级选择</b>：Limited key 永远读不到，
+        所以主 key 必须是 Full Access。本模块与主 key 共用同一把，不需要单独配置。点下面按钮会实测拉一条日志。
       </div>
       <div class="toolbar" style="margin-top:8px">
         <button class="btn" :disabled="st.logChecking" @click="st.checkEconomyLog()">
@@ -204,7 +205,7 @@
     <div class="page-section card">
       <div class="panel-title">合规声明</div>
       <div class="dim" style="font-size:12px;line-height:1.8">
-        本工具仅通过 Torn 官方 API（api.torn.com）只读获取数据，串行限速 670ms（≈90 次/分，低于官方 100 次/分）。<br>
+        本工具仅通过 Torn 官方 API（api.torn.com）只读获取数据，串行限速 1000ms（= 60 次/分，官方 100 次/分是<b>该账号所有 key 合计</b>，留 40 次给同账号的其他工具）；多标签页共用同一个 60 秒窗口，不会因为多开而翻倍。<br>
         帮派战目标看板的 BS/FF 估算来自第三方公开 API ffscouter.com（用户明确决策采用，请求中会携带你配置的 FF Scouter key）。<br>
         不代替玩家执行任何游戏内操作：不自动攻击、不批量私信；私聊按钮仅在你手动逐个点击时调起原生聊天窗。岗位分配建议仅供参考，请在游戏内自行调整。
       </div>
@@ -277,7 +278,8 @@ const filesInput = ref<HTMLInputElement | null>(null);
 const overwriteMode = ref(false);
 const report = ref<FileImportResult[] | null>(null);
 
-const LEVELS: Record<number, string> = { 1: 'Public', 2: 'Minimal', 3: 'Limited', 4: 'Full' };
+const LEVELS: Record<number, string> = { 1: 'Public Only', 2: 'Minimal Access', 3: 'Limited Access', 4: 'Full Access' };
+const FULL_LEVEL = 4;
 
 onMounted(async () => {
   await st.init();

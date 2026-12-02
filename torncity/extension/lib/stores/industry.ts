@@ -276,6 +276,6 @@ export const useIndustryStore = defineStore('industry', () => {
     types, currentType, detail, currentWeek, prevWeek, currentMeta, listView, filteredList, sortedList, totals, myCompany, myRank,
     sort,
     // actions
-    initList, initDetail, syncOne, syncEverything, abort, clearAll, loadPrices, toggleSort, ensureCatalog,
+    initList, initDetail, syncOne, syncEverything, abort, clearAll, loadPrices, toggleSort, ensureCatalog, detectMyType,
   };
 });

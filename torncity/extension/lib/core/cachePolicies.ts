@@ -23,6 +23,15 @@ export const CACHE_POLICIES = {
 
   /** 员工 / 公司数据（页面内 24h；保持既有行为：不跨会话持久化） */
   'employees:companyData': { ttl: CONFIG.TTL_COMPANY_MS } satisfies CachePolicy<unknown>,
+  /** 挖人 · 行业实时名录（星级/员工数每小时刷一次；星级每周结算，1h 足够且省请求） */
+  'headhunt:roster': { ttl: HOUR, persist: true, maxStale: DAY } satisfies CachePolicy<unknown>,
+
+  /** 挖人 · 单人状态图标（v2 /user/{id}/icons；24h，婚姻/在职/旅行会变所以不设长 TTL） */
+  'headhunt:icons': { ttl: DAY, persist: true, maxStale: 7 * DAY } satisfies CachePolicy<unknown>,
+
+  /** 挖人 · 他司员工名单（7d 持久化；人级事实走 headhunt_player 表，不进 cache） */
+  'headhunt:employees': { ttl: 7 * DAY, persist: true, maxStale: 30 * DAY } satisfies CachePolicy<unknown>,
+
   /** 训练规划 · 当前健身房与 perks（24h 内存） */
   'training:gymPerks': { ttl: DAY } satisfies CachePolicy<unknown>,
 } as const;

@@ -13,7 +13,7 @@
         <td>
           <div class="econ-pct">
             <span class="econ-pct-track"><i :style="{ width: Math.round(r.share * 100) + '%', background: r.dir === 'in' ? 'var(--c-green)' : 'var(--c-red)' }"></i></span>
-            <span class="dim num econ-pct-num">{{ Math.round(r.share * 100) }}%</span>
+            <span class="dim num econ-pct-num">{{ fmtPct(r.share) }}</span>
           </div>
         </td>
       </tr>
@@ -61,7 +61,7 @@
 import { computed, ref } from 'vue';
 import ShellTable from '../../components/ShellTable.vue';
 import { tableShell, type TableCol } from '../../lib/ui/tableShell';
-import { fmtClockSpan, fmtShort } from '../../lib/utils/format';
+import { fmtClockSpan, fmtPct, fmtShort } from '../../lib/utils/format';
 import { cashEventDetails, collapseDetails, type CashCategory, type CashRow, type RawLogEntry } from '../../lib/economy';
 
 const props = defineProps<{

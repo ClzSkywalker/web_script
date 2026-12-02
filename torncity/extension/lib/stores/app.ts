@@ -15,7 +15,13 @@ export const useAppStore = defineStore('app', () => {
   const rateWait = ref<{ sec: number; retry: number; max: number } | null>(null);
   let rateTimer: ReturnType<typeof setTimeout> | undefined;
 
-  function refreshUsage() { apiUsage.value = API.usage(); }
+  let usagePending = false;
+  /** 读共享窗口（含后台上下文用掉的配额），避免顶栏只显示本上下文的镜像而看起来卡住 */
+  async function refreshUsage() {
+    if (usagePending) return;
+    usagePending = true;
+    try { apiUsage.value = await API.usageShared(); } finally { usagePending = false; }
+  }
 
   /** 挂载 code 5 退避提示（全局只挂一次；此前只有员工页挂，其他页遇到退避只能干等） */
   function hookRateLimit() {

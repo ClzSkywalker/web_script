@@ -32,6 +32,17 @@ export function fmtShort(n: unknown): string {
   return fmtInt(v);
 }
 
+/** 占比（0~1）→ 百分比文字：≥10% 取整、1~10% 一位小数、0.1~1% 两位小数，更小的非零值给 `<0.1%` */
+export function fmtPct(v: unknown): string {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) return '0%';
+  const pct = n * 100;
+  if (pct >= 9.95) return Math.round(pct) + '%';
+  if (pct >= 0.995) return (Math.round(pct * 10) / 10).toFixed(1) + '%';
+  if (pct >= 0.095) return (Math.round(pct * 100) / 100).toFixed(2) + '%';
+  return '<0.1%';
+}
+
 /** Unix 秒 → 相对时间（s/m/h/d） */
 export function ago(ts: unknown): string {
   if (!ts) return '—';
@@ -63,4 +74,15 @@ export function fmtDuration(sec: unknown): string {
   if (v >= 3600) return `${Math.floor(v / 3600)}h ${Math.floor((v % 3600) / 60)}m`;
   if (v >= 60) return `${Math.floor(v / 60)}m`;
   return `${v}s`;
+}
+
+/** 输入框数值解析：空 / "不限" → null；支持 50k / 1.2m 后缀；非法 → null */
+export function parseNum(raw: unknown): number | null {
+  const s = String(raw ?? '').trim().toLowerCase().replace(/,/g, '');
+  if (!s || s === '不限') return null;
+  const m = s.match(/^([\d.]+)\s*([km]?)$/);
+  if (!m) return null;
+  const n = parseFloat(m[1]);
+  if (!Number.isFinite(n)) return null;
+  return Math.round(n * (m[2] === 'm' ? 1e6 : m[2] === 'k' ? 1e3 : 1));
 }

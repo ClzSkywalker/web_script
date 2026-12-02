@@ -13,3 +13,4 @@ body { background: var(--c-bg); color: var(--c-text); font: 13px/1.5 "Segoe UI",
 
 .hidden { display: none !important; }
 .dim { color: var(--c-dim); }
+.dim.warn { color: var(--c-warn, #d9a03a); }

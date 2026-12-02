@@ -74,7 +74,7 @@ async function fetchLogsPaged(
     onProgress?.({ pages, fetched: out.length });
     const prev = j._metadata?.links?.prev ?? null;
     if (!prev || !batch.length) { path = null; break; }   // 翻到底：整段可信
-    // 不再额外 sleep：API.v2 的串行时隙（670ms）已是节流，这里再睡一次会把每页变成 1.34s
+    // 不再额外 sleep：API.v2 的串行时隙（1200ms）已是节流，这里再睡一次会把每页变成 2.4s
     path = toV2Path(prev);
   }
   log.debug(`拉取日志 ${out.length} 条 / ${pages} 页`);

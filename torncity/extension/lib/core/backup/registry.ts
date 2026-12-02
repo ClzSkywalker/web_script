@@ -58,6 +58,8 @@ export const BACKUP_DOMAINS: BackupDomainMeta[] = [
   },
   { id: 'economy-manual', label: '经济收益手动项', store: 'econ_manual', keyPath: 'id', version: 1 },
   { id: 'economy-config', label: '经济收益配置', store: 'econ_config', keyPath: 'id', version: 1 },
+  // 监视目标与规则：跨设备同步「盯谁、盯什么」——换机器不用重建；事件流水不同步（那是本机提醒，同步会重复弹窗）
+  { id: 'watch-targets', label: '监视目标', store: 'watch_target', keyPath: 'xid', version: 1 },
   { id: 'settings', label: '设置', store: 'settings', keyPath: 'key', version: 1, keepRow: filterSensitiveSetting },
 ];
 

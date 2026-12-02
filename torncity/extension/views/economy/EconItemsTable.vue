@@ -27,7 +27,7 @@
         <td>
           <div class="econ-pct">
             <span class="econ-pct-track"><i :style="{ width: Math.round(r.share * 100) + '%' }"></i></span>
-            <span class="dim num econ-pct-num">{{ Math.round(r.share * 100) }}%</span>
+            <span class="dim num econ-pct-num">{{ fmtPct(r.share) }}</span>
           </div>
         </td>
       </tr>
@@ -113,7 +113,7 @@
 import { computed, ref } from 'vue';
 import ShellTable from '../../components/ShellTable.vue';
 import { tableShell, type TableCol } from '../../lib/ui/tableShell';
-import { fmtClockSpan, fmtShort } from '../../lib/utils/format';
+import { fmtClockSpan, fmtPct, fmtShort } from '../../lib/utils/format';
 
 /** 件数：股数这类上千的数字加千分位，普通物品件数保持原样 */
 const fmtQty = (n: number): string | number => (n >= 10_000 ? n.toLocaleString('en-US') : n);
@@ -148,7 +148,7 @@ const TIPS: Record<string, string> = {
   qtyConsume: '消耗：件数 + 市值——这才是真消费（帮派物资不计）',
   unitPrice: '估值单价 = max(官方回收价, 官方估值 Value)，就是游戏物品弹窗里那个 Value；点数取点市场中位价',
   net: '库存变动 = 流入市值 − 卖出市值 − 消耗市值。正数=这期攒下了货（还没落袋），负数=拿走的比拿进来的多；卖空了就是 0',
-  share: '占「消耗 + 卖出」总额的比例',
+  share: '占比：有流出（卖出 / 消耗）的按「消耗 + 卖出」总额算，只进不出的按「流入」总额算',
 };
 
 /** 排序：同列点击循环 降序 → 升序 → 默认（report 给的顺序） */

@@ -16,7 +16,8 @@ export default defineConfig({
     // downloads：仅用于把备份 JSON 写入浏览器下载目录（本地文件落盘，无网络请求面）——需求文档 §3
     // tabs：仅用于帮派战看板「私聊」定位 torn.com 标签页并转发消息（tabs.query 按 url 匹配 + tabs.sendMessage）；
     //       不读取页面内容，不做任何自动化（需求 docs/帮派战目标看板/需求文档.md 红线边界）
-    permissions: ['storage', 'alarms', 'downloads', 'tabs'],
+    // notifications：监视模块的系统提醒（docs/监视/需求文档.md §6.5；只做本地提示，不触达游戏）
+    permissions: ['storage', 'alarms', 'downloads', 'tabs', 'notifications'],
     // host_permissions 只留官方 API：ffscouter.com 改为按需授权（点「阅兵」时申请），
     //   不用帮派战功能的用户不该默认具备「把 Torn key 发给第三方」的能力（见 lib/faction-war/ffPermission.ts）
     host_permissions: ['https://api.torn.com/*'],

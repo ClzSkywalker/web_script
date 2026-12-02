@@ -1,6 +1,6 @@
 # Torn 工作台 · UI 布局规范
 
-> 版本 v0.3（2026-12-01） · 状态：**骨架已立，随实现演进补充** · 实现依据：`lib/ui/tableShell.ts`、`components/ShellTable.vue`、`views/employees/EmployeesTable.vue`、`entrypoints/popup/style/employees.css`（表格公共层）、`entrypoints/popup/style/layout.css`（移动端档）
+> 版本 v0.4（2026-12-02） · 状态：**骨架已立，随实现演进补充** · 实现依据：`lib/ui/tableShell.ts`、`components/ShellTable.vue`、`views/employees/EmployeesTable.vue`、`entrypoints/popup/style/employees.css`（表格公共层）、`entrypoints/popup/style/layout.css`（移动端档与侧栏）、`lib/ui/nav.ts` + `components/NavIcon.vue`（侧栏导航）
 
 本文档是跨页面 UI 布局的「契约」：算法层（tableShell.ts）与组件层（EmployeesTable.vue）都以此为准。代码注释中引用本文时，路径为 `docs/common/UI布局规范.md`。
 
@@ -125,7 +125,7 @@
 3. **浮层宽度必须钳制**：任何弹窗/下拉带 `max-width` 约束（modal `min(560px,92vw)`，AppModal 的 width 属性统一再钳 `92vw`；下拉参照 PosDropdown `420px + max-width:90vw`）
 4. **栅格用 auto-fit/minmax**（参照 `.dash-two` minmax(300px,1fr)）；确需固定列数（`.dash-kpis`）必须补 ≤719px 覆盖块
 5. **顶栏**：flex-wrap 两行策略已定（信息行 `order:3; flex-basis:100%`），新增 topbar 元素自动继承；toast 移动档在底部横贯（`env(safe-area-inset-bottom)` 兜底）
-6. **侧栏导航**：新增页面路由必须提供 `nav-ico` 图标（≤960px 与移动端仅显示图标，桌面 ≥960px 显示图标+文字）——图标选择需可区分；tab 显著增多后按 §3.1 演进路径升级抽屉
+6. **侧栏导航**：新增页面 = 往 `lib/ui/nav.ts` 的 `NAV_GROUPS` 里加一条（`to` / `label` / `icon`）+ 在 `components/NavIcon.vue` 的 `ICON_PATHS` 里补一条 16px 图标（≤960px 与移动端仅显示图标，桌面 >960px 显示图标+文字）——图标形状必须可区分；**不再使用 emoji**（§5）；tab 显著增多后按 §3.1 演进路径升级抽屉
 
 ### 3.4 测试约定
 
@@ -141,3 +141,16 @@
 - **只走 `::-webkit-scrollbar`**：扩展只发 `chrome-mv3`（Chrome / Edge / 手机端 Chromium fork 全覆盖）。**禁止同时写 `scrollbar-width` / `scrollbar-color`**——Chromium 一旦看到标准属性就整段忽略 `::-webkit-scrollbar` 规则，槽退回 15px 原生（v0.6.25 实测踩过）
 - **不改布局**：皮肤只改槽的绘制，容器可用宽只是少 10px（`.tbl-wrap` 仍按定宽契约横滚），不参与列宽计算
 - 任何 `overflow: auto/scroll` 容器自动获得，无需额外 class；新增页面不必也不应再写滚动条样式
+
+## 5. 侧栏导航契约（v0.7.15 定稿）
+
+> 背景：v0.7.14 的侧栏是九项平铺 + 八个彩色 emoji + 一个文字符号 `⚙`，Windows 上齿轮与 emoji 完全不是一套视觉语言（emoji 是彩色位图，各自留白还不同，16px 栏位里根本对不齐）；同时公司线（员工/挖人/经营/行业）、个人线（帮派战/训练/经济收益）、设置混在一列里，加页只会更糊。
+
+- **数据唯一来源**：`lib/ui/nav.ts` 的 `NAV_GROUPS`（分组 + 条目）与 `NAV_SETTINGS`（沉底项）。模板（`entrypoints/popup/App.vue`）只做 `v-for` 渲染，增页/调组改这一处
+- **图标**：`components/NavIcon.vue` 内联 SVG（24×24 视图盒、纯 stroke、`stroke: currentColor`、`stroke-width: 1.6`），渲染尺寸 16px。**不引图标库、不用 emoji**——扩展开箱即用不能依赖外部字体，而 emoji 的字形由系统字体决定，跨平台不可控
+- **分组标题**：10px / `letter-spacing: .12em` / `#5f6772` / 组前 14px 内距。分组是有语义的（公司 / 个人），不是装饰，所以窄屏也不丢
+- **条目**：高 32px、圆角 6px、左右 inset 6px、图标—文字 gap 9px；未选中 `#9aa2ac`，图标 `opacity: .85`
+- **选中态**：浅底 `#272d34` + 白字白图标 + **2×14px 圆头红条（绝对定位）**。红色只承担「你在这里」这一个语义——旧版 3px 左边框是布局的一部分，会把整列内容往右挤 3px，现在它不再占位
+- **设置沉底**：`.nav-bottom { margin-top: auto }` + 顶部 1px 分隔线。业务页再多也不会把设置顶到列表中间
+- **窄屏（≤960px，46px 图标列）**：隐藏文字与分组标题，**分组改由细线分隔**（`.nav-grp + .nav-grp` 的上边框）——十个 tab 也不至于退化成一串无意义的图形；移动档（≤719px）条目内距 13px 保证 ≥44px 触控目标
+- **侧栏宽度**：140px（`body.is-full` 150px）；文字最长 4 字，16px 图标 + 9px 间距足够，不需要再宽

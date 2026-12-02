@@ -33,13 +33,22 @@
             <button v-if="!st.ffScanning" class="btn" :disabled="!st.snap || st.loading"
               title="ffscouter 批量阅兵：BS 估算 + FF（按 200/批自动分批，可停止）" @click="st.scanFF()">开始阅兵</button>
             <button v-else class="btn btn-danger" @click="st.stopScan()">停止阅兵</button>
+            <button class="btn" :class="{ 'btn-on': st.autoRefresh }"
+              :disabled="!st.snap || st.loading"
+              :title="st.autoRefresh
+                ? '已开启：页面可见时每 3 秒刷新一次成员状态（在线/住院/最后行动），每次 1 个官方 API 请求（≈20 次/分），阅兵期间暂停；多标签页时只有正在看的那个页面在刷。点此关闭。'
+                : '已关闭：状态只在「加载 / 强刷成员」时更新。点此开启（3 秒一次，1 个请求 ≈ 20 次/分）'"
+              @click="toggleAuto">
+              {{ st.autoRefresh ? '自动刷新 3s · 开' : '自动刷新 · 关' }}
+            </button>
             <button class="btn" :disabled="!st.snap" @click="confirmClear = true">清缓存</button>
           </div>
           <div v-if="st.snap" class="dim" style="font-size:12px">
             <img v-if="st.snap.tagImage" :src="st.snap.tagImage" alt="" style="height:16px;vertical-align:-3px;margin-right:4px">
             <b>{{ st.snap.factionName }}</b> [{{ st.snap.factionId }}]{{ st.snap.tag ? ` · [${st.snap.tag}]` : '' }}
             · {{ st.snap.members.length }} 人
-            · 名册 {{ fmtTime(st.snap.membersScannedAt) }}
+            · 名册 {{ fmtTime(st.snap.membersScannedAt) }}<span class="dim">（{{ freshText }}）</span>
+            <span v-if="st.autoRefresh && st.refresherRole === 'follower'" class="dim" style="margin-left:4px" title="多标签页保护：同一时刻只有一个看板页在请求官方接口，避免多开把频控打满">· 其它标签页在刷新</span>
             · {{ st.snap.ffScannedAt ? `阅兵 ${fmtTime(st.snap.ffScannedAt)}` : '未阅兵' }}
             <span v-if="st.scanProgress" class="badge b-blue" style="margin-left:6px">阅兵进度 {{ st.scanProgress.done }}/{{ st.scanProgress.total }}</span>
           </div>
@@ -51,17 +60,17 @@
 
         <!-- 主数据区：填满视口剩余高度（布局契约 .page-primary） -->
         <div v-if="st.filtered.length" class="page-primary">
-          <TargetsTable :rows="st.paged" :sort-key="st.sort.key" :sort-dir="st.sort.dir" :now="st.now"
+          <TargetsTable :rows="st.filtered" :sort-key="st.sort.key" :sort-dir="st.sort.dir" :now="st.now"
             @sort="st.toggleSort" @chat="onChat" />
         </div>
         <div v-else class="page-section card dim">无匹配成员（未收录成员默认隐藏，可在过滤栏打开「未收录」）。</div>
 
         <div class="page-footer">
-          <Pager v-if="st.pages > 1" :page="st.page" :pages="st.pages" :total="st.filtered.length"
-            @update:page="st.page = $event" />
           <div class="dim" style="font-size:11px;margin-top:6px">
-            FF = ffscouter 估算（按你的 BS 由其服务端计算，官方上限 3；≥3 = 尊重收益上限，低 FF = 弱目标）
-            · BS 为众包估算值仅供参考 · 出院列显示住院剩余倒计时 · 私聊 = 打开 Torn 原生 DM 窗口（需 torn.com 标签页在线，单次手动点击）
+            {{ st.filtered.length }} 人（不分页，表内滚动）
+            · 状态数据{{ st.autoRefresh ? '每 3 秒自动刷新' : '仅手动刷新' }}（页面可见时；倒计时逐秒跳动；多标签页只由一页轮询）
+            · BS 单位随量级走（m/b）· FF = ffscouter 估算（按你的 BS 由其服务端计算，官方上限 3；≥3 = 尊重收益上限）
+            · 私聊 = 打开 Torn 原生 DM 窗口（需 torn.com 标签页在线，单次手动点击）
             · 表头点击排序（升→降→默认），? 悬停看释义
           </div>
         </div>
@@ -95,12 +104,11 @@
 <script setup lang="ts">
 // 帮派战目标看板视图：帮派加载（缓存优先）→ 过滤/排序表 → 私聊/攻击操作。
 // 分层纪律：数据与动作全部在 lib/stores/factionWar.ts，本组件只渲染与转发。
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { useFactionWarStore } from '../lib/stores/factionWar';
 import TargetsTable from './faction-war/TargetsTable.vue';
 import TargetsFilterBar from './faction-war/TargetsFilterBar.vue';
 import AppModal from '../components/AppModal.vue';
-import Pager from '../components/Pager.vue';
 
 const st = useFactionWarStore();
 const confirmClear = ref(false);
@@ -109,6 +117,21 @@ onMounted(() => { void st.loadLast(); });
 
 function fmtTime(ms: number): string {
   return new Date(ms).toLocaleString('zh-CN');
+}
+
+/** 名册新鲜度（跟随 store 的 1s tick 走，读数不再冻结在渲染那一刻） */
+const freshText = computed(() => {
+  if (!st.snap) return '';
+  const sec = Math.max(0, Math.round((st.now - st.snap.membersScannedAt) / 1000));
+  if (sec < 5) return '刚刚';
+  if (sec < 60) return `${sec} 秒前`;
+  if (sec < 3600) return `${Math.floor(sec / 60)} 分钟前`;
+  return `${Math.floor(sec / 3600)} 小时前`;
+});
+
+/** 自动刷新开关（持久化到 settings，重开页面保持） */
+function toggleAuto() {
+  void st.setAutoRefresh(!st.autoRefresh);
 }
 
 async function doClear() {

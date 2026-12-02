@@ -6,17 +6,23 @@
 // v5 表：econ_log / econ_snapshot / econ_manual / econ_config（经济收益模块；需求 docs/经济收益/需求文档.md §11）
 // v6：econ_log 增加 ts 索引（区间报表按时间扫，跨年 10 万行时不必全表读）
 // v7：新增 cache 表（公共缓存 L2，规范 docs/common/公共缓存模块.md）；同时清掉旧版塞在 settings 里的缓存键
+// v10：新增监视两表（watch_target = 目标+快照+规则，keyPath xid；watch_event = 事件流，自增 id + by_xid/by_at）
+//    需求 docs/监视/需求文档.md §5
+// v9：新增挖人两表（headhunt_player = 按人存事实的池子，带 by_company/by_ws 索引；
+//     headhunt_run = 运行记录，带 by_ts）；设计见 docs/挖人/技术文档.md §2
 // v8：新增行业分析四表（industry_company / industry_prev / industry_week / industry_meta，均带 by_type 索引）；
 //     同时给 DB 补一个通用 getAllByIndex（此前只有 getAll，取"某类型全部行"无路可走）
 // （旧版还建过 employee_history，从未被读写——新装库不再创建；已有库中的残留 store 由 clearAll 动态遍历清理）
 
 export type StoreName = 'settings' | 'snapshots' | 'xan_cache' | 'positions_cache' | 'employee_notes' | 'finance_daily' | 'faction_targets' | 'training_daily' | 'econ_log' | 'econ_snapshot' | 'econ_manual' | 'econ_config' | 'cache'
-  | 'industry_company' | 'industry_prev' | 'industry_week' | 'industry_meta';
+  | 'industry_company' | 'industry_prev' | 'industry_week' | 'industry_meta'
+  | 'headhunt_player' | 'headhunt_run'
+  | 'watch_target' | 'watch_event';
 
 export const DB = {
   db: null as IDBDatabase | null,
   NAME: 'torn-company-helper',
-  VERSION: 8,
+  VERSION: 10,
 
   init(): Promise<IDBDatabase> {
     if (this.db) return Promise.resolve(this.db);
@@ -82,6 +88,24 @@ export const DB = {
         }
         if (!db.objectStoreNames.contains('industry_meta')) {
           db.createObjectStore('industry_meta', { keyPath: 'typeId' });
+        }
+        if (!db.objectStoreNames.contains('headhunt_player')) {
+          const s = db.createObjectStore('headhunt_player', { keyPath: 'playerId' });
+          s.createIndex('by_company', 'companyId');     // 按公司统计 / 清理
+          s.createIndex('by_ws', 'ws');                 // 池内按 WS 排序
+        }
+        if (!db.objectStoreNames.contains('headhunt_run')) {
+          const s = db.createObjectStore('headhunt_run', { keyPath: 'id' });
+          s.createIndex('by_ts', 'ts');
+        }
+        // v10：监视（目标 + 事件流）
+        if (!db.objectStoreNames.contains('watch_target')) {
+          db.createObjectStore('watch_target', { keyPath: 'xid' });
+        }
+        if (!db.objectStoreNames.contains('watch_event')) {
+          const ev = db.createObjectStore('watch_event', { keyPath: 'id', autoIncrement: true });
+          ev.createIndex('by_xid', 'xid');
+          ev.createIndex('by_at', 'at');
         }
         if (!db.objectStoreNames.contains('cache')) {
           const cacheStore = db.createObjectStore('cache', { keyPath: 'key' });

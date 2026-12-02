@@ -12,6 +12,10 @@ import { storageGetFFKey, storageSetFFKey, checkFFKey, ensureFfPermission, type 
 import { checkLogAccess } from '../economy/collect';
 import { DM_BRIDGE_KEY, isDmBridgeEnabled } from '../torn-site/chatClient';
 
+/** key 权限级别（官方 key/info 的 access_level）：1 Public Only / 2 Minimal / 3 Limited / 4 Full */
+export const ACCESS_LEVEL = { FULL: 4 } as const;
+export const ACCESS_LEVEL_NAME: Record<number, string> = { 1: 'Public Only', 2: 'Minimal Access', 3: 'Limited Access', 4: 'Full Access' };
+
 export interface KeyInfo {
   user_id?: number;
   access_level?: number;
@@ -71,6 +75,15 @@ export const useSettingsStore = defineStore('settings', () => {
     try {
       // 关键：先校验后入库（silent 路径用的就是已入库 key）
       const info: KeyInfo = await API.keyInfoWith(key);
+      // 只认 Full Access（level 4）：Limited 及以下读不到 user → log 等 Full 级 selection，
+      // 员工完整效能数据也要 Director + Full 才稳，所以非 Full 的 key 一律不入库
+      if (info.access_level !== ACCESS_LEVEL.FULL) {
+        keyInfo.value = info;                 // 仍回显级别，供界面显示「不被接受」的原因；已存 key 不受影响
+        if (!silent) {
+          toast(`该 key 权限为 ${ACCESS_LEVEL_NAME[info.access_level ?? 0] ?? '级别 ' + info.access_level}，必须使用 Full Access key（Torn「偏好 → API」新建时选 Full Access）`, 'error', 7000);
+        }
+        return false;
+      }
       if (save) await API.setKey(key);
       app.setKeyBadge(true);
       // 补充玩家名（仅保存时多花 1 次请求；失败不影响校验结论）

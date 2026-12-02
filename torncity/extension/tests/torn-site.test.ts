@@ -2,7 +2,7 @@
 // DOM/浏览器专有路径（handleOpenDm 全链、chatClient 的 tabs 编排）属浏览器环境，依赖真机回归。
 import { describe, it, expect } from 'vitest';
 import {
-  TORN_POST_FLAG, MSG_OPEN_DM, MSG_OPEN_DM_RESULT, MSG_OPEN_BOARD,
+  TORN_POST_FLAG, MSG_OPEN_DM, MSG_OPEN_DM_RESULT,
   DM_BRIDGE_TIMEOUT_MS, STAGE_HINTS, newRequestId,
 } from '../lib/torn-site/protocol';
 import { findOpenDm, isActionsObj, failDetail, type Diag } from '../lib/torn-site/openDm';
@@ -20,7 +20,6 @@ describe('torn-site/protocol', () => {
     expect(TORN_POST_FLAG).toBe('__tornSite');
     expect(MSG_OPEN_DM).toBe('torn:openDm');
     expect(MSG_OPEN_DM_RESULT).toBe('torn:openDmResult');
-    expect(MSG_OPEN_BOARD).toBe('torn:openBoard');
     expect(DM_BRIDGE_TIMEOUT_MS).toBe(15_000);
   });
 

@@ -98,8 +98,7 @@ describe('日志解析', () => {
     expect(r.cashIn).toBe(0);
     expect(r.cashOut).toBe(0);
     expect(r.net).toBe(0);
-    expect(r.internalOut).toBe(500_000_000);
-    expect(r.internalIn).toBe(200_000_000);
+    expect(r.cashRows).toEqual([]);          // 内部往来不进现金账，也不单独统计
   });
 
   it('转给老板的钱算分成结算（内部），转给别人仍算支出', () => {
@@ -109,8 +108,8 @@ describe('日志解析', () => {
       from: 0, to: 2_000_000_000, entries: [toOwner, toFriend], quotes: new Map(),
       pointsPrice: null, principalXids: [111],
     });
-    expect(r.cashOut).toBe(10_000_000);
-    expect(r.internalOut).toBe(50_000_000);
+    expect(r.cashOut).toBe(10_000_000);                          // 转给别人的照常算支出
+    expect(r.cashRows.find((x) => x.category === 'transfer_out')?.amount).toBe(10_000_000);
   });
 
   it('训练 / 行程等属于已知忽略，不进未识别池', () => {
@@ -207,6 +206,17 @@ describe('区间报表', () => {
     expect(r.net).toBe(-28_450_000);                // 头部净收益 = 实际掏的钱，不是 28.45 + 30
   });
 
+  it('占比按同方向总额算：只买入 / 只收到的物品也有占比', () => {
+    const buyA = log('Item abroad buy', { item: 900, quantity: 10, cost_total: 1_000 }, 'Shops');
+    const buyB = log('Item abroad buy', { item: 367, quantity: 1, cost_total: 30_000 }, 'Shops');
+    const useB = log('Item use feathery hotel coupon', { item: 367 }, 'Item use');
+    const r = buildReport({ ...base, entries: [buyA, buyB, useB], quotes: quotes({ 900: 1_000, 367: 30_000 }), pointsPrice: null });
+    // 900 只有流入：算进「流入」总额（10k + 30k）里的 25%，不再是旧口径的 0%
+    expect(r.itemRows.find((x) => x.itemId === 900)!.share).toBeCloseTo(0.25, 6);
+    // 367 有消耗：算进「消耗 + 卖出」总额（30k）里的 100%
+    expect(r.itemRows.find((x) => x.itemId === 367)!.share).toBe(1);
+  });
+
   it('买入再卖出：净影响是两者的现金差', () => {
     const buy = log('Bazaar buy', { items: [{ id: 900, uid: '', qty: 10 }], cost_each: 65_000, cost_total: 650_000 }, 'Bazaars');
     const sell = log('Bazaar sell', { items: [{ id: 900, qty: 10 }], cost_total: 980_000 }, 'Bazaars');
@@ -245,8 +255,7 @@ describe('区间报表', () => {
     const give = log('Faction give money receive', { sender: 2807246, faction: 9356, money_given: 14_300_000 }, 'Faction', 6736);
     const profit = log('Faction money balance change receive', { user: 1, faction: 9356, balance_before: 0, balance_after: 120_612_574 }, 'Faction', 6738);
     const r = buildReport({ ...base, entries: [give, profit], quotes: new Map(), pointsPrice: null });
-    expect(r.internalIn).toBe(14_300_000);
-    expect(r.cashIn).toBe(120_612_574);
+    expect(r.cashIn).toBe(120_612_574);       // 取回的 14.3m 不进收入
     expect(r.net).toBe(120_612_574);
   });
 
@@ -317,8 +326,8 @@ describe('区间报表', () => {
       companyIncome: 50_000_000,     // 代持 50% 时由调用方把利润 × 比例算好传进来
     });
     expect(r.cashIn).toBe(50_000_000);          // 只有分成是收入
-    expect(r.internalIn).toBe(100_000_000);     // 取出 100m 只是换口袋
     expect(r.cashRows.find((x) => x.category === 'company_profit')?.amount).toBe(50_000_000);
+    expect(r.cashRows.find((x) => x.category === 'company_withdraw')).toBeUndefined();   // 取出 100m 只是换口袋
   });
 
   it('帮派物资用掉不记支出，只进表外备忘（折算市值不算损益）', () => {
@@ -381,7 +390,7 @@ describe('区间报表', () => {
     for (const companyMode of ['director', 'proxy'] as const) {
       const r = buildReport({ ...base, entries: [pay], quotes: new Map(), pointsPrice: null, companyMode });
       expect(r.cashIn).toBe(0);
-      expect(r.internalRows.find((x) => x.category === 'company_withdraw')?.count).toBe(1);
+      expect(r.cashRows).toEqual([]);
       expect(r.cashRows.find((x) => x.category === 'labor')).toBeFalsy();
     }
   });

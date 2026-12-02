@@ -45,7 +45,7 @@
 </template>
 
 <script setup lang="ts">
-// 过滤工具条（需求 §4，条件全部可叠加；改动经 store filters → 自动回第 1 页）
+// 过滤工具条（需求 §4，条件全部可叠加；改动直接驱动 store.filtered，不分页）
 // 住院剩余过滤语义见 lib/faction-war/rows.ts filterMembers 注释（冰蛙同款：启用后仅显示住院中的成员）。
 import { useFactionWarStore } from '../../lib/stores/factionWar';
 import { debounce } from '../../lib/utils/async';

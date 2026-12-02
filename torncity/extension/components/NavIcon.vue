@@ -1,0 +1,28 @@
+<template>
+  <svg class="nav-svg" viewBox="0 0 24 24" aria-hidden="true" v-html="ICON_PATHS[name]" />
+</template>
+
+<script setup lang="ts">
+// 侧栏图标：内联 SVG 路径（24×24 视图盒，纯 stroke，颜色由 CSS 的 currentColor 决定）。
+// 不引图标库也不留 emoji——emoji 在 Windows 上是彩色位图，与单色界面格格不入，且每个字形
+// 自带留白不同、对不齐 16px 栏位（见 UI 布局规范 §5）。新增图标：往 ICON_PATHS 加一条即可。
+import type { NavIconName } from '../lib/ui/nav';
+
+defineProps<{ name: NavIconName }>();
+
+const ICON_PATHS: Record<NavIconName, string> = {
+  dashboard: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/>'
+    + '<rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/>',
+  employees: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/>'
+    + '<path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+  headhunt: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1"/>',
+  finance: '<path d="M3 3v18h18"/><path d="M8 17v-7"/><path d="M13 17V5"/><path d="M18 17v-4"/>',
+  industry: '<path d="M3 21h18"/><path d="M4 21V10l5 3v-3l5 3V6h4v15"/>',
+  faction: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
+  watch: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  training: '<path d="M4 9v6"/><path d="M7 6v12"/><path d="M17 6v12"/><path d="M20 9v6"/><path d="M7 12h10"/>',
+  economy: '<circle cx="12" cy="12" r="10"/><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8"/><path d="M12 18V6"/>',
+  settings: '<path d="M21 4h-7"/><path d="M10 4H3"/><path d="M21 12h-9"/><path d="M8 12H3"/>'
+    + '<path d="M21 20h-5"/><path d="M12 20H3"/><path d="M14 2v4"/><path d="M8 10v4"/><path d="M16 18v4"/>',
+};
+</script>
