@@ -57,9 +57,10 @@ export function trainsPerDay(dailyEnergy: number, energyPerTrain: number): numbe
 /**
  * perks API（v1 selections=perks）→ 每属性增益连乘积 ∏(1+Pᵢ)
  *
- * 匹配三种真实写法（2026-11-29 实测正则覆盖）：
+ * 匹配四种真实写法（2026-11-29 实测 + 2026-12-03 补物品文案）：
  *   ① API 实际文案：`+ 10% strength gym gains` / `+ 2% gym gains`
  *   ② 官方 wiki 文案：`+ Increases Strength gym gains by 30% for 31 days`
+ *   ②' 物品 / 增强剂文案（Sports Sneakers）：`Increases speed gains in the gym by 5%`
  *   ③ 教育课程文案：`Gain a 1% bonus to strength gains in the gym` / `Gain a further 1% boost in all gym gains`
  * 以及 `+ 20% all gym gains`（带 all 的写法，旧正则漏匹配）。
  * 负值按减益连乘。
@@ -67,18 +68,20 @@ export function trainsPerDay(dailyEnergy: number, energyPerTrain: number): numbe
  * ⚠ 不匹配「passive bonus to strength」这类**被动属性**加成——它提高的是属性本身，
  * 不作用于每次训练的增益，混进来会重复计算。
  *
- * 书本（book_perks）/ Sports Sneakers 等物品类加成：若 API 返回在 book_perks 组内则自动计入，
- * 否则由「额外加成%」手填（需求 §6.5）。
+ * 书本（book_perks）/ Sports Sneakers 等物品类加成：若 API 返回在 book_perks / enhancer_perks 组内
+ * 则自动计入，否则由清单里的同名手填行确认（需求 §6.5）。
  */
-const PERK_PATTERNS: RegExp[] = [
-  // ① / ②：可选 "all"、可选 "Increases/by"、可选 "to"
-  /([+-]?\d+(?:\.\d+)?)\s*%\s*(?:to\s+)?(?:all\s+)?(strength|defense|speed|dexterity)?\s*gym\s*gains?/i,
+const PERK_PATTERNS: Array<{ re: RegExp; inverted?: boolean }> = [
+  // ① 百分比在前，可选 "to" / "all"
+  { re: /([+-]?\d+(?:\.\d+)?)\s*%\s*(?:to\s+)?(?:all\s+)?(strength|defense|speed|dexterity)?\s*gym\s*gains?/i },
   // ② 倒装：Increases Strength gym gains by 30%
-  /(?:increases?\s+)?(?:all\s+)?(strength|defense|speed|dexterity)?\s*gym\s*gains?\s+by\s+([+-]?\d+(?:\.\d+)?)\s*%/i,
+  { re: /(?:increases?\s+)?(?:all\s+)?(strength|defense|speed|dexterity)?\s*gym\s*gains?\s+by\s+([+-]?\d+(?:\.\d+)?)\s*%/i, inverted: true },
+  // ②' 物品 / 增强剂倒装：speed gains in the gym by 5%
+  { re: /(?:increases?\s+)?(?:all\s+)?(strength|defense|speed|dexterity)?\s*gains?\s+in\s+the\s+gym\s+by\s+([+-]?\d+(?:\.\d+)?)\s*%/i, inverted: true },
   // ③ 教育：bonus/boost to <stat> gains in the gym
-  /([+-]?\d+(?:\.\d+)?)\s*%\s*(?:bonus|boost)\s+to\s+(?:all\s+)?(strength|defense|speed|dexterity)?\s*gains?\s+in\s+the\s+gym/i,
+  { re: /([+-]?\d+(?:\.\d+)?)\s*%\s*(?:bonus|boost)\s+to\s+(?:all\s+)?(strength|defense|speed|dexterity)?\s*gains?\s+in\s+the\s+gym/i },
   // ③' 教育学士：Gain a further 1% boost in all gym gains
-  /([+-]?\d+(?:\.\d+)?)\s*%\s*(?:bonus|boost)\s+in\s+(?:all\s+)?(strength|defense|speed|dexterity)?\s*gym\s*gains?/i,
+  { re: /([+-]?\d+(?:\.\d+)?)\s*%\s*(?:bonus|boost)\s+in\s+(?:all\s+)?(strength|defense|speed|dexterity)?\s*gym\s*gains?/i },
 ];
 
 /** 单条 perk 文案 → { pct, stat }（stat 为 null = 作用全部属性）；不匹配返回 null */
@@ -89,13 +92,12 @@ export function parsePerkLine(text: string): { pct: number; stat: StatKey | null
   if (/passive\s+bonus\s+to\s+(strength|defense|speed|dexterity)/i.test(raw)) return null;
   // 归一化「- 5%」这类符号与数字间带空格的写法（API 文案里常见）
   const s = raw.replace(/([+-])\s+(\d)/g, '$1$2');
-  for (const pattern of PERK_PATTERNS) {
-    const m = s.match(pattern);
+  for (const { re, inverted } of PERK_PATTERNS) {
+    const m = s.match(re);
     if (!m) continue;
-    const isInverted = pattern === PERK_PATTERNS[1];
-    // ② 是倒装（百分比在最后），其余百分比在前
-    const pct = Number(isInverted ? m[2] : m[1]);
-    const statRaw = (isInverted ? m[1] : m[2])?.toLowerCase();
+    // 倒装写法的百分比在最后，其余在最前
+    const pct = Number(inverted ? m[2] : m[1]);
+    const statRaw = (inverted ? m[1] : m[2])?.toLowerCase();
     if (!Number.isFinite(pct)) continue;
     return { pct, stat: (statRaw as StatKey) || null };
   }

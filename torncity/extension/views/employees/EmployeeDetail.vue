@@ -95,10 +95,11 @@ const resid = computed(() => {
   return d ? `，残差 ${d > 0 ? '+' : ''}${d}` : '';
 });
 const posPredHtml = computed(() => {
-  if (!st.pos?.map || !props.row.p || !calib.value) return '';
-  return positionPredictions(props.row, st.pos.map)
+  const pos = st.pos;
+  if (!pos?.map || !props.row.p || !calib.value) return '';
+  return positionPredictions(props.row, pos.map)
     .map((x) => {
-      const hard = st.pos!.hardSet.has(x.name);
+      const hard = pos.hardSet.has(x.name);
       const cur = x.current ? ' <span class="c-blue">(当前)</span>' : '';
       return `${hard ? '⚑ ' : ''}${esc(x.name)} <b class="${x.current ? 'c-blue' : 'c-green'}">${fmtInt(x.pred)}</b>${cur}`;
     }).join(' · ');

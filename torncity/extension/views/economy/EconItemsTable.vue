@@ -37,13 +37,13 @@
           <div class="econ-detail">
             <div class="econ-detail-head">
               <b>{{ r.name }}</b>
-              <span>{{ allDetails.length > details.length ? `最近 ${details.length} / ${allDetails.length} 笔` : `${details.length} 笔` }} · 单价 {{ r.unitPrice == null ? '无价' : fmtShort(r.unitPrice) }}</span>
+              <span>{{ allDetails.length > details.length ? `已显示 ${details.length} / ${allDetails.length} 笔` : `${details.length} 笔` }} · 单价 {{ r.unitPrice == null ? '无价' : fmtShort(r.unitPrice) }}</span>
               <span class="dim">流入 / 卖出 / 消耗一律按发生当日的市值</span>
             </div>
             <div class="econ-detail-list">
               <div v-for="d in details" :key="d.id" class="econ-detail-item">
                 <div class="econ-detail-l1">
-                  <span class="dim num econ-detail-time">{{ fmtClockSpan(d.lastTs, d.ts, d.count) }}</span>
+                  <span class="dim econ-detail-time">{{ fmtClockSpan(d.lastTs, d.ts, d.count) }}</span>
                   <span v-if="(d.count ?? 1) > 1" class="badge b-green" title="期间完全相同的操作，已折叠">×{{ d.count }}</span>
                   <span class="badge" :class="verdict(d.id) === 'faction' ? 'b-yellow' : d.dir === 'in' ? 'b-green' : 'b-red'">
                     {{ verdict(d.id) === 'faction' ? '帮派·备忘'
@@ -52,8 +52,8 @@
                           : (d.reason === 'consume' || d.reason === 'loss' ? '消耗' : '卖出/赠予') }}
                   </span>
                   <span class="econ-detail-title" :title="d.title">
-                    <span :class="{ dim: !d.label }">{{ d.label || d.title }}</span>
-                    <span v-if="d.label" class="econ-detail-rawtitle">{{ d.title }}</span>
+                    {{ d.titleZh || d.title }}
+                    <span v-if="d.titleZh" class="econ-detail-rawtitle">{{ d.title }}</span>
                   </span>
                   <span class="num econ-detail-qty">{{ d.dir === 'in' ? '+' : '−' }}{{ fmtQty(d.qty) }}</span>
                   <span class="num econ-detail-amt">{{ verdict(d.id) === 'faction' ? '免支' : fmtShort(d.amount) }}</span>
@@ -65,7 +65,20 @@
                     <span class="econ-verdict-hint">切换</span>
                   </button>
                 </div>
-                <div class="econ-detail-l2 faint">{{ d.raw }}</div>
+                <div class="econ-detail-l2">
+                  <span class="econ-detail-meta">
+                    <span v-if="d.catEn" class="econ-detail-en">{{ d.catEn }}</span>
+                    <span v-if="d.officialCat">（{{ d.officialCat }}）</span>
+                    <span v-if="d.title" class="econ-detail-en"> · {{ d.title }}</span>
+                    <span v-if="d.titleZh">（{{ d.titleZh }}）</span>
+                    <span v-if="d.label" class="econ-detail-rule"> · 规则 {{ d.label }}</span>：
+                  </span>
+                  <span class="faint">{{ d.raw }}</span>
+                </div>
+              </div>
+              <div v-if="allDetails.length > details.length" class="econ-detail-more">
+                <button class="btn" @click.stop="shown += 100">再显示 {{ Math.min(100, allDetails.length - details.length) }} 笔</button>
+                <span class="faint">共 {{ allDetails.length }} 笔，只渲染前 {{ details.length }} 笔以保住滚动流畅</span>
               </div>
               <div v-if="!details.length" class="dim">该区间没有可展开的明细</div>
             </div>
@@ -202,7 +215,9 @@ const allDetails = computed(() => {
     memoOverrides: props.memoOverrides,
   }));
 });
-const details = computed(() => allDetails.value.slice(0, 60));
+/** 先渲染 60 笔，其余按「再显示 100 笔」追加——不静默截断，也不一次渲染上万行 */
+const shown = ref(60);
+const details = computed(() => allDetails.value.slice(0, shown.value));
 
 function onBodyClick(e: MouseEvent) {
   const tr = (e.target as HTMLElement).closest<HTMLElement>('tr.econ-row');
@@ -210,6 +225,7 @@ function onBodyClick(e: MouseEvent) {
   const id = Number(tr.dataset.item);
   if (!Number.isFinite(id)) return;
   expanded.value = expanded.value === id ? null : id;
+  shown.value = 60;
 }
 
 /** Torn 官方物品图标（www.torn.com 展示资源，非请求接口） */

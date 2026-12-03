@@ -2,7 +2,8 @@
 // 直接读真实 JSON：catalog 由脚本生成，这里保证"发布出去的那份数据"结构正确。
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';import { must } from './must';
+
 
 const FILE = join(__dirname, '../public/data/catalog/company-types.json');
 
@@ -69,7 +70,7 @@ describe('company-types.json', () => {
     expect(pos).toBeGreaterThan(300);
     expect(sp).toBe(192);
     // 抽查译文
-    expect(doc.types['37'].specials.find((x) => x.name === 'Mercenary')!.effectCN).toBe('3 个任务点数');
+    expect(must(doc.types['37'].specials.find((x) => x.name === 'Mercenary')).effectCN).toBe('3 个任务点数');
   });
 
   it('关键样本：Private Security Firm 与 Mining Corporation', () => {

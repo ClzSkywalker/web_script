@@ -94,7 +94,7 @@ export function stockWarnings(items: StockWarnInput[], storageSpace: number): St
     } else if (target != null && target > 0 && total < target * 0.3) {
       level = 'warn'; reason = `库存极低（${it.inStock}/${target}）`;
     } else if (it.soldAmount > 0 && total < it.soldAmount * 2) {
-      level = 'warn'; reason = `预计 ${daysLeft!.toFixed(1)} 天售罄`;
+      level = 'warn'; reason = daysLeft != null ? `预计 ${daysLeft.toFixed(1)} 天售罄` : '库存偏低';
     }
     return { ...it, target, sharePct: a ? a.sharePct : 0, daysLeft, level, reason };
   });

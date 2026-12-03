@@ -1,4 +1,4 @@
-// 日均 Xan 补拉（技术设计 §6.3）：员工 ID 列表 → 过滤当日已缓存 → 1200ms 串行排队 → 写 xan_cache
+// 日均 Xan 补拉（技术设计 §6.3）：员工 ID 列表 → 过滤当日已缓存 → 1000ms 串行排队 → 写 xan_cache
 // 数据源：v1 /user/{id}/?selections=profile,personalstats（1 次拿 age + xantaken；age 对他人档案可用）
 // 公式：日均 = xantaken / age（age = 账号天数）；阈值红 >2 / 黄 >1 来自设置
 // 与旧 js/modules/xan.js 行为等价（todayKey 改从 lib/utils/date 导入）
@@ -45,7 +45,7 @@ export const Xan = {
   },
 
   /**
-   * 批量后台补拉：当日已缓存的员工直接命中，其余按 1200ms 串行队列逐个拉取
+   * 批量后台补拉：当日已缓存的员工直接命中，其余按 1000ms 串行队列逐个拉取
    * @returns id → 缓存记录（含当日命中与本次新拉）
    */
   async backfill(

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import census from './fixtures/log-census.json';
 import { parseLogEntry } from '../lib/economy/parse';
-import type { RawLogEntry } from '../lib/economy/types';
+import type { RawLogEntry } from '../lib/economy/types';import { must } from './must';
+
 
 // 真实日志普查回归网：fixtures/log-census.json 是 2026-11-30 从 /v2/user/log 拉的 400 天全量
 // （900 页、89,916 条、279 个类别，每类保留一条原始 payload 与官方日志类型 id）。
@@ -41,12 +42,12 @@ describe('真实日志普查：279 类全部有归属', () => {
       .map((c) => ({ c, r: parseLogEntry(entryOf(c), { pointsPrice: null }) }))
       .filter((x) => x.r.event?.posts.some((p) => p.kind === 'cash'));
     // 抽查几条口径容易反的
-    const byTitle = new Map(cashTitles.map((x) => [x.c.title, x.r.event!]));
-    expect(byTitle.get('Attack mug')!.posts[0]).toMatchObject({ dir: 'in' });
-    expect(byTitle.get('Attack mug receive')!.posts[0]).toMatchObject({ dir: 'out' });
-    expect(byTitle.get('Item shop sell')!.posts.some((p) => p.kind === 'cash' && p.dir === 'in')).toBe(true);
-    expect(byTitle.get('Item abroad buy')!.posts.some((p) => p.kind === 'cash' && p.dir === 'out')).toBe(true);
-    expect(byTitle.get('Faction give money receive')!.posts[0]).toMatchObject({ dir: 'in' });
-    expect(byTitle.get('Bank invest')!.internal).toBe(true);
+    const byTitle = new Map(cashTitles.map((x) => [x.c.title, must(x.r.event)]));
+    expect(must(byTitle.get('Attack mug')).posts[0]).toMatchObject({ dir: 'in' });
+    expect(must(byTitle.get('Attack mug receive')).posts[0]).toMatchObject({ dir: 'out' });
+    expect(must(byTitle.get('Item shop sell')).posts.some((p) => p.kind === 'cash' && p.dir === 'in')).toBe(true);
+    expect(must(byTitle.get('Item abroad buy')).posts.some((p) => p.kind === 'cash' && p.dir === 'out')).toBe(true);
+    expect(must(byTitle.get('Faction give money receive')).posts[0]).toMatchObject({ dir: 'in' });
+    expect(must(byTitle.get('Bank invest')).internal).toBe(true);
   });
 });

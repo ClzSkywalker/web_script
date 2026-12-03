@@ -1,7 +1,9 @@
 // 经济收益模块 · 日志条目 → 账本事件（纯函数，Node 可测）
 // 未命中任何规则且不在忽略清单里的条目，视为「未识别」，由调用方收进未识别池。
 import { fmtDuration, fmtShort } from '../utils/format';
+import { sumNumeric } from './amount';
 import { classifyByCatalog } from './classify';
+import { catZh, titleZh } from './logText';
 import { itemName, placeName, stockName } from './names';
 import { IGNORE_PATTERNS, RULES, type RuleContext, type RuleOutput } from './rules';
 import { CASH_LABEL, type CashCategory, type FlowDir, type LedgerEvent, type ParseResult, type RawLogEntry } from './types';
@@ -85,6 +87,11 @@ export interface ItemEventDetail extends CollapsibleDetail {
   id: string;
   ts: number;
   title: string;
+  /** 官方类型标题的中文说明（明细里当主标题，英文原名降为副标题） */
+  titleZh?: string;
+  /** 官方类别中文 / 原文 */
+  officialCat?: string;
+  catEn?: string;
   dir: 'in' | 'out';
   qty: number;
   /** 金额：现金分录用实额；物品分录用估值（有实付/实收则用它） */
@@ -136,6 +143,9 @@ export function itemEventDetails(
         memo: post.memo,
         rule: e.ruleId,
         label: RULES.find((r) => r.id === e.ruleId)?.label,
+        titleZh: titleZh(e.title, rawById.get(e.id) ?? {}, e.category),
+        officialCat: catZh(e.category),
+        catEn: e.category,
         raw: summarizeData(rawById.get(e.id) ?? {}),
       });
     }
@@ -148,6 +158,11 @@ export interface CashEventDetail extends CollapsibleDetail {
   id: string;
   ts: number;
   title: string;
+  /** 官方类型标题的中文说明（明细里当主标题，英文原名降为副标题） */
+  titleZh?: string;
+  /** 官方类别中文 / 原文 */
+  officialCat?: string;
+  catEn?: string;
   dir: FlowDir;
   amount: number;
   rule?: string;
@@ -178,6 +193,9 @@ export function cashEventDetails(
       amount: cashPosts.reduce((s, p) => s + p.amount, 0),
       rule: e.ruleId,
       label: RULES.find((r) => r.id === e.ruleId)?.label,
+      titleZh: titleZh(e.title, rawById.get(e.id) ?? {}, e.category),
+      officialCat: catZh(e.category),
+      catEn: e.category,
       raw: summarizeData(rawById.get(e.id) ?? {}),
       missing: e.missingAmount,
     });
@@ -216,15 +234,6 @@ const FIELD_LABEL: Record<string, string> = {
 };
 
 /** 金额类字段：值走 $ + 紧凑单位 */
-/** 赌场类字段是数组（craps 的 winnings 是 `[{dontPass_13: 20000}]`）：按层求和成金额 */
-function deepSum(v: unknown, depth = 0): number {
-  if (v == null || depth > 3) return 0;
-  if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
-  if (Array.isArray(v)) return v.reduce((s: number, x) => s + deepSum(x, depth + 1), 0);
-  if (typeof v === 'object') return Object.values(v as Record<string, unknown>).reduce((s: number, x) => s + deepSum(x, depth + 1), 0);
-  return 0;
-}
-
 /** 金额类字段：值走 $ + 紧凑单位 */
 const MONEY_KEYS = new Set([
   'cost_each', 'cost_total', 'cost', 'price', 'value_each', 'total_value', 'total_cost', 'total',
@@ -239,8 +248,21 @@ const FALSY_KEYS = new Set(['faction', 'uid', 'anonymous']);
 /** 值是一组物品的字段：渲染成「名称 ×n」而不是 JSON */
 const ITEM_LIST_KEYS = new Set(['items', 'items_gained', 'items_added', 'items_lost']);
 
-/** 去掉 HTML 标签（官方日志里的 `log` 字段是 `<a href…>view</a>`） */
-const stripTags = (s: string): string => s.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+/**
+ * 官方日志的字符串字段是 HTML：标签要剥、实体要还原。
+ * 中文在 `data` 里被转成数字实体（`&#26222;&#29031;` 就是「普照」），不还原就是乱码。
+ */
+const NAMED_ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+function decodeEntities(s: string): string {
+  if (!s.includes('&')) return s;
+  return s
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d)))
+    .replace(/&([a-z]+);/gi, (m, n) => NAMED_ENTITIES[n.toLowerCase()] ?? m);
+}
+
+/** 去掉 HTML 标签（官方日志里的 `log` 字段是 `<a href…>view</a>`）+ 还原实体 */
+const stripTags = (s: string): string => decodeEntities(s.replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
 
 /** 物品 id → 名字，查不到退回 #id */
 const itemLabel = (id: unknown): string => itemName(id) ?? `#${String(id)}`;
@@ -284,12 +306,13 @@ function formatValue(key: string, v: unknown, stockCtx = false): string {
     if (name) return name;
   }
   if (SUM_KEYS.has(key) && typeof v === 'object') {
-    const sum = deepSum(v);
+    // 明细展示口径：输注是负数也要算进去（allowNegative），和 classify 的「这笔值多少」不同
+    const sum = sumNumeric(v, { allowNegative: true });
     return sum > 0 ? '$' + fmtShort(sum) : '';
   }
   if (typeof v === 'object') {
     const j = JSON.stringify(v);
-    return j.length > 120 ? j.slice(0, 120) + '…' : j;
+    return j.length > 400 ? j.slice(0, 400) + '…' : j;
   }
   const text = stripTags(String(v));
   if (text === '' || text === 'null' || text === 'undefined') return '';
@@ -302,7 +325,7 @@ function formatValue(key: string, v: unknown, stockCtx = false): string {
     if (text === '0') return '';                       // 匿名攻击时对手 id 是 0
     if (/^\d+$/.test(text)) return '#' + text;
   }
-  return text.length > 120 ? text.slice(0, 120) + '…' : text;
+  return text.length > 400 ? text.slice(0, 400) + '…' : text;
 }
 
 export function summarizeData(data: Record<string, unknown>): string {

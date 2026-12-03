@@ -6,6 +6,7 @@ import { defineStore } from 'pinia';
 import { API } from '../core/api';
 import { apiErrorText } from '../core/errors';
 import { logger } from '../core/log';
+import { webLocks } from '../core/locks';
 import { toast } from '../../components/toast';
 import {
   DEFAULT_SETTINGS, MAX_TARGETS, cloneRules, hasAnyRule, hitsOf,
@@ -76,7 +77,7 @@ export const useWatchStore = defineStore('watch', () => {
   /** 抢「页面刷新者」锁：抢到后每 5s 跑一拍（后台 30s 那颗会让出） */
   function acquireLeader() {
     if (!pageVisible() || isLeader.value) return;
-    const locks = (globalThis as any).navigator?.locks;
+    const locks = webLocks();
     if (!locks?.request) { isLeader.value = true; startLoop(); return; }
     void locks.request(LEADER_LOCK, async () => {
       isLeader.value = true;

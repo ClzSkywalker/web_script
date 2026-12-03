@@ -63,7 +63,9 @@
         到 <a href="https://ffscouter.com/" target="_blank" rel="noopener">ffscouter.com</a> 用你的 Torn key 注册即可。
         不确定用的是哪把时，Torn「偏好 → API」页的历史记录里找 <b>FFScouter3</b> 那条。
         该 key 仅存本机；首次阅兵/校验时会请求 ffscouter.com 的访问权限，授权后 key 以<b>查询参数</b>形式
-        随请求发送给该服务（其官方客户端同款用法）。与主 key 互相独立，可随时清除回退主 key。
+        随请求发送给该服务（其官方客户端同款用法）。<b>查询参数会进入对方服务器与中间代理的访问日志</b>——
+        2026-12-03 实测该接口只认 <code>?key=</code>，<code>Authorization</code> / <code>X-Api-Key</code> 头一律被忽略，
+        因此无法改走请求头；不想接受这点就在下方清除该 key（阅兵随即不可用）。与主 key 互相独立，可随时清除回退主 key。
       </div>
       <div style="margin-top:8px">
         <div v-if="!st.ffInfo" class="dim">
@@ -83,16 +85,17 @@
     </div>
 
     <div class="page-section card">
-      <div class="panel-title">原生私聊调起（帮派战看板）</div>
+      <div class="panel-title">聊天页签恢复（帮派战看板）</div>
       <div class="dim" style="font-size:12px;line-height:1.8">
-        <b>关闭（默认）</b>：看板点「私聊」= 新标签打开对方资料页并复制用户名，你自己点 Start chat——扩展不碰 torn.com 页面。
-        <br><b>开启后</b>：扩展会遍历 Torn 聊天应用的 React fiber 直接调用其内部 <code>openDm</code> 动作，兜底还会合成 input 事件
-        驱动 People 面板搜索，自动弹出原生聊天窗（仅你逐个手点触发一次，不批量、不自动发消息、零网络请求）。
-        <br><b class="c-red">这段交互属于 Torn《SCRIPTING ABUSE》禁止的「驱动站点交互」范畴，被判定时风险落在账号上，由你承担。</b>
+        <b>关闭（默认）</b>：看板点「私聊」= 新标签打开对方资料页并复制用户名，你自己点 Start chat——扩展完全不碰 torn.com 页面。
+        <br><b>开启后</b>：扩展会在你已有的 Torn 聊天里找该玩家的<b>聊天页签</b>，找到就点一下把它恢复出来（仅你逐个手点触发，
+        不批量、不自动发消息、零网络请求）。没有页签时仍走资料页。
+        <br><b class="c-red">v0.6.31 起已删掉早期「遍历 React fiber 直调聊天内部方法 + 自动搜索」的实现——
+        那属于 Torn《SCRIPTING ABUSE》的「驱动站点交互」范畴。</b>
       </div>
       <label style="display:flex;align-items:center;gap:6px;margin-top:8px;cursor:pointer">
         <input type="checkbox" :checked="st.dmBridge" @change="onDmBridge">
-        我了解上述风险，开启原生私聊调起
+        开启聊天页签恢复（只点击已存在的页签）
       </label>
     </div>
 

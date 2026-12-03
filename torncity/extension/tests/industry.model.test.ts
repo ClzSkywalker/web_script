@@ -5,7 +5,8 @@ import {
   FULL_RATIO, aggregateWeek, analyzeIndustry, computeThresholds, costBreakdown, defaultCostConfig,
   diffSnapshots, fillRate, fullCost, paybackWeeks, sortByKey, starDistribution, starOf,
   medianOfEarning, tierCost, tierEmployees, weekKeyUTC, type IndustryCompany,
-} from '../lib/industry';
+} from '../lib/industry';import { must } from './must';
+
 
 let seq = 0;
 /** 造公司行：只关心收入与星级，其余字段给安全默认值 */
@@ -52,7 +53,7 @@ describe('星级分布', () => {
 
   it('单公司 5★：只有该档有值', () => {
     const d = starDistribution([co(1000, 5)]);
-    const b5 = d.find((b) => b.star === 5)!;
+    const b5 = must(d.find((b) => b.star === 5));
     expect(b5.count).toBe(1);
     expect(b5.share).toBe(1);
     expect(b5.minWeekly).toBe(1000);
@@ -61,8 +62,8 @@ describe('星级分布', () => {
 
   it('越界评级被归并到 0 / 10', () => {
     const d = starDistribution([co(10, -3), co(20, 99)]);
-    expect(d.find((b) => b.star === 0)!.count).toBe(1);
-    expect(d.find((b) => b.star === 10)!.count).toBe(1);
+    expect(must(d.find((b) => b.star === 0)).count).toBe(1);
+    expect(must(d.find((b) => b.star === 10)).count).toBe(1);
   });
 });
 
@@ -92,7 +93,7 @@ describe('晋升门槛', () => {
       co(100, 10), co(99, 3), co(98, 10),
       ...Array.from({ length: 97 }, (_, i) => co(97 - i, 8)),
     ];
-    const row910 = computeThresholds(cs).find((r) => r.fromStar === 9)!;
+    const row910 = must(computeThresholds(cs).find((r) => r.fromStar === 9));
     expect(row910.quotaFrom).toBe(1);
     expect(row910.quotaTo).toBe(2);            // 名额区间 = 当前 ≥10★ 的公司数
     expect(row910.blockers).toBe(1);           // 区间内 1 家星级 < 9
@@ -102,7 +103,7 @@ describe('晋升门槛', () => {
 
   it('某档 0 家 → 该行 null 且可信度 low', () => {
     const cs = [co(100, 10), co(90, 9), ...Array.from({ length: 30 }, (_, i) => co(80 - i, 5))];
-    const row = computeThresholds(cs).find((r) => r.fromStar === 7)!;  // 8★ 名额 = 0
+    const row = must(computeThresholds(cs).find((r) => r.fromStar === 7));  // 8★ 名额 = 0
     expect(row.thresholdWeekly).toBeNull();
     expect(row.credibility).toBe('low');
   });
@@ -123,7 +124,7 @@ describe('晋升门槛', () => {
   it('门槛随星级下降单调不增（正常分布）', () => {
     const rows = computeThresholds(buildIndustry(400)).filter((r) => r.thresholdWeekly != null);
     for (let i = 1; i < rows.length; i++) {
-      expect(rows[i].thresholdWeekly!).toBeLessThanOrEqual(rows[i - 1].thresholdWeekly!);
+      expect(must(rows[i].thresholdWeekly)).toBeLessThanOrEqual(must(rows[i - 1].thresholdWeekly));
     }
   });
 
@@ -259,7 +260,7 @@ describe('analyzeIndustry 汇总一致性', () => {
     const cs = buildIndustry(200);
     const a = analyzeIndustry(cs);
     expect(a.distribution.reduce((s, b) => s + b.count, 0)).toBe(cs.length);
-    expect(a.tenStar).toBe(a.distribution.find((b) => b.star === 10)!.count);
+    expect(a.tenStar).toBe(must(a.distribution.find((b) => b.star === 10)).count);
     expect(a.thresholds).toHaveLength(10);
     expect(a.avgIncome).toBeGreaterThan(0);
   });

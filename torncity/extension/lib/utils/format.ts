@@ -1,8 +1,10 @@
 // 纯字符串/格式化工具（无 DOM，Node 可测）—— 与旧 js/core/utils.js 逐行为等价
 
-export const esc = (s: unknown): string => String(s ?? '').replace(/[&<>"']/g, (c) => (
-  { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!
-));
+const HTML_ESC: Record<string, string> = {
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+};
+
+export const esc = (s: unknown): string => String(s ?? '').replace(/[&<>"']/g, (c) => HTML_ESC[c] ?? c);
 
 export const fmtInt = (n: unknown): string => (n == null || Number.isNaN(Number(n))) ? '—'
   : Math.round(Number(n)).toLocaleString('en-US');

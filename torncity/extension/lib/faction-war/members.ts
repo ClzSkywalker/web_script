@@ -1,4 +1,4 @@
-// 成员列表获取与归一化（官方 API 只读；1200ms 串行限速由 lib/core/api.ts 保证）
+// 成员列表获取与归一化（官方 API 只读；1000ms 串行限速由 lib/core/api.ts 保证）
 // 请求面（2 次/帮派）：v1 /faction/{id}/?selections=basic（帮派名/Tag，字段与冰蛙宝鉴同源）
 //                     + v2 /faction/{id}/members（成员明细，含 is_revivable / has_early_discharge，
 //                       字段已对照本地 _analysis/torn-openapi.json 的 FactionMember schema 确认）

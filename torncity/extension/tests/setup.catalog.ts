@@ -5,8 +5,10 @@ import { fileURLToPath } from 'node:url';
 import { join, dirname } from 'node:path';
 import { installCatalog } from '../lib/catalog';
 import type { CityshopsFile, ItemsFile, MetaFile, StocksFile } from '../lib/catalog';
+import { setLogCatalog, type LogCatalog } from '../lib/economy';
 
-const DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'public', 'data', 'catalog');
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', 'public', 'data');
+const DIR = join(ROOT, 'catalog');
 const read = <T>(name: string): T => JSON.parse(readFileSync(join(DIR, name), 'utf8')) as T;
 
 installCatalog({
@@ -15,3 +17,7 @@ installCatalog({
   shops: read<CityshopsFile>('cityshops.json'),
   meta: read<MetaFile>('meta.json'),
 });
+
+// 日志索引表（审核 R3：运行时从 public/data/logCatalog.json 懒加载；测试直接从同一份文件读，
+// 保证「名字解析与运行时同源」的口径不因搬家而漂移）
+setLogCatalog(JSON.parse(readFileSync(join(ROOT, 'logCatalog.json'), 'utf8')) as LogCatalog);

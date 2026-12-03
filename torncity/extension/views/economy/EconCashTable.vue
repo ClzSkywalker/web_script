@@ -23,25 +23,38 @@
           <div class="econ-detail">
             <div class="econ-detail-head">
               <b>{{ r.label }}</b>
-              <span>{{ allDetails.length > details.length ? `最近 ${details.length} / ${allDetails.length} 笔` : `${details.length} 笔` }} · {{ r.dir === 'in' ? '入' : '出' }} {{ fmtShort(r.amount) }}</span>
+              <span>{{ allDetails.length > details.length ? `已显示 ${details.length} / ${allDetails.length} 笔` : `${details.length} 笔` }} · {{ r.dir === 'in' ? '入' : '出' }} {{ fmtShort(r.amount) }}</span>
               <span class="dim">金额取日志 data 字段，逐笔可核对</span>
             </div>
             <div class="econ-detail-list">
               <div v-for="d in details" :key="d.id" class="econ-detail-item">
                 <div class="econ-detail-l1">
-                  <span class="dim num econ-detail-time">{{ fmtClockSpan(d.lastTs, d.ts, d.count) }}</span>
+                  <span class="dim econ-detail-time">{{ fmtClockSpan(d.lastTs, d.ts, d.count) }}</span>
                   <span v-if="(d.count ?? 1) > 1" class="badge b-green" title="期间完全相同的操作，已折叠">×{{ d.count }}</span>
                   <span class="badge" :class="d.dir === 'in' ? 'b-green' : 'b-red'">{{ d.dir === 'in' ? '入' : '出' }}</span>
                   <span class="econ-detail-title" :title="d.title">
-                    <span :class="{ dim: !d.label }">{{ d.label || d.title }}</span>
-                    <span v-if="d.label" class="econ-detail-rawtitle">{{ d.title }}</span>
+                    {{ d.titleZh || d.title }}
+                    <span v-if="d.titleZh" class="econ-detail-rawtitle">{{ d.title }}</span>
                   </span>
                   <span class="num econ-detail-amt" :class="d.dir === 'in' ? 'pos' : 'neg'">
                     {{ fmtShort(d.amount) }}
                     <span v-if="d.missing" class="badge b-yellow" title="data 里没有金额字段">无金额</span>
                   </span>
                 </div>
-                <div class="econ-detail-l2 faint">{{ d.raw }}</div>
+                <div class="econ-detail-l2">
+                  <span class="econ-detail-meta">
+                    <span v-if="d.catEn" class="econ-detail-en">{{ d.catEn }}</span>
+                    <span v-if="d.officialCat">（{{ d.officialCat }}）</span>
+                    <span v-if="d.title" class="econ-detail-en"> · {{ d.title }}</span>
+                    <span v-if="d.titleZh">（{{ d.titleZh }}）</span>
+                    <span v-if="d.label" class="econ-detail-rule"> · 规则 {{ d.label }}</span>：
+                  </span>
+                  <span class="faint">{{ d.raw }}</span>
+                </div>
+              </div>
+              <div v-if="allDetails.length > details.length" class="econ-detail-more">
+                <button class="btn" @click.stop="shown += 100">再显示 {{ Math.min(100, allDetails.length - details.length) }} 笔</button>
+                <span class="faint">共 {{ allDetails.length }} 笔，只渲染前 {{ details.length }} 笔以保住滚动流畅</span>
               </div>
               <div v-if="!details.length" class="dim">该区间没有可展开的明细</div>
             </div>
@@ -123,7 +136,9 @@ const allDetails = computed(() => {
   if (!expanded.value) return [];
   return collapseDetails(cashEventDetails(props.entries, expanded.value, { pointsPrice: props.pointsPrice }));
 });
-const details = computed(() => allDetails.value.slice(0, 60));
+/** 先渲染 60 笔，其余按「再显示 100 笔」追加——不静默截断，也不一次渲染上万行 */
+const shown = ref(60);
+const details = computed(() => allDetails.value.slice(0, shown.value));
 
 function onBodyClick(e: MouseEvent) {
   const tr = (e.target as HTMLElement).closest<HTMLElement>('tr.econ-row');
@@ -131,5 +146,6 @@ function onBodyClick(e: MouseEvent) {
   const cat = tr.dataset.cat as CashCategory | undefined;
   if (!cat) return;
   expanded.value = expanded.value === cat ? null : cat;
+  shown.value = 60;
 }
 </script>

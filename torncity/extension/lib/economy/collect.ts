@@ -74,7 +74,7 @@ async function fetchLogsPaged(
     onProgress?.({ pages, fetched: out.length });
     const prev = j._metadata?.links?.prev ?? null;
     if (!prev || !batch.length) { path = null; break; }   // 翻到底：整段可信
-    // 不再额外 sleep：API.v2 的串行时隙（1200ms）已是节流，这里再睡一次会把每页变成 2.4s
+    // 不再额外 sleep：API.v2 的串行时隙（1000ms）已是节流，这里再睡一次会把每页变成 2s
     path = toV2Path(prev);
   }
   log.debug(`拉取日志 ${out.length} 条 / ${pages} 页`);
@@ -107,7 +107,8 @@ export interface StoredLogRow {
 export async function saveLogs(entries: RawLogEntry[]): Promise<number> {
   await DB.init();
   if (!entries.length) return 0;
-  const db = DB.db!;
+  const db = DB.db;
+  if (!db) throw new Error('IndexedDB 未初始化');
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction('econ_log', 'readwrite');
     const os = tx.objectStore('econ_log');
@@ -132,7 +133,8 @@ export async function saveLogs(entries: RawLogEntry[]): Promise<number> {
 /** 读取本地日志（闭区间）：优先走 v6 的 ts 索引区间扫描，索引缺失时退回全表过滤 */
 export async function readLogs(from: number, to: number): Promise<StoredLogRow[]> {
   await DB.init();
-  const db = DB.db!;
+  const db = DB.db;
+  if (!db) throw new Error('IndexedDB 未初始化');
   const store = db.transaction('econ_log', 'readonly').objectStore('econ_log');
   if (!store.indexNames.contains('ts')) {
     const all = await DB.getAll<StoredLogRow>('econ_log');

@@ -1,6 +1,7 @@
 // 矿业适配器完整性 + registry 归一化/合并（移植自旧 tests/run-tests.js）
 import { describe, it, expect } from 'vitest';
-import { mining as adapter, Registry, normalizePositions, mergePositions, resolveHardPositions, matchSpecial } from '../lib/employees';
+import { mining as adapter, Registry, normalizePositions, mergePositions, resolveHardPositions, matchSpecial } from '../lib/employees';import { must } from './must';
+
 
 describe('矿业适配器完整性', () => {
   it('38 岗位兜底表共 8 个岗位', () => {
@@ -32,24 +33,24 @@ describe('矿业适配器完整性', () => {
   });
 
   it('硬编制 ⊆ 带特效岗位', () => {
-    for (const name of adapter.hardPositions!) {
+    for (const name of must(adapter.hardPositions)) {
       expect(adapter.positionsFallback[name]?.special, `${name} 应有特效`).toBeTruthy();
     }
   });
 
   it('各容量档编制合计 = 容量', () => {
-    for (const [cap, preset] of Object.entries(adapter.staffingPresets!)) {
+    for (const [cap, preset] of Object.entries(must(adapter.staffingPresets))) {
       const sum = Object.values(preset).reduce((s, n) => s + n, 0);
       expect(sum, `容量 ${cap} 的编制合计 ${sum} ≠ ${cap}`).toBe(Number(cap));
     }
   });
 
   it('18 人档与实测编制一致（截图）', () => {
-    expect(adapter.staffingPresets![18]).toEqual({
+    expect(must(adapter.staffingPresets)[18]).toEqual({
       'Site Manager': 1, 'Safety Inspector': 1, 'Secretary': 2, 'Sales Executive': 3,
       'Mine Engineer': 1, 'Production Foreman': 1, 'Electrician': 1, 'Mill Operator': 8,
     });
-    expect(adapter.presetVerified!.includes(18)).toBe(true);
+    expect(must(adapter.presetVerified).includes(18)).toBe(true);
   });
 });
 

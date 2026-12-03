@@ -6,6 +6,7 @@ import App from './App.vue';
 import { router } from './router';
 import { DB } from '../../lib/core/db';
 import { loadCatalog } from '../../lib/catalog';
+import { loadLogCatalog } from '../../lib/economy';
 import './style/index.css';
 import { logger } from '../../lib/core/log';
 
@@ -28,5 +29,8 @@ void (async () => {
   try { await DB.init(); } catch (e) { log.error('DB 初始化失败', e); }
   // 固定信息表（物品/股票/商店名字与图片）：本地 JSON，一次读取常驻内存；失败只退化为 #id
   await loadCatalog();
+  // 日志索引表（官方 229 类别 / 1174 类型，审核 R3 从首屏 JS 移到 JSON）：同样一次读取常驻内存；
+  // 失败只让「官方索引兜底」降级，条目进未识别池
+  await loadLogCatalog();
   createApp(App).use(createPinia()).use(router).mount('#app');
 })();

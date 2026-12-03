@@ -49,6 +49,9 @@
                 {{ latest ? '最新快照数据无效（四维全 0）' : '还没有快照' }}——点「更多数据」里的「立即快照」记下今天四维，明天起即可计算。
               </div>
             </template>
+            <div v-if="simGym" class="tr-alert">
+              <div>· 正在按 <b>{{ simGym.name }}</b> 模拟（你在 <b>{{ autoGymName }}</b>）——上面的天数是那家馆的口径，不是你现在这家馆</div>
+            </div>
             <div v-if="issues.length" class="tr-alert">
               <div v-for="(msg, i) in issues" :key="i">· {{ msg }}</div>
             </div>
@@ -67,12 +70,17 @@
               （公式随机项 ±{{ (focusBand.pct * 100).toFixed(2) }}%，长期按期望值累计）
             </div>
             <div class="f-basis">
-              {{ effectiveGym?.energy ?? '—' }}e/次 · dots {{ focusDots.toFixed(1) }}
+              {{ effectiveGym?.name ?? '—' }} · {{ effectiveGym?.energy ?? '—' }}e/次 · dots {{ focusDots.toFixed(1) }}
               · 加成 ×{{ bonusMult.toFixed(3) }} · Happy 本枪 <span class="num">{{ fmtInt(happyNext) }}</span><span class="hint">（{{ happySrc }}）</span>
               · 长线按 <span class="num">{{ fmtInt(happyPlan) }}</span><span class="hint">（满状态）</span>
             </div>
+            <div class="f-band" v-if="simGym">
+              ⚠ 这一枪是按 <b>{{ simGym.name }}</b> 算的（你在 <b>{{ autoGymName }}</b>）；要看你实际那家馆，
+              <a href="#" @click.prevent="pickGym(null)">回到当前馆</a>
+            </div>
             <div class="f-band" v-if="happySensitivity > 0">
-              Happy 会随每次训练掉（25e 约掉 15）：每降 <span class="num">1,000</span> happy，单枪
+              Happy 会随每次训练掉（{{ effectiveGym?.energy ?? 0 }}e 约掉
+              <span class="num">{{ Math.round((effectiveGym?.energy ?? 0) * 0.6) }}</span>）：每降 <span class="num">1,000</span> happy，单枪
               <span class="num">−{{ fmtInt(happySensitivity) }}</span>。连练时增益会一点点走低是正常的
             </div>
             <div class="f-goal">
@@ -90,7 +98,14 @@
               <div class="wide gym-pick">
                 <div class="gp-head">
                   <span class="gp-title">健身房</span>
-                  <span class="hint">点子行切换 · 列 = 该馆对该属性的 dots（0 不可练）</span>
+                  <span class="hint">点子行 = 按该馆模拟（不改你在游戏里的馆） · 列 = 该馆对该属性的 dots（0 不可练）</span>
+                </div>
+                <div v-if="simGym" class="gp-sim">
+                  <span>
+                    正在按 <b>{{ simGym.name }}</b> 模拟（{{ simGym.energy }}e/次 · 聚焦属性 dots {{ focusDots.toFixed(1) }}）；
+                    你在游戏里是 <b>{{ autoGymName }}</b>。天数、单枪增量、费用全部按这家馆算
+                  </span>
+                  <button class="btn" @click="pickGym(null)">回到当前馆</button>
                 </div>
                 <div class="gp-scroll">
                   <table class="gp-table">
@@ -104,8 +119,12 @@
                     </thead>
                     <tbody>
                       <tr v-for="row in gymRows" :key="row.key" class="gp-row"
-                        :class="{ on: row.selected }" @click="pickGym(row.id)">
-                        <td class="gp-name">{{ row.name }}</td>
+                        :class="{ on: row.selected }" @click="pickGym(row.id)"
+                        :title="row.reqText ? `解锁条件：${row.reqText}${row.req?.detail ? '；当前：' + row.req.detail : ''}` : ''">
+                        <td class="gp-name">
+                          <div class="gp-nm">{{ row.name }}<span v-if="row.sim" class="gp-cur sim">模拟中</span><span v-else-if="row.isCurrent" class="gp-cur">当前馆</span></div>
+                          <div v-if="row.note" class="gp-req" :class="{ bad: row.req?.met === false }">{{ row.note }}</div>
+                        </td>
                         <td v-for="s in STAT_KEYS" :key="s" class="num gp-dot"
                           :class="{ 'gp-focus': s === t.focus, zero: !(row.dots && row.dots[s] > 0) }">
                           {{ row.dots ? (row.dots[s] > 0 ? row.dots[s].toFixed(1) : '—') : '—' }}
@@ -132,8 +151,24 @@
               </label>
               <label class="chk wide"><input v-model="t.params.refill" type="checkbox"> 每日 1 次 point refill（{{ REFILL_POINTS }} 点）</label>
             </div>
-            <div v-if="effectiveGym?.special" class="hint" style="margin-top:6px">
-              专业馆：属性比例掉档会失去资格（{{ effectiveGym.note }}）
+            <div v-if="effectiveGym" class="gp-note" :class="{ bad: selectedRow?.req?.met === false }">
+              <div>
+                <b>{{ effectiveGym.name }}</b>
+                <span class="sep">·</span>会费 {{ moneyShort(effectiveGym.cost) }}
+                <span class="sep">·</span>{{ reqStateText(selectedRow?.req ?? null, effectiveGym.req.kind === 'exp') }}
+              </div>
+              <div class="gp-cond">
+                门槛：{{ effectiveGym.special ? gymConditionText(effectiveGym) : gymRequirementText(effectiveGym) }}
+                <template v-if="selectedDetail">
+                  <span class="sep">·</span>{{ selectedDetail }}
+                </template>
+              </div>
+              <div v-if="selectedRow?.req?.met === false" class="gp-note-warn">
+                {{ selectedWarn }}
+              </div>
+              <div v-else-if="selectedRow?.req?.met === null && effectiveGym.special" class="gp-note-warn">
+                门槛无法判定（缺快照或该数据 API 不提供）；天数仍按这家馆的 dots 模拟
+              </div>
             </div>
 
             <div class="divider"></div>
@@ -225,8 +260,12 @@
                 <tr v-for="r in bonusRows" :key="r.id" :class="{ off: !r.enabled }">
                   <td><input type="checkbox" v-model="r.enabled" @change="onBonusToggle(r)"></td>
                   <td class="src-name">
-                    {{ r.groupLabel }}
-                    <span :class="r.detected ? 'c-ok' : 'c-bad'" style="font-size:10px">{{ r.detected ? 'API' : '手填' }}</span>
+                    <div class="src-line">
+                      <span class="src-cat">{{ r.groupLabel }}</span>
+                      <span>{{ r.sourceName }}</span>
+                      <span :class="r.detected ? 'c-ok' : 'c-bad'" class="src-tag">{{ r.detected ? 'API' : '手填' }}</span>
+                    </div>
+                    <div v-if="r.detail" class="src-sub">{{ r.detail }}</div>
                   </td>
                   <td>{{ r.scope === 'all' ? '全部' : STAT_LABELS[r.scope] }}</td>
                   <td><input type="number" class="inp tiny" :value="r.pct" @change="onBonusPct(r, $event)">%</td>
@@ -234,7 +273,8 @@
               </tbody>
             </table>
             <div class="hint" style="margin-top:6px">
-              教育 / 帮派 Steadfast / 公司 / 房产 / 书本 / Merit 的 gym gains 全部相乘叠加；被动属性加成（passive bonus）不计入。
+              名字按官方条目反查：帮派 Steadfast 训练线 / 教育课程代码 / 公司特技 / 房产设施 / 书名。
+              全部 gym gains 相乘叠加；被动属性加成（passive bonus）不计入。
             </div>
             <div v-if="!perkHits.length" class="hint c-bad" style="margin-top:4px">
               perks API 未返回任何 gym gains 条目——如有教育/帮派加成却没识别到，请复制原始响应反馈。
@@ -303,7 +343,18 @@ import { useTrainingStore } from '../lib/stores/training';
 import { CONFIG } from '../lib/core/config';
 import { toast } from '../components/toast';
 import { fmtInt, fmtMoney, fmtShort } from '../lib/utils/format';
-import { GYM_TABLE, STAT_KEYS, STAT_LABELS, gymById, gymDots, type StatKey, dailyGainStats, defaultTarget, economics, gainBand, projectModeA, statPlanTable, statValue, xanBudget, type StatPlan, type TrainingSnapshot, bonusMultiplier, buildBonusRows, type BonusRow, gainPerTrain } from '../lib/training';
+// 全部经已发布 barrel 导入（eslint 规则 A）；派生逻辑在 lib/training/viewModel.ts（纯函数，有单测），
+// 视图只转发，不再自己算天数/费用/门槛（审核 R2）
+import {
+  STAT_KEYS, STAT_LABELS, gymConditionText, gymDots, gymRequirementText, xanBudget, buildBonusRows,
+  latestOf, validOf, statsOf, effectiveGymOf, autoGymNameOf, simGymOf,
+  bonusRowsOf, bonusByStatOf, happyNextOf, happyPlanOf, happySrcOf, happySensitivityOf,
+  nextPerTrainOf, focusBandOf, plansOf, focusPlanOf, fastestOf, progressOf as progressOfView,
+  driftOf as driftOfView, measLineOf, etaOf, noForecastReasonOf,
+  xanPctOf, xanNeedOf, xanNoteOf, costPerDayOf, issuesOf, gymRowsOf, selectedRowOf,
+  selectedDetailOf, selectedWarnOf, histRowsOf, defaultTargetOf, moneyShort, reqStateText,
+  type StatKey, type StatPlan, type TrainingSnapshot, type BonusRow, type GymRow,
+} from '../lib/training';
 
 const t = useTrainingStore();
 const REFILL_POINTS = CONFIG.TRAINING_REFILL_POINTS;
@@ -312,65 +363,33 @@ const pricesLoading = ref(false);
 
 onMounted(() => { void t.init(); });
 
-// ── 快照基础量 ──
-const latest = computed<TrainingSnapshot | null>(() => (t.snapshots.length ? t.snapshots[t.snapshots.length - 1] : null));
-const latestValid = computed(() => !!latest.value && STAT_KEYS.some((k) => statValue(latest.value, k) > 0));
-const statsOfLatest = computed(() => {
-  const out = {} as Record<StatKey, number>;
-  for (const k of STAT_KEYS) out[k] = statValue(latest.value, k);
-  return out;
-});
+// ── 快照基础量（派生全在 lib/training/viewModel.ts，视图只转发；审核 R2） ──
+const latest = computed<TrainingSnapshot | null>(() => latestOf(t.snapshots));
+const latestValid = computed(() => validOf(latest.value));
+const statsOfLatest = computed(() => statsOf(latest.value));
 
 // ── 健身房 / 加成 ──
-const effectiveGym = computed(() => gymById(t.params.gymId ?? t.gymInfo.gymId));
-const autoGymName = computed(() => t.gymInfo.gymName ?? gymById(t.gymInfo.gymId)?.name ?? '未识别');
-const isUnlocked = (gymId: number): boolean => !(t.gymInfo.unlockedIds?.includes(gymId) === false);
+const effectiveGym = computed(() => effectiveGymOf(t.params, t.gymInfo));
+const autoGymName = computed(() => autoGymNameOf(t.gymInfo));
+/** 正在模拟别家馆（点了表里某行却不是游戏里的当前馆）——所有结论都要为此加一句说明 */
+const simGym = computed(() => simGymOf(t.params, t.gymInfo));
 
 /** 健身房选择表：一行一馆、四维 dots 各占一列，聚焦属性列高亮（横比四维，不用开下拉逐条读） */
-interface GymRow {
-  key: string;
-  id: number | null;                     // null = 自动（跟随当前馆）
-  name: string;
-  dots: Record<StatKey, number> | null;  // null = 当前馆未识别
-  energy: number | null;
-  special: boolean;
-  unlocked: boolean;
-  selected: boolean;
-}
-const gymRows = computed<GymRow[]>(() => {
-  const cur = gymById(t.gymInfo.gymId);
-  const rows: GymRow[] = [{
-    key: 'auto',
-    id: null,
-    name: `自动 · 当前 ${autoGymName.value}`,
-    dots: cur ? cur.dots : null,
-    energy: cur?.energy ?? null,
-    special: !!cur?.special,
-    unlocked: true,
-    selected: (t.params.gymId ?? null) === null,
-  }];
-  for (const g of GYM_TABLE) {
-    rows.push({
-      key: String(g.id), id: g.id, name: `#${g.id} ${g.name}`, dots: g.dots, energy: g.energy,
-      special: g.special, unlocked: isUnlocked(g.id), selected: t.params.gymId === g.id,
-    });
-  }
-  return rows;
-});
+const gymRows = computed<GymRow[]>(() => gymRowsOf({
+  gymInfo: t.gymInfo,
+  params: t.params,
+  stats: latestValid.value ? statsOfLatest.value : null,
+  drugs: latest.value ? { xan: Number(latest.value.xantaken) || 0, ext: Number(latest.value.exttaken) || 0 } : null,
+  autoName: autoGymName.value,
+}));
+const selectedRow = computed<GymRow | null>(() => selectedRowOf(gymRows.value));
+const selectedDetail = computed<string>(() => selectedDetailOf(selectedRow.value, effectiveGym.value));
+const selectedWarn = computed<string>(() => selectedWarnOf(selectedRow.value, effectiveGym.value));
 function pickGym(id: number | null): void { t.params.gymId = id; }
 const focusDots = computed(() => (effectiveGym.value ? gymDots(effectiveGym.value, t.focus) : 0));
 /** 「锻炼一次」的期望增益：按当前 happy */
-const nextPerTrain = computed(() => {
-  const gym = effectiveGym.value;
-  if (!gym) return 0;
-  return gainPerTrain(statsOfLatest.value[t.focus], happyNext.value, focusDots.value,
-    gym.energy, bonusMult.value, t.focus);
-});
-const focusBand = computed(() => {
-  const p = nextPerTrain.value;
-  const b = gainBand(p, t.focus);
-  return b.pct > 0 && b.hi > 0 ? b : null;
-});
+const nextPerTrain = computed(() => nextPerTrainOf(latest.value, effectiveGym.value, t.focus, happyNext.value, bonusByStat.value));
+const focusBand = computed(() => focusBandOf(nextPerTrain.value, t.focus));
 
 const perkHits = computed(() => t.gymInfo.perkHits ?? []);
 const extraMultPct = computed(() => Number(t.params.extraMultPct) || 0);
@@ -379,16 +398,10 @@ const extraMultPct = computed(() => Number(t.params.extraMultPct) || 0);
 const bonusRows = ref<BonusRow[]>([]);
 watch(
   [perkHits, () => t.params.extraMultPct, () => t.params.bonusOverrides],
-  () => {
-    bonusRows.value = buildBonusRows(perkHits.value, t.params.bonusOverrides ?? {}, extraMultPct.value);
-  },
+  () => { bonusRows.value = bonusRowsOf(t.gymInfo, t.params); },
   { immediate: true, deep: true },
 );
-const bonusByStat = computed(() => {
-  const out = {} as Record<StatKey, number>;
-  for (const s of STAT_KEYS) out[s] = bonusMultiplier(bonusRows.value, s);
-  return out;
-});
+const bonusByStat = computed(() => bonusByStatOf(bonusRows.value));
 const bonusMult = computed(() => bonusByStat.value[t.focus]);
 
 function onBonusToggle(r: BonusRow) {
@@ -424,37 +437,16 @@ async function copyPerkRaw() {
 //   ① 「锻炼一次」的推测用**当前** happy —— Happy 项是连续 ln(1+H/250)，每枪掉 10-15 点会直接反映到这一枪上；
 //   ② 一切长线计算（四维天数、日成本、到目标花费、校准）用 happy 能量条的**上限** ——
 //      不模拟一天内 happy 的递减，按长期维持满状态附近练来估。
-const happyNext = computed(() => {
-  const o = Number(t.params.happyOverride);
-  if (Number.isFinite(o) && o > 0) return o;
-  return latest.value?.happyCur || latest.value?.happyMax || 1000;
-});
-const happyPlan = computed(() => {
-  const o = Number(t.params.happyOverride);
-  if (Number.isFinite(o) && o > 0) return o;
-  return latest.value?.happyMax || latest.value?.happyCur || 1000;
-});
-const happySrc = computed(() => {
-  if (Number(t.params.happyOverride) > 0) return '手填覆盖';
-  const ts = latest.value?.ts;
-  if (!ts) return '快照';
-  const mins = Math.max(0, Math.round((Date.now() - ts) / 60000));
-  return mins < 60 ? `快照 ${mins} 分钟前` : `快照 ${(mins / 60).toFixed(1)} 小时前`;
-});
+const happyNext = computed(() => happyNextOf(latest.value, t.params));
+const happyPlan = computed(() => happyPlanOf(latest.value, t.params));
+const happySrc = computed(() => happySrcOf(latest.value, t.params, Date.now()));
 /** happy 每降 1,000，单枪少多少（连续 ln 项 → 斜率随 happy 变化，直接两次求值） */
-const happySensitivity = computed(() => {
-  const p = nextPerTrain.value;
-  if (p <= 0) return 0;
-  const below = Math.max(0, happyNext.value - 1000);
-  const g = gainPerTrain(statsOfLatest.value[t.focus], below, focusDots.value,
-    effectiveGym.value?.energy ?? 0, bonusMult.value, t.focus);
-  return Math.max(0, p - g);
-});
+const happySensitivity = computed(() => happySensitivityOf(latest.value, effectiveGym.value, t.focus, happyNext.value, bonusByStat.value));
 const happyInput = computed<number | null>({
   get: () => t.params.happyOverride,
   set: (v) => { t.params.happyOverride = v; },
 });
-const defaultTargetVal = computed(() => defaultTarget(statValue(latest.value, t.focus)));
+const defaultTargetVal = computed(() => defaultTargetOf(latest.value, t.focus));
 const targetInput = computed<number | null>({
   get: () => t.params.customTargets[t.focus] ?? null,
   set: (v) => {
@@ -466,83 +458,37 @@ const targetInput = computed<number | null>({
 
 // ── 四维计划（天数口径） ──
 /** 每属性实测日均（模式 A，≥1 条差值即可用；只用于对账，不参与天数） */
-const measuredMeans = computed(() => {
-  const out: Partial<Record<StatKey, number | null>> = {};
-  for (const s of STAT_KEYS) out[s] = latestValid.value ? (dailyGainStats(t.snapshots, s)?.mean ?? null) : null;
-  return out;
-});
 /**
  * 实测日均 ÷ 当前参数下的模型日均：**只用于对账提示**，不参与天数（用户口径 2026-12-01：
  * 「不考虑实际锻炼效果，这里就是做模拟，从理论出发」）。取实测日均最大的属性（数据最厚的一维）。
  */
-const driftOf = computed<{ ratio: number; stat: StatKey } | null>(() => {
-  const gym = effectiveGym.value;
-  if (!gym) return null;
-  const trains = Math.floor(t.params.dailyEnergy / gym.energy);
-  if (!(trains > 0)) return null;
-  let best: { mean: number; ratio: number; stat: StatKey } | null = null;
-  for (const s of STAT_KEYS) {
-    const mean = measuredMeans.value[s] ?? 0;
-    if (!(mean > 0)) continue;
-    const model = gainPerTrain(statsOfLatest.value[s], happyPlan.value, gymDots(gym, s), gym.energy, bonusByStat.value[s], s) * trains;
-    if (model > 0 && (!best || mean > best.mean)) best = { mean, ratio: mean / model, stat: s };
-  }
-  return best ? { ratio: best.ratio, stat: best.stat } : null;
-});
-/** 天数口径 = 纯公式：馆 dots / 每日能量 / 加成 / Happy 全部直接生效，实测不校准 */
-const plans = computed<StatPlan[]>(() => statPlanTable({
-  stats: statsOfLatest.value,
-  happy: happyPlan.value,
-  gym: effectiveGym.value,
-  bonusByStat: bonusByStat.value,
-  dailyEnergy: t.params.dailyEnergy,
-  targets: t.params.customTargets,
-  utilPct: t.params.utilizationPct,
+const driftOf = computed<{ ratio: number; stat: StatKey } | null>(() => driftOfView({
+  snapshots: t.snapshots, valid: latestValid.value, gym: effectiveGym.value, happy: happyPlan.value,
+  params: t.params, bonusByStat: bonusByStat.value,
 }));
-const focusPlan = computed(() => plans.value.find((p) => p.stat === t.focus) ?? null);
-const fastest = computed<number | null>(() => {
-  const d = plans.value.filter((p) => p.days != null && p.days > 0).map((p) => p.days as number);
-  return d.length ? Math.min(...d) : null;
-});
-const progressOf = (p: StatPlan): number => (p.target > 0 ? Math.min(100, (p.value / p.target) * 100) : 0);
+/** 天数口径 = 纯公式：馆 dots / 每日能量 / 加成 / Happy 全部直接生效，实测不校准 */
+const plans = computed<StatPlan[]>(() => plansOf({
+  snapshot: latest.value, gym: effectiveGym.value, happy: happyPlan.value,
+  bonusByStat: bonusByStat.value, params: t.params,
+}));
+const focusPlan = computed(() => focusPlanOf(plans.value, t.focus));
+const fastest = computed<number | null>(() => fastestOf(plans.value));
+const progressOf = (p: StatPlan): number => progressOfView(p);
 
 /** 聚焦属性实测日均与「按实测日均外推」的对照（不参与天数，只做对账） */
-const statsA = computed(() => (latestValid.value ? dailyGainStats(t.snapshots, t.focus) : null));
-const measLine = computed(() => {
-  const s = statsA.value;
-  if (!s) return '';
-  const d = driftOf.value;
-  const drift = d
-    ? `与当前参数模型日均相差 ${((d.ratio - 1) * 100).toFixed(1)}%（按${STAT_LABELS[d.stat]}实测）`
-    : '';
-  const warn = d && Math.abs(d.ratio - 1) > 0.1
-    ? '⚠ 偏差超过 10%：实际能量 / Happy / 加成多半与参数不一致，天数仍按参数模拟，请核对参数'
-    : '';
-  const p = focusPlan.value;
-  const a = p && p.target - p.value > 0 ? projectModeA(p.target - p.value, s, t.params.utilizationPct) : null;
-  const alt = a ? `按实测日均外推 ${a.days} 天（区间 ${a.daysLow}~${a.daysHigh}）` : '';
-  return [`实测日均 ${fmtShort(s.mean)}/天（σ ${fmtShort(s.std)}，${s.samples} 个差值样本）`, drift, alt, warn]
-    .filter(Boolean).join(' · ');
-});
-const eta = computed(() => {
-  const d = focusPlan.value?.days;
-  if (!d) return '—';
-  const dt = new Date();
-  dt.setDate(dt.getDate() + d);
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${dt.getFullYear()}-${p(dt.getMonth() + 1)}-${p(dt.getDate())}`;
-});
-const noForecastReason = computed(() => {
-  if (!effectiveGym.value) return '未识别当前健身房（下方计划里手选）';
-  if (focusDots.value <= 0) return '所选健身房不能训练该属性';
-  if (!(t.params.dailyEnergy > 0)) return '每日能量需大于 0';
-  return '数据不足';
-});
+const measLine = computed(() => measLineOf({
+  snapshots: t.snapshots, valid: latestValid.value, focus: t.focus, plan: focusPlan.value,
+  params: t.params, drift: driftOf.value, fmtShort,
+}));
+const eta = computed(() => etaOf(focusPlan.value?.days, Date.now()));
+const noForecastReason = computed(() => noForecastReasonOf(effectiveGym.value, focusDots.value, t.params.dailyEnergy));
 
 // ── 经济 ──
 const effXan = computed(() => t.params.xanPriceManual ?? t.xanPrice.price);
 const effPoint = computed(() => t.params.pointPriceManual ?? t.pointPrice.price);
-const costPerDay = computed(() => economics(1, t.params.xans, t.params.refill, effXan.value ?? 0, effPoint.value ?? 0, REFILL_POINTS).perDay);
+const costPerDay = computed(() => costPerDayOf({
+  params: t.params, xanPrice: effXan.value, pointPrice: effPoint.value, refillPoints: REFILL_POINTS,
+}));
 /** 金额展示：>1m 用紧凑单位（$203.4m），明细处才用精确值 */
 const money = (v: number): string => '$' + fmtShort(v);
 const total = computed(() => (focusPlan.value?.days ?? 0) * costPerDay.value);
@@ -559,35 +505,21 @@ async function reloadPrices() {
 const xantaken = computed(() => latest.value?.xantaken ?? 0);
 const budget = computed(() => xanBudget(xantaken.value));
 const xanSteady = computed(() => budget.value.inSteadyState);
-const xanPct = computed(() => Math.min(100, (Math.min(xantaken.value, XAN_CAP) / XAN_CAP) * 100));
-const xanNeed = computed(() => (focusPlan.value?.days ?? 0) * Math.max(0, Math.floor(t.params.xans)));
+const xanPct = computed(() => xanPctOf(xantaken.value, XAN_CAP));
+const xanNeed = computed(() => xanNeedOf(focusPlan.value?.days, t.params.xans));
 const xanOver = computed(() => xanNeed.value > budget.value.remaining);
-const xanNote = computed(() => {
-  if (t.params.xans <= 0) return '纯自然回复，不耗 xan';
-  if (xanSteady.value) return `已越过安全阈值，处于强制过量机制稳态（到目标约需 ${fmtInt(xanNeed.value)} 颗）`;
-  if (xanOver.value) return `到目标需 ${fmtInt(xanNeed.value)} 颗，超出安全余额 ${budget.value.remaining} 颗 → 将进入强制过量机制`;
-  return `到目标需 ${fmtInt(xanNeed.value)} 颗，在安全余额内`;
-});
+const xanNote = computed(() => xanNoteOf({
+  xans: t.params.xans, days: focusPlan.value?.days, xantaken: xantaken.value, fmtInt,
+}));
 
 // ── 问题清单（只在异常时出现） ──
-const issues = computed(() => {
-  const out: string[] = [];
-  if (latest.value && !latestValid.value) out.push('四维读取失败（快照全 0）：点「更多数据 → 覆盖」重拍；反复失败请换 Minimal 级 key（battlestats 需要）');
-  if (!effectiveGym.value) out.push('未识别当前健身房——下方计划里手选即可');
-  if (effXan.value == null) out.push('xan 自动价缺失——计划里手填单价');
-  if (effPoint.value == null) out.push('点数自动价缺失——计划里手填每点单价');
-  return out;
-});
+const issues = computed(() => issuesOf({
+  latest: latest.value, valid: latestValid.value, gym: effectiveGym.value,
+  xan: effXan.value, point: effPoint.value,
+}));
 
 // ── 历史（近 30 条，含聚焦属性 Δ） ──
-const histRows = computed(() => {
-  const chrono = t.snapshots.slice(-30);
-  const rows = chrono.map((snap, i) => ({
-    snap,
-    delta: i > 0 ? statValue(snap, t.focus) - statValue(chrono[i - 1], t.focus) : null,
-  }));
-  return rows.reverse();
-});
+const histRows = computed(() => histRowsOf(t.snapshots, t.focus));
 </script>
 
 <style scoped>
@@ -641,18 +573,36 @@ table.gp-table { width: 100%; border-collapse: collapse; table-layout: fixed; fo
 table.gp-table thead th { position: sticky; top: 0; z-index: 1; background: #20242b; color: var(--c-dim);
   font-weight: 600; text-align: right; padding: 5px 6px; border-bottom: 1px solid #3a3f49; white-space: nowrap; }
 table.gp-table td { padding: 3px 6px; text-align: right; border-bottom: 1px solid #262b31; white-space: nowrap; }
-table.gp-table .gp-name { text-align: left; overflow: hidden; text-overflow: ellipsis; }
+table.gp-table .gp-name { text-align: left; overflow: hidden; }
+table.gp-table .gp-nm { overflow: hidden; text-overflow: ellipsis; }
+table.gp-table .gp-req { font-size: 10px; line-height: 1.35; color: var(--c-dim); margin-top: 1px; white-space: normal; }
+table.gp-table .gp-req.bad { color: var(--c-yellow); }
+.gp-cur { margin-left: 6px; font-size: 10px; color: var(--c-blue); }
+.gp-cur.sim { color: var(--c-yellow); }
+.gp-sim {
+  display: flex; gap: 8px; align-items: baseline; justify-content: space-between;
+  margin: 4px 0 6px; padding: 5px 8px; font-size: 11px; line-height: 1.5;
+  color: var(--c-yellow); background: #2a2418; border-left: 2px solid var(--c-yellow);
+}
+.gp-sim b { color: var(--c-text); font-weight: 600; }
+.gp-sim .btn { flex: none; font-size: 11px; padding: 1px 8px; }
 table.gp-table .gp-dot { width: 38px; }
 table.gp-table .gp-e { width: 38px; }
 .gp-row { cursor: pointer; }
 .gp-row:hover td { background: #23272d; }
 .gp-row.on td { background: #202a33; }
 .gp-row.on td.gp-name { box-shadow: inset 2px 0 0 var(--c-blue); }
-.gp-row.on td.gp-name::after { content: '当前'; margin-left: 6px; font-size: 10px; color: var(--c-blue); }
+
 .gp-table .zero { color: #4d545e; }
 .gp-table td.gp-focus { background: rgba(64,128,200,.10); }
 .gp-table th.gp-focus { color: var(--c-text); }
 .gp-tag { width: 44px; text-align: right; overflow: hidden; }
+.gp-note { margin-top: 8px; font-size: 11px; line-height: 1.6; color: var(--c-dim); }
+.gp-note b { color: var(--c-text); font-weight: 600; }
+.gp-note .sep { margin: 0 4px; color: #4d545e; }
+.gp-note.bad { color: var(--c-yellow); }
+.gp-note .gp-cond { margin-top: 1px; }
+.gp-note-warn { margin-top: 2px; color: var(--c-yellow); }
 .tag { font-size: 10px; padding: 0 4px; border-radius: 8px; border: 1px solid #3a4653; color: #9fb0c0; }
 .tag.warn { border-color: #6b4a1e; color: #e6b455; }
 .ctl label { font-size: 11px; color: var(--c-dim); display: grid; gap: 3px; }
@@ -698,6 +648,10 @@ table.src { width: 100%; border-collapse: collapse; font-size: 11px; }
 table.src th, table.src td { text-align: right; padding: 4px 6px; border-bottom: 1px solid #262b31; white-space: nowrap; }
 table.src th:first-child, table.src td:first-child { text-align: left; }
 table.src .src-name { text-align: left; white-space: normal; }
+table.src .src-line { display: flex; align-items: baseline; gap: 4px; flex-wrap: wrap; }
+table.src .src-cat { flex: none; font-size: 10px; color: var(--c-dim); border: 1px solid #333a44; border-radius: 8px; padding: 0 4px; }
+table.src .src-tag { font-size: 10px; }
+table.src .src-sub { font-size: 10px; color: var(--c-dim); margin-top: 1px; }
 table.src thead th { color: var(--c-dim); font-weight: 600; }
 table.src tr.off td { color: #5b626d; }
 

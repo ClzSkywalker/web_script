@@ -30,7 +30,7 @@ export function statCell(row: EmpRow, stat: 'MAN' | 'INT' | 'END'): string {
 export function renderXanCell(rec: XanRec | undefined | null, ctx: CellCtx): string {
   if (!rec) {
     return ctx.xanLoading
-      ? '<span class="dim" title="Xan 数据后台补拉中：每人 1 次 API 请求，1200ms 串行">⏳</span>'
+      ? '<span class="dim" title="Xan 数据后台补拉中：每人 1 次 API 请求，1000ms 串行">⏳</span>'
       : '<span class="dim" title="暂无 Xan 数据">—</span>';
   }
   if (rec.perDay == null) return '<span class="dim" title="账号天数缺失，无法计算日均">—</span>';
@@ -81,7 +81,7 @@ export const COL_TIPS: Record<string, string> = {
   book: '含义：读书分量——员工在读书籍的 perk 加成（如 BNTB 读满 31 天生效）\n用途：鼓励员工读书可白拿效能；为 0 无需处理，属于员工个人选择',
   gender: '含义：性别不匹配惩罚（负值）——部分岗位限定性别\n用途：为负说明人岗错配，调岗或换人可消除该项扣分',
   state: '含义：玩家当前状态：Okay 正常 · Abroad 出国 · Traveling 旅行 · Hospital 住院 · Jail 监狱\n用途：Hospital/Jail 期间无法正常工作与训练；长期 Abroad 的员工等于半流失，结合「登」考虑处理',
-  xan: '含义：日均 Xan 用量 = 累计服用颗数 ÷ 账号天数（每人 1 次 API 请求，1200ms 串行，每日自动刷新）\n用途：药瘾预警：红 >2 · 黄 >1（设置页可调阈值）——与「药」分量联动，用量高早晚会拖垮效能',
+  xan: '含义：日均 Xan 用量 = 累计服用颗数 ÷ 账号天数（每人 1 次 API 请求，1000ms 串行，每日自动刷新）\n用途：药瘾预警：红 >2 · 黄 >1（设置页可调阈值）——与「药」分量联动，用量高早晚会拖垮效能',
   gap: '含义：潜力 = 预测属效（属性按 BUS2110 计 1.2×）− 当前实际属效；只看属性侧，与「点/安/书」无关\n用途：>0 = 教育加成吃满后还能再涨 X 点属效；≤0 = 已吃满/已封顶（常见于属性远超需求的资深员工）',
   epm: '含义：效薪比 = 总效能 ÷ 百万日薪——每百万日薪换到的效能\n用途：数值越高性价比越好：绿 ≥ 公司均值 / 黄 <均值 / 红 <80% 均值（明显偏贵）——开除与加薪决策的主要参考',
   risk: '含义：离职风险分 = 岗位天数<10 +1；≥1 天未登录 +1 / ≥2 天 +2；不活跃惩罚 +1\n用途：≥3 高 / ≥1 中（悬停看明细）；高风险员工是流失候选——提前沟通挽留或开始物色替补',

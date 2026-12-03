@@ -1,0 +1,63 @@
+// chrome.* 的最小类型化访问器（扩展环境专用）
+//
+// 为什么需要它：项目禁裸 `chrome` 全局（wxt `imports:false`，扩展 API 必须显式来路），于是每个用到
+// chrome.* 的文件都各写一份 `globalThis as { chrome?: ... }` 转换——此前有 localStore / webdavConfig /
+// watch 三份，字段各写一遍、其中一份还是 `any`（审核 R1）。类型集中在这里，字段只声明真正用到的。
+//
+// 只放「读 API 句柄」这一件事：不做降级、不管业务语义（降级逻辑留在各自的调用点）。
+
+export interface ChromeStorageLocal {
+  get(keys?: string | string[] | Record<string, unknown> | null): Promise<Record<string, unknown>>;
+  set(items: Record<string, unknown>): Promise<void>;
+  remove(keys: string | string[]): Promise<void>;
+}
+
+export interface ChromePermissions {
+  contains(o: { origins: string[] }): Promise<boolean>;
+  request(o: { origins: string[] }): Promise<boolean>;
+}
+
+export interface ChromeNotifications {
+  create(id: string, options: Record<string, unknown>): void;
+  onClicked: { addListener(cb: (id: string) => void): void };
+}
+
+export interface ChromeTabs {
+  create(o: { url: string }): Promise<unknown> | void;
+}
+
+export interface ChromeManifest {
+  version?: string;
+  optional_host_permissions?: string[];
+}
+
+export interface ChromeRuntime {
+  id?: string;
+  getURL(path?: string): string;
+  getManifest?(): ChromeManifest;
+}
+
+export interface ChromeDownloads {
+  download(o: { url: string; filename: string; conflictAction: string; saveAs: boolean }): Promise<number>;
+  removeFile(id: number): Promise<void>;
+  erase(q: { id: number }): Promise<void>;
+}
+
+export interface ChromeLike {
+  runtime?: ChromeRuntime;
+  storage?: { local?: ChromeStorageLocal; session?: unknown };
+  permissions?: ChromePermissions;
+  notifications?: ChromeNotifications;
+  tabs?: ChromeTabs;
+  downloads?: ChromeDownloads;
+}
+
+/** chrome 句柄（非扩展环境返回 null） */
+export function chromeApi(): ChromeLike | null {
+  return (globalThis as { chrome?: ChromeLike }).chrome ?? null;
+}
+
+/** chrome.storage.local（扩展环境才有；预览环境由调用方回退 localStorage） */
+export function chromeStorageLocal(): ChromeStorageLocal | null {
+  return chromeApi()?.storage?.local ?? null;
+}

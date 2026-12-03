@@ -23,13 +23,13 @@ export const TRADE_RULES: LogRule[] = [
       const amount = num(data.cost_total);
       const posts = [cash('out', amount)];
       for (const it of extractItems(data.items)) posts.push(itemPost('in', it.itemId, it.qty, 'purchase'));
-      return { posts: withTradeValue(posts, amount), cashCategory: 'purchase' };
+      return { posts: withTradeValue(posts, amount), cashCategory: 'bazaar_buy' };
     },
   },
-  singleItemRule('Item shop sell', 'shop-sell', '卖给商店（现金流入 + 物品流出）', 'out', 'sale', 'total_value', 'in', 'market_sell'),
-  singleItemRule('Item shop buy', 'shop-buy', '商店买入（现金流出 + 物品流入）', 'in', 'purchase', 'cost_total', 'out', 'purchase'),
-  singleItemRule('Item abroad buy', 'abroad-buy', '海外买入（现金流出 + 物品流入）', 'in', 'purchase', 'cost_total', 'out', 'travel'),
-  singleItemRule('Item abroad sell', 'abroad-sell', '海外卖出（现金流入 + 物品流出）', 'out', 'sale', 'total_value', 'in', 'market_sell'),
+  singleItemRule('Item shop sell', 'shop-sell', '卖给商店（现金流入 + 物品流出）', 'out', 'sale', 'total_value', 'in', 'shop_sell'),
+  singleItemRule('Item shop buy', 'shop-buy', '商店买入（现金流出 + 物品流入）', 'in', 'purchase', 'cost_total', 'out', 'shop_buy'),
+  singleItemRule('Item abroad buy', 'abroad-buy', '海外买入（现金流出 + 物品流入）', 'in', 'purchase', 'cost_total', 'out', 'abroad_buy'),
+  singleItemRule('Item abroad sell', 'abroad-sell', '海外卖出（现金流入 + 物品流出）', 'out', 'sale', 'total_value', 'in', 'abroad_sell'),
   // 物品市场（买卖双方字段形态实测未覆盖，取容错提取：items[] 或 item+quantity，金额 cost_total/total_value）
   {
     id: 'market-buy', label: '市场买入（现金流出 + 物品流入）',
@@ -41,7 +41,7 @@ export const TRADE_RULES: LogRule[] = [
       const list = extractItems(data.items ?? data);
       for (const it of list) posts.push(itemPost('in', it.itemId, it.qty, 'purchase'));
       if (list.length === 1 && num(data.quantity) > 1) posts[posts.length - 1].qty = num(data.quantity);
-      return { posts: withTradeValue(posts, amount), cashCategory: 'purchase' };
+      return { posts: withTradeValue(posts, amount), cashCategory: 'itemmarket_buy' };
     },
   },
   {
@@ -53,7 +53,7 @@ export const TRADE_RULES: LogRule[] = [
       const posts: LedgerPost[] = [cash('in', amount)];
       const list = extractItems(data.items ?? data);
       for (const it of list) posts.push(itemPost('out', it.itemId, data.quantity ? num(data.quantity) : it.qty, 'sale'));
-      return { posts, cashCategory: 'market_sell' };
+      return { posts, cashCategory: 'itemmarket_sell' };
     },
   },
   {
@@ -65,7 +65,7 @@ export const TRADE_RULES: LogRule[] = [
       const posts: LedgerPost[] = [cash('out', amount)];
       const itemId = num(data.item);
       if (itemId) posts.push(itemPost('in', itemId, 1, 'purchase'));
-      return { posts: withTradeValue(posts, amount), cashCategory: 'purchase' };
+      return { posts: withTradeValue(posts, amount), cashCategory: 'auction_buy' };
     },
   },
   // 股票买卖：现金 ↔ 股票，两边都记（现金腿 + 股票腿），等同物品买卖

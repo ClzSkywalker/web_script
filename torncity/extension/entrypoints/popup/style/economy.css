@@ -3,12 +3,15 @@
    布局：页面限宽 1120（定宽表格 700 + 侧栏 320~386），主体区吃满视口剩余高度，
         账本与侧栏等高；契约见 docs/common/UI布局规范.md §2.3。 */
 
-.econ-page { max-width: 1120px; margin: 0 auto; width: 100%; }
+/* 页面按内容自然排布，纵向滚动交给 .content（全应用唯一滚动容器）：
+   以前 .page 锁 height:100%，底部再插一张卡片就会把 .econ-work 压到 240px 地板，物品账被压扁（v0.8.1） */
+.econ-page { max-width: 1120px; margin: 0 auto; width: 100%; height: auto; min-height: 100%; }
 .econ-page > .page-section { margin-bottom: 10px; }
 .econ-page > .page-section:last-child { margin-bottom: 0; }
-/* 主体区：flex:1 来自 .page-primary，两列等高由 grid 的 align-items:stretch 保证 */
+/* 主体区：两列等高由 grid 的 align-items:stretch 保证；高度按内容走，不再吃「视口剩余高度」
+   —— 卡片各按自己的高度排，超出的部分由卡片内部的 .tbl-wrap 自己滚（v0.8.1） */
 .econ-work { display: grid; grid-template-columns: minmax(0, 724px) minmax(320px, 1fr);
-  gap: 10px; align-items: stretch; min-height: 320px; }
+  gap: 10px; align-items: stretch; min-height: 460px; }
 .econ-work > * { min-width: 0; }
 
 /* ── ① 工具条 + 口径折叠区 ── */
@@ -46,10 +49,10 @@
 /* ── ③ 账本（主列）：高度由主体区决定，表格自己滚 ── */
 .econ-ledger { display: flex; flex-direction: column; min-height: 0; padding: 8px; margin-bottom: 0; }
 .econ-table-wrap { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 180px; min-width: 0; }
-.econ-ledger .tbl-wrap { flex: 1 1 auto; min-height: 0; }
+.econ-ledger .tbl-wrap { flex: 1 1 auto; min-height: 320px; max-height: 52vh; }
 .econ-ledger table.emp td { vertical-align: middle; }
 
-/* ── ⑤ 侧栏：体检 + 资产与往来，与账本等高（末卡撑满，脚注沉底） ── */
+/* ── ⑤ 侧栏：体检 + 资产账户，与账本等高（末卡撑满，脚注沉底） ── */
 .econ-side { display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow-y: auto; }
 .econ-side > .card { margin-bottom: 0; }
 .econ-side-last { flex: 1 1 auto; display: flex; flex-direction: column; }
@@ -58,6 +61,14 @@
   border-bottom: 1px dashed #24282e; }
 .econ-kv:last-child { border-bottom: 0; }
 .econ-kv2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
+/* 资产账户：净资产打头，账户按「现金与存款 / 物品与投资 / 外部账户」分组；零余额压暗，不删行 */
+.econ-acct-title { display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+  margin-bottom: 6px; }
+.econ-acct-title .num { font-size: 10px; }
+.econ-acct-total { border-bottom: 1px solid #2c3238; padding-bottom: 5px; margin-bottom: 2px; }
+.econ-acct-head { font-size: 10px; color: var(--c-faint); letter-spacing: .04em; margin: 8px 0 1px; }
+.econ-acct-group .econ-kv { padding: 3px 0; }
+.econ-kv.zero .num { color: var(--c-faint); }
 .econ-note { font-size: 11px; color: var(--c-faint); margin-top: 6px; line-height: 1.5; }
 .econ-memo { margin-top: 6px; }
 .econ-memo > summary { font-size: 11px; cursor: pointer; }
@@ -107,7 +118,12 @@
 .econ-detail-item:last-child { border-bottom: 0; }
 .econ-detail-l1 { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .econ-detail-time { flex: 0 0 88px; }
-.econ-detail-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 详情标题不再单行省略（v0.7.37）：核对账单时被截掉的正是关键信息，改为换行完整显示 */
+.econ-detail-title { flex: 1 1 auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; line-height: 1.35; }
+.econ-detail-meta { display: block; color: var(--c-dim); margin-bottom: 1px; }
+.econ-detail-en { font-family: ui-monospace, Consolas, monospace; color: var(--c-dim); }
+.econ-detail-rule { color: var(--c-faint); }
+.econ-detail-more { display: flex; gap: 8px; align-items: baseline; padding: 6px 0 2px; }
 .econ-detail-rawtitle { margin-left: 6px; color: var(--c-faint, #6b7280); font-size: 10px; }
 .econ-detail-qty { flex: 0 0 52px; text-align: right; }
 .econ-detail-amt { flex: 0 0 76px; text-align: right; color: #fff; }
@@ -129,7 +145,17 @@
 .econ-pct-track > i { display: block; height: 100%; background: var(--c-blue); border-radius: 2px; }
 .econ-pct-num { flex: 0 0 30px; text-align: right; }
 
-/* ── tab ── */
+/* ── tab ──
+   v0.7.34：tab 由 2 个增至 5 个（物品账/现金账/收支构成 ‖ 物品明细/现金明细），
+   窄屏（手机 / 780 侧栏档）放不下时整行横向滚动，绝不把卡片撑出页面（UI 规范 §3.2 不要页面横向滚动）。 */
+/* 必须 flex:0 0 auto：账本卡是 flex 列，tab 行默认 flex-shrink:1 会被压扁，
+   一叠 overflow 就把文字裁掉（v0.7.34 实测：tab 高度被压到 ~14px，标签只剩半行） */
+.econ-tabs { flex: 0 0 auto; min-height: 27px; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
+.econ-tabs > .tab, .econ-tabs > .dim { flex: 0 0 auto; }
+.econ-tabs > .tab { line-height: 18px; }
+@media (max-width: 719px) {
+  .econ-tabs > .dim { display: none; }
+}
 .econ-tabs { display: flex; align-items: center; gap: 2px; border-bottom: 1px solid var(--c-border); margin-bottom: 8px; }
 .econ-tabs .tab { background: transparent; border: 0; color: var(--c-dim); font-size: 12px; padding: 5px 10px; cursor: pointer; }
 .econ-tabs .tab.on { color: #fff; box-shadow: inset 0 -2px 0 var(--c-accent); }
@@ -138,7 +164,11 @@
 .econ-form .row { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
 .econ-form .row > label { width: 62px; font-size: 11px; color: var(--c-dim); flex: 0 0 auto; }
 .econ-form .in { flex: 1 1 auto; min-width: 0; background: #23262d; color: var(--c-text); border: 1px solid #3a3f49; border-radius: 4px; padding: 4px 6px; font-size: 12px; }
-.econ-manual-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 11px; padding: 3px 0; border-bottom: 1px dashed #24282e; }
+.econ-manual-row { display: flex; align-items: center; gap: 8px; font-size: 11px; padding: 3px 0;
+  border-bottom: 1px dashed #24282e; }
+.econ-manual-row > span:first-child { flex: 1 1 auto; min-width: 0; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; }
+.econ-manual-row.editing { background: #263039; }
 
 /* ── 语义色（本页内使用；不与全局类冲突） ── */
 .econ-page .pos { color: var(--c-green); }
@@ -160,4 +190,184 @@
   .econ-kail-grid { grid-template-columns: minmax(0, 1fr); }
   .econ-unk-cols, .econ-unk-row2 { grid-template-columns: 96px 1fr 44px; }
   .econ-unk-cols span:last-child, .econ-unk-row2 span:last-child { display: none; }
+}
+
+/* ── 收支构成：现金/物品 × 收入/支出 四个环图（方案 §4） ──
+   数据全部来自 Report，合计与结论带相等；2×2 铺在 704px 的账本卡里，
+   ≤719px 回单列（UI 规范 §3）。 */
+.econ-comp { flex: 1 1 auto; min-height: 0; overflow: auto; display: grid; gap: 8px;
+  grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: start; }
+.econ-comp-cell { border: 1px solid #262a30; border-radius: 6px; background: #1b1f24;
+  padding: 7px 9px 8px; min-width: 0; }
+.econ-comp-head { display: flex; align-items: baseline; gap: 6px; margin-bottom: 4px; }
+.econ-comp-title { font-size: 12px; font-weight: 700; white-space: nowrap; }
+.econ-comp-n { margin-left: auto; font-size: 10px; color: var(--c-dim); white-space: nowrap; }
+.econ-comp-n b { color: #fff; font-size: 11px; font-variant-numeric: tabular-nums; }
+.econ-comp-split { display: flex; gap: 2px; }
+.econ-comp-split .sbtn { font-size: 10px; line-height: 15px; padding: 0 6px; cursor: pointer;
+  background: #23272d; border: 1px solid #343a42; color: var(--c-dim); border-radius: 3px; }
+.econ-comp-split .sbtn.on { color: #fff; border-color: var(--c-blue); }
+
+.econ-comp-body { display: flex; gap: 8px; align-items: center; }
+.econ-donut { position: relative; flex: 0 0 auto; }
+.econ-donut-seg { cursor: pointer; transition: opacity .12s; }
+.econ-donut-seg.dim { opacity: .28; }
+.econ-donut-c { position: absolute; inset: 0; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; pointer-events: none; }
+.econ-donut-c b { font-size: 12px; font-weight: 700; color: #fff; font-variant-numeric: tabular-nums; }
+.econ-donut-c span { font-size: 9px; color: var(--c-faint); }
+
+.econ-comp-legend { flex: 1 1 auto; min-width: 0; display: grid; }
+.econ-lg { display: flex; align-items: center; gap: 6px; min-width: 0; cursor: pointer;
+  font-size: 11px; line-height: 16px; border-radius: 3px; }
+.econ-lg:hover { background: #232830; }
+.econ-lg.off { opacity: .35; }
+.econ-lg .chip { display: inline-block; width: 8px; height: 8px; border-radius: 2px; flex: 0 0 auto; }
+.econ-lg .nm { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.econ-lg .am { flex: 0 0 auto; color: #fff; font-variant-numeric: tabular-nums; }
+.econ-lg .pc { flex: 0 0 38px; text-align: right; color: var(--c-dim); font-variant-numeric: tabular-nums; }
+.econ-lg-back { color: var(--c-blue); }
+
+.econ-comp-foot { margin-top: 4px; font-size: 10px; color: var(--c-faint); line-height: 1.45; }
+.econ-comp-empty { padding: 16px 0; text-align: center; color: var(--c-dim); font-size: 11px; }
+.econ-comp-note { grid-column: 1 / -1; font-size: 10px; color: var(--c-dim); line-height: 1.5;
+  border-top: 1px dashed #2b3037; padding-top: 6px; }
+
+/* ── 交易明细：时间序流水（方案 §5） ── */
+.econ-flow { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
+.econ-flow .tbl-wrap { flex: 1 1 auto; min-height: 160px; max-height: 46vh; }
+.econ-flow-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.econ-flow-q { width: 160px; }
+.econ-chip { background: #23272d; border: 1px solid #343a42; color: var(--c-dim);
+  border-radius: 10px; padding: 1px 9px; font-size: 11px; line-height: 16px; cursor: pointer; }
+.econ-chip.on { color: #fff; border-color: var(--c-blue); background: #263039; }
+.econ-chip .cnt { margin-left: 4px; opacity: .65; font-variant-numeric: tabular-nums; }
+.econ-seg { display: inline-flex; border: 1px solid #343a42; border-radius: 4px; overflow: hidden; }
+.econ-seg button { background: #23272d; border: 0; color: var(--c-dim); font-size: 11px;
+  padding: 2px 8px; cursor: pointer; }
+.econ-seg button.on { background: #2d3640; color: #fff; }
+.econ-seg button:disabled { opacity: .45; cursor: default; }
+.econ-flow-scope { font-size: 10px; }
+.econ-flow-sum { font-size: 11px; }
+.econ-flow-sum b { color: #fff; font-weight: 600; }
+/* 时间列左对齐（v0.7.41）：右对齐时带 ×N 徽标的行更宽、整串被推到左边，
+   于是同一张表里「有的靠左、有的缩进」——时间本来就是左起读，徽标往后排即可 */
+.econ-flow table.emp td.econ-ts, table.emp td.econ-ts { text-align: left; font-variant-numeric: tabular-nums; }
+.econ-flow table.emp th[data-key="ts"] { text-align: left; }
+.econ-flow-row { cursor: pointer; }
+.econ-flow-row.open td { background: #20262c; }
+.econ-caret { display: inline-block; width: 10px; color: var(--c-faint); font-size: 9px; }
+.econ-flow-sub td { background: #1b1f24; padding: 4px 8px 6px; border-top: 0; }
+/* 行展开区是给人核对全文的地方：table.emp td 的「定宽列省略号兜底」在这里必须让位（v0.7.38） */
+table.emp td.econ-sub-cell { white-space: normal; overflow: visible; text-overflow: clip; vertical-align: top; }
+.econ-sub-line { display: flex; gap: 6px; align-items: baseline; padding: 1px 0; font-size: 10px;
+  line-height: 1.5; color: var(--c-dim); }
+.econ-sub-k { flex: 0 0 34px; color: var(--c-faint); font-size: 9px; letter-spacing: .04em; }
+/* 官方原文与中文并排：原文用等宽字体，一眼能和 api.torn.com 的日志对上 */
+.econ-sub-en { font-family: ui-monospace, Consolas, monospace; color: var(--c-dim); }
+.econ-sub-zh { color: var(--c-faint); }
+.econ-sub-line > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+/* 说明列：中文说明和英文原名都要看得到，允许换行，不再单行截断 */
+table.emp td.econ-flow-desc { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.35; }
+.econ-flow-en { display: block; color: var(--c-faint); font-size: 10px; }
+.econ-raw { font-family: ui-monospace, Consolas, monospace; font-size: 10px; color: var(--c-dim);
+  word-break: break-all; }
+.econ-flow-icon { width: 14px; height: 14px; object-fit: contain; vertical-align: -2px; margin-right: 5px; }
+/* ── 按日视图（v0.7.42）：主要科目标签 + 累计条 + 展开成对齐的子表 ── */
+.econ-day-top { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.econ-day-tag { font-size: 10px; line-height: 15px; padding: 0 6px; border-radius: 9px;
+  background: #23272d; border: 1px solid #30363e; white-space: nowrap; max-width: 108px;
+  overflow: hidden; text-overflow: ellipsis; }
+.econ-day-cum { position: relative; }
+.econ-cum-bar { position: absolute; left: 8px; right: 8px; bottom: 3px; height: 2px; border-radius: 1px;
+  background: currentColor; opacity: .45; display: block; max-width: calc(100% - 16px); }
+/* 展开区：时间 / 科目 / 官方类别 / 金额 四列对齐的小表，一天全列在内部滚动，不再挤成一行跑马灯 */
+.econ-day-list { max-height: 300px; overflow: auto; }
+.econ-day-line { display: grid; grid-template-columns: 46px minmax(0, 1fr) 78px 92px; gap: 8px;
+  align-items: baseline; padding: 1px 0; font-size: 11px; }
+.econ-day-line-head { color: var(--c-faint); font-size: 9.5px; letter-spacing: .04em;
+  border-bottom: 1px solid #24282e; padding-bottom: 3px; margin-bottom: 2px;
+  position: sticky; top: 0; background: #1b1f24; z-index: 1; }
+.econ-day-line-head > span:last-child { text-align: right; }
+.econ-day-km { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.econ-day-line > span:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+.econ-flow-foot { display: flex; gap: 8px; flex-wrap: wrap; align-items: baseline;
+  font-size: 10px; color: var(--c-dim); border-top: 1px dashed #2b3037; padding-top: 5px; }
+.econ-flow-prorated { color: #cbd2da; }
+.econ-tab-sep { width: 1px; height: 14px; background: #333941; margin: 0 5px; flex: 0 0 auto; }
+
+/* 分页条上的每页行数（Pager 的可选下拉，其余页面不传就不显示） */
+.pager-spacer { flex: 1 1 auto; }
+.pager-per { font-size: 11px; padding: 1px 4px; background: #23262d; color: var(--c-text);
+  border: 1px solid #3a3f49; border-radius: 4px; }
+
+@media (max-width: 719px) {
+  .econ-comp { grid-template-columns: minmax(0, 1fr); }
+  .econ-flow-q { width: 120px; }
+}
+
+/* 折叠重复流水的 ×N 徽标（明细表时间列内，2 位数以内不挤） */
+.econ-xn { margin-left: 3px; padding: 0 3px; font-size: 9px; line-height: 13px; font-variant-numeric: tabular-nums; }
+
+/* ── 经常性覆盖卡（v0.8.0，方案 docs/经济收益/经常性覆盖-方案.md） ──
+   独立卡片放页面底部：什么都不做的收入 ÷ 维持玩法的固定消耗。 */
+.econ-cov { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.cov-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.cov-hint { font-size: 10px; }
+.cov-pct { font-size: 22px; font-weight: 700; letter-spacing: -.4px; }
+.cov-formula { font-size: 11px; }
+.cov-bar { position: relative; height: 10px; background: #1b1f24; border: 1px solid #2b3037;
+  border-radius: 3px; overflow: hidden; }
+.cov-bar > i { position: absolute; left: 0; top: 0; bottom: 0; transition: width .25s; }
+.cov-mark { position: absolute; top: 0; bottom: 0; width: 1px; left: 66.6%; background: #7b838d; }
+.cov-legend { display: flex; gap: 12px; flex-wrap: wrap; align-items: baseline; font-size: 11px; color: var(--c-dim); }
+.cov-legend b { color: #fff; }
+.cov-backfill { padding: 1px 7px; font-size: 10px; height: 18px; line-height: 16px; }
+.cov-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.cov-col { border: 1px solid #262a30; border-radius: 5px; background: #1b1f24;
+  max-height: 260px; overflow-y: auto; }
+.cov-col-hd { position: sticky; top: 0; z-index: 1; background: #1b1f24; display: flex; align-items: baseline; justify-content: space-between; padding: 5px 9px;
+  border-bottom: 1px solid #262a30; font-size: 11px; color: var(--c-dim); }
+.cov-row { border-bottom: 1px dashed #24282e; }
+.cov-row:last-child { border-bottom: 0; }
+.cov-row.off { opacity: .45; }
+.cov-row-main { display: flex; align-items: baseline; gap: 6px; padding: 4px 9px 0; }
+.cov-name { flex: 1 1 auto; min-width: 0; font-size: 12px; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; }
+.cov-manual { margin-left: 4px; height: 15px; line-height: 13px; font-size: 9px; }
+.cov-amt { font-size: 12px; font-weight: 600; white-space: nowrap; }
+.cov-meta { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; padding: 0 9px 4px;
+  font-size: 10px; color: var(--c-faint); }
+.cov-src { padding: 0 4px; border: 1px solid #333a42; border-radius: 3px; }
+.cov-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 210px; }
+/* 输入框别挤：用量 3 位小数、单价到千万级，46/74px 会把数字截掉（v0.8.2） */
+.cov-in { width: 64px; padding: 0 4px; height: 19px; font-size: 11px; }
+.cov-in-price { width: 104px; }
+/* 行内明细（每只股票 / 每套房） */
+.cov-fold { padding: 0 3px; margin-right: 3px; background: none; border: 0; color: var(--c-faint);
+  font-size: 9px; cursor: pointer; line-height: 1; }
+.cov-fold:hover { color: #fff; }
+.cov-break { padding: 0 9px 4px 22px; display: flex; flex-direction: column; gap: 1px; }
+.cov-break-row { display: grid; grid-template-columns: 84px minmax(0, 1fr) auto; gap: 6px;
+  align-items: baseline; font-size: 10px; color: var(--c-dim); }
+.cov-break-name { color: #cfd5dc; font-weight: 600; }
+.cov-break-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cov-sw { margin-left: auto; width: 24px; height: 13px; border-radius: 7px; background: #333a42;
+  border: 1px solid #414a54; position: relative; cursor: pointer; flex: 0 0 auto; }
+.cov-sw::after { content: ''; position: absolute; top: 1px; left: 1px; width: 9px; height: 9px;
+  border-radius: 50%; background: #8a919b; transition: .15s; }
+.cov-sw.on { background: #1d4d2d; border-color: #2a7a45; }
+.cov-sw.on::after { left: 12px; background: var(--c-green); }
+.cov-empty { padding: 8px 9px; font-size: 11px; }
+.cov-sugg { border: 1px solid #33405a; background: #161d26; border-radius: 5px; }
+.cov-sugg-hd { padding: 5px 9px; border-bottom: 1px solid #263140; font-size: 10px; color: var(--c-dim); }
+.cov-sugg-row { display: flex; align-items: center; gap: 6px; padding: 4px 9px; font-size: 11px;
+  border-bottom: 1px dashed #222b36; }
+.cov-sugg-row:last-child { border-bottom: 0; }
+.cov-note { font-size: 10px; color: var(--c-faint); line-height: 1.7; }
+.cov-note b { color: var(--c-dim); }
+.cov-note code { color: var(--c-blue); }
+@media (max-width: 719px) {
+  .cov-cols { grid-template-columns: 1fr; }
+  .cov-detail { max-width: 140px; }
 }

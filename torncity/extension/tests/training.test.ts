@@ -1,7 +1,8 @@
 // 训练规划纯函数锚点（口径：docs/训练规划/需求文档.md §5；数字锚点 = 运动科学手册明示值 + 手算链）
 import { describe, it, expect } from 'vitest';
 import { parseLowestPrice } from '../lib/core/prices';
-import { GYM_TABLE, STAT_CONSTANTS, gymById, gymDots, gainPerTrain, listGymGainPerks, parseGymGainPerks, parsePerkLine, softCapS, spTerm, trainsPerDay, dailyGainStats, defaultTarget, economics, gainBand, modelDailyGain, projectIterative, projectModeA, projectModeB, statPlanTable, statValue, xanBudgetWarn, type PlanContext, type TrainingSnapshot, snapshotFromApi, snapshotHasStats, parseGymInfoV2, bonusMultiplier, bonusPctSum, buildBonusRows } from '../lib/training';
+import { GYM_TABLE, STAT_CONSTANTS, gymById, gymDots, gainPerTrain, listGymGainPerks, parseGymGainPerks, parsePerkLine, softCapS, spTerm, trainsPerDay, dailyGainStats, defaultTarget, economics, gainBand, modelDailyGain, projectIterative, projectModeA, projectModeB, statPlanTable, statValue, xanBudgetWarn, type PlanContext, type TrainingSnapshot, snapshotFromApi, snapshotHasStats, parseGymInfoV2, bonusMultiplier, bonusPctSum, buildBonusRows, perkSourceName } from '../lib/training';
+import { must } from './must';
 
 // 手算锚：softCapS(1.3e9) = 50m + 1.25e9/(8.77635×log10(1.3e9)) = 50m + 15,627,516 ≈ 65,627,516
 describe('Vladar 公式（需求 §5）', () => {
@@ -198,10 +199,73 @@ describe('加成来源清单（bonuses.ts）', () => {
 
   it('其他手填项随 extraMultPct 默认勾选', () => {
     const rows = buildBonusRows([], {}, 15);
-    const manual = rows.find((r) => r.id === 'manual:extra')!;
+    const manual = must(rows.find((r) => r.id === 'manual:extra'));
     expect(manual.enabled).toBe(true);
     expect(manual.pct).toBe(15);
     expect(bonusMultiplier(rows, 'strength')).toBeCloseTo(1.15, 6);
+  });
+});
+
+// ── 加成来源的具体名字（2026-12-03 用户反馈：不要「帮派 / 书本」这种笼统标签）──
+describe('加成来源的具体名字（bonuses.ts）', () => {
+  it('perkSourceName：帮派 / 教育 / 公司 / 房产 / 书本都反查到官方条目，未知组返回 null', () => {
+    // 帮派 Steadfast 四维训练线（幅度可变，按属性查）
+    expect(perkSourceName('faction_perks', 18, 'speed')).toContain('Speed Training');
+    expect(perkSourceName('faction_perks', 10, 'strength')).toContain('Strength Training');
+    // 教育 Sports Science：四门单维课 + 学士（幅度固定 1%，按「幅度|属性」查）
+    expect(perkSourceName('education_perks', 1, 'speed')).toContain('SPT2450');
+    expect(perkSourceName('education_perks', 1, 'dexterity')).toContain('SPT2470');
+    expect(perkSourceName('education_perks', 1, 'all')).toContain('Bachelor of Sports Science');
+    // 公司特技（job_perks 与 company_perks 同表）
+    expect(perkSourceName('company_perks', 10, 'dexterity')).toContain('Pilates');
+    expect(perkSourceName('job_perks', 3, 'all')).toContain('Training Regime');
+    // 房产设施 / 书本 / 增强剂
+    expect(perkSourceName('property_perks', 2, 'all')).toContain('Swimming Pool');
+    expect(perkSourceName('book_perks', 30, 'strength')).toContain('Gym Grunting');
+    expect(perkSourceName('enhancer_perks', 5, 'speed')).toContain('Sports Sneakers');
+    // 幅度对不上的不算命中（不猜），未知组也不猜
+    expect(perkSourceName('company_perks', 7, 'dexterity')).toBeNull();
+    expect(perkSourceName('stock_perks', 5, 'speed')).toBeNull();
+  });
+
+  it('buildBonusRows：API 行给具体名字 + 原始文案，书本行用真实书名', () => {
+    const rows = buildBonusRows([
+      { group: 'faction_perks', text: '+ 18% speed gym gains', pct: 18, stat: 'speed' },
+      { group: 'education_perks', text: '+ 1% strength gym gains', pct: 1, stat: 'strength' },
+      { group: 'property_perks', text: '+ 2% gym gains', pct: 2, stat: null },
+    ], {}, 0);
+
+    const faction = must(rows.find((r) => r.id === 'api:0'));
+    expect(faction.groupLabel).toBe('帮派');
+    expect(faction.sourceName).toContain('Speed Training');
+    expect(faction.detail).toBe('+ 18% speed gym gains');     // 原文案保留，供对账
+    expect(must(rows.find((r) => r.id === 'api:1')).sourceName).toContain('SPT2440');
+    expect(must(rows.find((r) => r.id === 'api:2')).sourceName).toContain('Swimming Pool');
+    // 未检出的手填书本也是具体书名，不是「书本 +20%」
+    expect(must(rows.find((r) => r.id === 'book_str30')).sourceName).toContain('Gym Grunting');
+    expect(must(rows.find((r) => r.id === 'book_all20')).sourceName).toContain('Get Hard Or Go Home');
+    expect(must(rows.find((r) => r.id === 'item:sneakers')).sourceName).toContain('Sports Sneakers');
+  });
+
+  it('buildBonusRows：映射不上时不编名字，标「未识别」并保留原文', () => {
+    const rows = buildBonusRows([
+      { group: 'stock_perks', text: '+ 5% speed gym gains', pct: 5, stat: 'speed' },
+    ], {}, 0);
+    expect(rows[0].sourceName).toContain('未识别');
+    expect(rows[0].detail).toBe('+ 5% speed gym gains');
+  });
+
+  it('buildBonusRows：enhancer_perks 已给出运动鞋时不再重复列手填行', () => {
+    const rows = buildBonusRows([
+      { group: 'enhancer_perks', text: '+ 5% speed gym gains', pct: 5, stat: 'speed' },
+    ], {}, 0);
+    expect(rows.some((r) => r.id === 'item:sneakers')).toBe(false);
+    expect(rows[0].sourceName).toContain('Sports Sneakers');
+  });
+
+  it('物品 / 增强剂文案（Increases speed gains in the gym by 5%）也能识别', () => {
+    expect(parsePerkLine('Increases speed gains in the gym by 5%.')).toEqual({ pct: 5, stat: 'speed' });
+    expect(parsePerkLine('Increases all gym gains by 20% for 31 days.')).toEqual({ pct: 20, stat: null });
   });
 });
 
@@ -217,7 +281,7 @@ describe('目标规则（需求 §4.2）', () => {
 describe('模式 A：实测外推', () => {
   it('逐日差值 mean/median/std', () => {
     const snaps = [mkSnap('2026-11-26', 10e6), mkSnap('2026-11-27', 12e6), mkSnap('2026-11-28', 15e6), mkSnap('2026-11-29', 20e6)];
-    const s = dailyGainStats(snaps, 'strength')!;
+    const s = must(dailyGainStats(snaps, 'strength'));
     expect(s.samples).toBe(3);
     expect(s.mean).toBeCloseTo(10e6 / 3, 0);
     expect(s.median).toBe(3e6);
@@ -236,7 +300,7 @@ describe('模式 A：实测外推', () => {
       ...mkSnap('2026-11-30', 0), speed: 269_347_483,
       ts: Date.UTC(2026, 10, 30, 0, 41, 24),
     };
-    const s = dailyGainStats([a, b], 'speed')!;
+    const s = must(dailyGainStats([a, b], 'speed'));
     expect(s.samples).toBe(1);
     expect(s.mean).toBeCloseTo(1_621_410 / (8.8075 / 24), -4);   // ≈4.418m
     expect(s.mean).toBeGreaterThan(4.4e6);
@@ -251,15 +315,15 @@ describe('模式 A：实测外推', () => {
 
   it('projectModeA：天数/有效占比/σ 区间', () => {
     const s = { mean: 5e6, median: 5e6, std: 1e6, samples: 10 };
-    const p = projectModeA(100e6, s, 100)!;
+    const p = must(projectModeA(100e6, s, 100));
     expect(p.days).toBe(20);
     expect(p.daysLow).toBe(17);           // ceil(100m/(5+1)m)
     expect(p.daysHigh).toBe(25);          // ceil(100m/(5-1)m)
-    expect(projectModeA(100e6, s, 90)!.days).toBe(23);  // ceil(100m/0.9/5m)
+    expect(must(projectModeA(100e6, s, 90)).days).toBe(23);  // ceil(100m/0.9/5m)
   });
 
   it('projectModeA：σ≥mean 时保守侧无解 → 封顶为点估计', () => {
-    const p = projectModeA(100e6, { mean: 5e6, median: 5e6, std: 6e6, samples: 5 }, 100)!;
+    const p = must(projectModeA(100e6, { mean: 5e6, median: 5e6, std: 6e6, samples: 5 }, 100));
     expect(p.days).toBe(20);
     expect(p.daysLow).toBe(10);           // ceil(100m/11m)
     expect(p.daysHigh).toBe(20);          // loMean<0 → 封顶
@@ -274,10 +338,10 @@ describe('模式 B：参数模拟与校准', () => {
   });
   it('校准系数 = 实测 ÷ 模型；无实测按 1', () => {
     const model = modelDailyGain(ctx);
-    const p = projectModeB(model * 1.1 * 9.5, ctx, model * 1.1, 100)!;
+    const p = must(projectModeB(model * 1.1 * 9.5, ctx, model * 1.1, 100));
     expect(p.calibration).toBeCloseTo(1.1, 6);
     expect(p.days).toBe(10);              // ceil(9.5)
-    expect(projectModeB(1.1e6, ctx, null, 100)!.calibration).toBeNull();
+    expect(must(projectModeB(1.1e6, ctx, null, 100)).calibration).toBeNull();
     expect(projectModeB(1.1e6, { ...ctx, dots: 0 }, null, 100)).toBeNull();  // 不可练
   });
 });
@@ -287,18 +351,18 @@ describe('逐日复利外推（属性增长 → 单次增益增长）', () => {
 
   it('天数少于「固定日均」线性外推（属性越高单次收益越高）', () => {
     const rem = 700e6;
-    const linear = projectModeB(rem, ctx, null, 100)!;
-    const iter = projectIterative(rem, ctx, null, 100)!;
+    const linear = must(projectModeB(rem, ctx, null, 100));
+    const iter = must(projectIterative(rem, ctx, null, 100));
     expect(iter.days).toBeLessThan(linear.days);
     expect(iter.dailyGainEnd).toBeGreaterThan(iter.dailyGain);   // 末日日均 > 首日日均
   });
 
   it('校准系数按比例缩放天数；无校准 + 有效占比 50% 天数约翻倍', () => {
     const rem = 700e6;
-    const base = projectIterative(rem, ctx, null, 100)!;
-    const half = projectIterative(rem, ctx, null, 50)!;
+    const base = must(projectIterative(rem, ctx, null, 100));
+    const half = must(projectIterative(rem, ctx, null, 50));
     expect(half.days).toBeGreaterThan(base.days * 1.7);
-    const cal = projectIterative(rem, ctx, 2, 100)!;
+    const cal = must(projectIterative(rem, ctx, 2, 100));
     expect(cal.days).toBeLessThan(base.days);
   });
 
@@ -309,8 +373,8 @@ describe('逐日复利外推（属性增长 → 单次增益增长）', () => {
 });
 
 describe('四维计划对比（statPlanTable，天数口径）', () => {
-  const lab = gymById(31)!;       // The Sports Science Lab · 9.0 全属性 · 25e/次
-  const gym3000 = gymById(27)!;   // 仅力量 8.0 · 50e/次
+  const lab = must(gymById(31));       // The Sports Science Lab · 9.0 全属性 · 25e/次
+  const gym3000 = must(gymById(27));   // 仅力量 8.0 · 50e/次
   const stats = { strength: 3e8, defense: 3e8, speed: 3e8, dexterity: 3e8 };
   const flat = { strength: 1, defense: 1, speed: 1, dexterity: 1 };
   const base = { happy: 5025, bonusByStat: flat, dailyEnergy: 1500 };
@@ -324,12 +388,12 @@ describe('四维计划对比（statPlanTable，天数口径）', () => {
     const str = rows[0];
     expect(str.target).toBe(1e9);
     expect(str.perTrain).toBe(gainPerTrain(3e8, 5025, 9, 25, 1, 'strength'));
-    expect(str.days).toBe(projectIterative(1e9 - 3e8, ctxOf('strength'), null, 100)!.days);
+    expect(str.days).toBe(must(projectIterative(1e9 - 3e8, ctxOf('strength'), null, 100)).days);
   });
 
   it('本馆不可练：dots 0 → 单次增益 0、天数 null', () => {
     const rows = statPlanTable({ ...base, stats, gym: gym3000 });
-    const str = rows.find((r) => r.stat === 'strength')!;
+    const str = must(rows.find((r) => r.stat === 'strength'));
     expect(str.perTrain).toBeGreaterThan(0);
     expect(str.days).toBeGreaterThan(0);
     for (const r of rows.filter((x) => x.stat !== 'strength')) {
@@ -342,13 +406,13 @@ describe('四维计划对比（statPlanTable，天数口径）', () => {
   it('加成越高天数越短；自定义目标与已达成', () => {
     const plain = statPlanTable({ ...base, stats, gym: lab });
     const boosted = statPlanTable({ ...base, stats, gym: lab, bonusByStat: { ...flat, speed: 1.5 } });
-    const sp = (rows: typeof plain) => rows.find((r) => r.stat === 'speed')!;
+    const sp = (rows: typeof plain) => must(rows.find((r) => r.stat === 'speed'));
     expect(sp(boosted).perTrain / sp(plain).perTrain).toBeCloseTo(1.5, 6);
-    expect(sp(boosted).days!).toBeLessThan(sp(plain).days!);
+    expect(must(sp(boosted).days)).toBeLessThan(must(sp(plain).days));
 
     const custom = statPlanTable({ ...base, stats, gym: lab, targets: { strength: 2e9 } });
     expect(custom[0].target).toBe(2e9);
-    expect(custom[0].days!).toBeGreaterThan(plain[0].days!);
+    expect(must(custom[0].days)).toBeGreaterThan(must(plain[0].days));
 
     const done = statPlanTable({ ...base, stats, gym: lab, targets: { strength: 1e8 } });
     expect(done[0].days).toBe(0);
@@ -358,8 +422,8 @@ describe('四维计划对比（statPlanTable，天数口径）', () => {
     const plain = statPlanTable({ ...base, stats, gym: lab });
     const cal = statPlanTable({ ...base, stats, gym: lab, calibration: 2 });
     for (const row of cal) {
-      const same = plain.find((r) => r.stat === row.stat)!;
-      expect(row.days!).toBeLessThan(same.days!);   // 实测比模型快一倍 → 天数更短
+      const same = must(plain.find((r) => r.stat === row.stat));
+      expect(must(row.days)).toBeLessThan(must(same.days));   // 实测比模型快一倍 → 天数更短
     }
     expect(statPlanTable({ ...base, stats, gym: lab, calibration: null })[0].days)
       .toBe(plain[0].days);
@@ -396,9 +460,9 @@ describe('健身房表（冰蛙 Jt 2026-11 抽取）', () => {
     for (const g of GYM_TABLE) expect([5, 10, 25, 50]).toContain(g.energy);
   });
   it("George's 7.3 全属性；Gym 3000 仅力量 8.0；special=8", () => {
-    const george = gymById(24)!;
+    const george = must(gymById(24));
     for (const s of ['strength', 'defense', 'speed', 'dexterity'] as const) expect(gymDots(george, s)).toBe(7.3);
-    const g3000 = gymById(27)!;
+    const g3000 = must(gymById(27));
     expect(gymDots(g3000, 'strength')).toBe(8.0);
     expect(gymDots(g3000, 'defense')).toBe(0);
     expect(GYM_TABLE.filter((g) => g.special).length).toBe(8);
@@ -518,5 +582,24 @@ describe('parseGymInfoV2：v2 /user/gym 归一', () => {
 
   it('unlocked_gyms 缺失 → unlockedIds null（下拉框不做未解锁标记）', () => {
     expect(parseGymInfoV2({ gym: { id: 4, name: 'Premier' } })).toEqual({ gymId: 4, gymName: 'Premier', unlockedIds: null });
+  });
+});
+
+describe('当前健身房的数据来源（v0.9.10 回归）', () => {
+  it('gym id 不进长 TTL 缓存，只缓存 perks 文案', async () => {
+    const { CACHE_POLICIES } = await import('../lib/core/cachePolicies');
+    // 旧实现把「当前健身房 + perks」打包缓存 24h（training:gymPerks）：换馆后页面按旧馆
+    // 的 dots / e 算一整天，「锻炼一次」与实测差一倍多（George's 7.3×10e vs Frontline 7.5×25e）
+    expect(Object.keys(CACHE_POLICIES)).not.toContain('training:gymPerks');
+    expect(Object.keys(CACHE_POLICIES)).toContain('training:perks');
+  });
+
+  it('两馆同参数下的量级差（用于对照用户实测 73.7k）', () => {
+    const S = 282_222_514, H = 4944, P = 1.2275;
+    const frontline = gainPerTrain(S, H, gymDots(must(gymById(26)), 'speed'), 25, P, 'speed');
+    const georges = gainPerTrain(S, H, gymDots(must(gymById(24)), 'speed'), 10, P, 'speed');
+    expect(frontline).toBeCloseTo(74_201, -1.5);   // 25e，与 11-29 实测 73,736 同量级
+    expect(georges).toBeCloseTo(28_889, -1.5);     // 10e，用户看到的 28,892 就是这个
+    expect(frontline / georges).toBeGreaterThan(2.5);
   });
 });

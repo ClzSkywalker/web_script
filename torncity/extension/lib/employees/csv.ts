@@ -25,7 +25,10 @@ export function buildCsvRows(rows: EmpRow[], ctx: CellCtx): { headers: string[];
       case 'book': return r.book;
       case 'gender': return r.wrongGender;
       case 'state': return r.state;
-      case 'xan': return ctx.xan.get(r.id)?.perDay != null ? ctx.xan.get(r.id)!.perDay!.toFixed(2) : '';
+      case 'xan': {
+        const perDay = ctx.xan.get(r.id)?.perDay;
+        return perDay != null ? perDay.toFixed(2) : '';
+      }
       case 'gap': return r.pred != null ? r.pred - r.wsEff : '';
       case 'epm': return r.epm != null ? r.epm.toFixed(2) : '';
       case 'risk': return `${r.riskLevel}(${r.riskScore})`;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildReport, loanInterestForRange } from '../lib/economy/aggregate';
+import { buildReport, loanInterestForRange, monthlyProrated } from '../lib/economy/aggregate';
 import { addCoverage, coverageGaps, coverageRatio, createSerialQueue, normalizeCoverage } from '../lib/economy/coverage';
 import { fetchedSegment } from '../lib/economy/collect';
 import { staleManualKeys } from '../lib/economy/manual';
@@ -7,6 +7,7 @@ import { cashEventDetails, collapseDetails, itemEventDetails, parseLogEntry, par
 import { loadItemMeta, unitPriceOf } from '../lib/economy/items';
 import { catalogItemName, catalogItemSellPrice } from '../lib/catalog/store';
 import type { ItemQuote, RawLogEntry } from '../lib/economy/types';
+import { must } from './must';
 
 let seq = 0;
 function log(title: string, data: Record<string, unknown>, category = 'Test', typeId = 0): RawLogEntry {
@@ -27,20 +28,20 @@ describe('日志解析', () => {
   it('Bazaar sell：现金流入 + 物品流出（卖出按同价抵扣）', () => {
     const r = parseLogEntry(log('Bazaar sell', { buyer: 1, items: [{ id: 94, uid: 0, qty: 2 }], cost_each: 50, cost_total: 100 }), { pointsPrice: null });
     expect(r.event?.cashCategory).toBe('bazaar_sell');
-    const posts = r.event!.posts;
+    const posts = must(r.event).posts;
     expect(posts.find((p) => p.kind === 'cash')).toMatchObject({ dir: 'in', amount: 100 });
-    const item = posts.find((p) => p.kind === 'item')!;
+    const item = must(posts.find((p) => p.kind === 'item'));
     expect(item).toMatchObject({ dir: 'out', itemId: 94, qty: 2, reason: 'sale' });
   });
 
   it('Item use xanax：单次消耗 qty=1', () => {
     const r = parseLogEntry(log('Item use xanax', { item: 206, faction: 1 }, 'Drugs'), { pointsPrice: null });
-    expect(r.event!.posts[0]).toMatchObject({ kind: 'item', dir: 'out', itemId: 206, qty: 1, reason: 'consume' });
+    expect(must(r.event).posts[0]).toMatchObject({ kind: 'item', dir: 'out', itemId: 206, qty: 1, reason: 'consume' });
   });
 
   it('开箱类使用：消耗 1 个包 + 得到 quantity 个产物（Drug Pack → 10 Xanax）', () => {
     const r = parseLogEntry(log('Item use drug pack', { item: 370, item2: 206, quantity: 10 }, 'Item use'), { pointsPrice: null });
-    const posts = r.event!.posts;
+    const posts = must(r.event).posts;
     expect(posts).toHaveLength(2);
     expect(posts[0]).toMatchObject({ kind: 'item', dir: 'out', itemId: 370, qty: 1, reason: 'consume' });
     expect(posts[1]).toMatchObject({ kind: 'item', dir: 'in', itemId: 206, qty: 10 });
@@ -48,8 +49,8 @@ describe('日志解析', () => {
 
   it('普通物品使用：无 item2 时按 quantity 消耗（缺省 1）', () => {
     const r = parseLogEntry(log('Item use alcohol', { item: 180, nerve_increased: 2 }, 'Item use'), { pointsPrice: null });
-    expect(r.event!.posts).toHaveLength(1);
-    expect(r.event!.posts[0]).toMatchObject({ dir: 'out', itemId: 180, qty: 1 });
+    expect(must(r.event).posts).toHaveLength(1);
+    expect(must(r.event).posts[0]).toMatchObject({ dir: 'out', itemId: 180, qty: 1 });
   });
 
   it('Stock buy：股票名替代 id，amount 是股数不是金额，worth 才是钱', () => {
@@ -60,21 +61,21 @@ describe('日志解析', () => {
   it('Stock special item：分红发物 = 物品流入', () => {
     // 实测 payload：item 是「物品 id → 数量」字典
     const r = parseLogEntry(log('Stock special item', { stock: 12, item: { 935: 1 } }, 'Stocks'), { pointsPrice: null });
-    expect(r.event!.posts[0]).toMatchObject({ kind: 'item', dir: 'in', itemId: 935, qty: 1 });
+    expect(must(r.event).posts[0]).toMatchObject({ kind: 'item', dir: 'in', itemId: 935, qty: 1 });
   });
 
   it('Item abroad buy：现金流出 + 物品流入', () => {
     const r = parseLogEntry(log('Item abroad buy', { item: 1485, quantity: 27, cost_each: 21639, cost_total: 584253, area: 3 }, 'Travel'), { pointsPrice: null });
-    expect(r.event!.cashCategory).toBe('travel');
-    expect(r.event!.posts).toHaveLength(2);
-    expect(r.event!.posts[0]).toMatchObject({ kind: 'item', dir: 'in', qty: 27 });
-    expect(r.event!.posts[1]).toMatchObject({ kind: 'cash', dir: 'out', amount: 584253 });
+    expect(must(r.event).cashCategory).toBe('abroad_buy');
+    expect(must(r.event).posts).toHaveLength(2);
+    expect(must(r.event).posts[0]).toMatchObject({ kind: 'item', dir: 'in', qty: 27 });
+    expect(must(r.event).posts[1]).toMatchObject({ kind: 'cash', dir: 'out', amount: 584253 });
   });
 
   it('点数消费（refill）：消耗的是点数这个「物品」，不再是现金支出', () => {
     const r = parseLogEntry(log('Points energy refill use', { points_used: 250 }, 'Refills'), { pointsPrice: 40000 });
-    expect(r.event!.posts).toHaveLength(1);
-    expect(r.event!.posts[0]).toMatchObject({ kind: 'item', dir: 'out', itemId: -1, qty: 250, reason: 'consume' });
+    expect(must(r.event).posts).toHaveLength(1);
+    expect(must(r.event).posts[0]).toMatchObject({ kind: 'item', dir: 'out', itemId: -1, qty: 250, reason: 'consume' });
   });
 
   it('买点数 = 买物品：钱出 + 点数入，买入当期净 0；后续消费才计支出', () => {
@@ -86,7 +87,7 @@ describe('日志解析', () => {
     expect(r.cashOut).toBe(1_000_000);        // 买点数花了 1m
     expect(r.itemIn).toBe(1_000_000);         // 点数入库等额 → 净 0
     expect(r.itemConsume).toBe(1_000_000);    // 用掉 10 点 = 1m 消费
-    const pts = r.itemRows.find((x) => x.itemId === -1)!;
+    const pts = must(r.itemRows.find((x) => x.itemId === -1));
     expect(pts.qtyIn).toBe(10);
     expect(pts.qtyConsume).toBe(10);
   });
@@ -179,7 +180,7 @@ describe('区间报表', () => {
     expect(r.itemIn).toBe(1_782_000);              // 流入按市值
     expect(r.itemNet).toBe(1_782_000);             // 全在包里 → 未落袋
     expect(r.net).toBe(1_782_000 - 584_253);       // 差价体现为收益
-    const row = r.itemRows.find((x) => x.itemId === 1485)!;
+    const row = must(r.itemRows.find((x) => x.itemId === 1485));
     expect(row.costPaid).toBe(584_253);            // 实付仍记下来，供界面显示「买得多便宜」
   });
 
@@ -198,7 +199,7 @@ describe('区间报表', () => {
     const use1 = log('Item use feathery hotel coupon', { item: 367, energy_increased: 145, happy_increased: 500 }, 'Item use');
     const use2 = log('Item use feathery hotel coupon', { item: 367, energy_increased: 145, happy_increased: 500 }, 'Item use');
     const r = buildReport({ ...base, entries: [buy1, buy2, use1, use2], quotes: quotes({ 367: 15_000_000 }), pointsPrice: null });
-    const row = r.itemRows.find((x) => x.itemId === 367)!;
+    const row = must(r.itemRows.find((x) => x.itemId === 367));
     expect(row).toMatchObject({ qtyIn: 2, qtyConsume: 2, costPaid: 28_450_000 });
     expect(row.valueIn).toBe(30_000_000);           // 流入按市值
     expect(row.valueConsume).toBe(30_000_000);      // 消耗按同一把尺子
@@ -212,16 +213,16 @@ describe('区间报表', () => {
     const useB = log('Item use feathery hotel coupon', { item: 367 }, 'Item use');
     const r = buildReport({ ...base, entries: [buyA, buyB, useB], quotes: quotes({ 900: 1_000, 367: 30_000 }), pointsPrice: null });
     // 900 只有流入：算进「流入」总额（10k + 30k）里的 25%，不再是旧口径的 0%
-    expect(r.itemRows.find((x) => x.itemId === 900)!.share).toBeCloseTo(0.25, 6);
+    expect(must(r.itemRows.find((x) => x.itemId === 900)).share).toBeCloseTo(0.25, 6);
     // 367 有消耗：算进「消耗 + 卖出」总额（30k）里的 100%
-    expect(r.itemRows.find((x) => x.itemId === 367)!.share).toBe(1);
+    expect(must(r.itemRows.find((x) => x.itemId === 367)).share).toBe(1);
   });
 
   it('买入再卖出：净影响是两者的现金差', () => {
     const buy = log('Bazaar buy', { items: [{ id: 900, uid: '', qty: 10 }], cost_each: 65_000, cost_total: 650_000 }, 'Bazaars');
     const sell = log('Bazaar sell', { items: [{ id: 900, qty: 10 }], cost_total: 980_000 }, 'Bazaars');
     const r = buildReport({ ...base, entries: [buy, sell], quotes: quotes({ 900: 98_000 }), pointsPrice: null });
-    const row = r.itemRows.find((x) => x.itemId === 900)!;
+    const row = must(r.itemRows.find((x) => x.itemId === 900));
     expect(row.valueSale).toBe(980_000);            // 卖出列按市值（实收见现金账）
     expect(row.net).toBe(0);                        // 存货进来又出去
     expect(r.net).toBe(330_000);                    // 头部：实收 980k − 实付 650k
@@ -232,7 +233,7 @@ describe('区间报表', () => {
     const out = log('Trade items outgoing', { items: [{ id: 900, qty: 20 }] }, 'Trades');
     const cash = log('Trade money incoming', { money: 20_000 }, 'Trades');
     const r = buildReport({ ...base, entries: [buy, out, cash], quotes: quotes({ 900: 1_000 }), pointsPrice: null });
-    const row = r.itemRows.find((x) => x.itemId === 900)!;
+    const row = must(r.itemRows.find((x) => x.itemId === 900));
     expect(row.valueIn).toBe(10_000);      // 10 件 × 市值 1,000
     expect(row.valueSale).toBe(20_000);    // 20 件 × 市值 1,000（不看实收）
     expect(row.net).toBe(-10_000);         // 这一项存货净减 1 万（卖了 20 只补回 10）
@@ -247,8 +248,8 @@ describe('区间报表', () => {
     const found = log('City item find', { item: 56 }, 'City finds', 7011);
     const useFound = log('Item use xanax', { item: 56 });
     const r = buildReport({ ...base, entries: [useOld, found, useFound], quotes: quotes({ 206: 50_000, 56: 5_000 }), pointsPrice: null });
-    expect(r.itemRows.find((x) => x.itemId === 206)!.net).toBe(-50_000);   // 旧存货：按估值记消耗
-    expect(r.itemRows.find((x) => x.itemId === 56)!.net).toBe(0);          // 白得一件又用掉
+    expect(must(r.itemRows.find((x) => x.itemId === 206)).net).toBe(-50_000);   // 旧存货：按估值记消耗
+    expect(must(r.itemRows.find((x) => x.itemId === 56)).net).toBe(0);          // 白得一件又用掉
   });
 
   it('从帮派金库取回的钱进内部往来，不计收入', () => {
@@ -287,7 +288,7 @@ describe('区间报表', () => {
     expect(r.cashOut).toBe(642_820_000);
     expect(r.itemIn).toBe(642_820_000);            // 股票也是资产，等额进物品账
     expect(r.net).toBe(0);
-    const row = r.itemRows.find((x) => x.name === 'Performance Ribaldry')!;
+    const row = must(r.itemRows.find((x) => x.name === 'Performance Ribaldry'));
     expect(row).toMatchObject({ qtyIn: 1_000_000, valueIn: 642_820_000, unitPrice: 642.82 });
   });
 
@@ -312,11 +313,17 @@ describe('区间报表', () => {
     expect(Math.round(interest)).toBe(90_000_000);
   });
 
-  it('手动月薪按天数摊入工资科目', () => {
+  it('报表只认日志：手动月薪 / 贷款利息不再进现金科目（改由「经常性覆盖」承载）', () => {
     const m = { id: 'm2', type: 'salary' as const, label: '月薪', monthlyAmount: 300_000_000, startDate: '2023-11-14' };
-    const r = buildReport({ ...base, entries: [], quotes: new Map(), pointsPrice: null, manual: [m] });
-    expect(r.cashIn).toBeGreaterThan(0);
-    expect(r.cashRows.find((x) => x.category === 'labor')).toBeTruthy();
+    const loan = { id: 'm3', type: 'loan' as const, label: '借款', principal: 3_000_000_000, rate: 0.03 };
+    const r = buildReport({ ...base, entries: [], quotes: new Map(), pointsPrice: null });
+    expect(r.cashIn).toBe(0);
+    expect(r.cashOut).toBe(0);
+    expect(r.cashRows.find((x) => x.category === 'labor')).toBeUndefined();
+    expect(r.cashRows.find((x) => x.category === 'loan_interest')).toBeUndefined();
+    // 纯函数还在（「经常性覆盖」用它算固定利息）
+    expect(Math.round(loanInterestForRange(loan, 0, 30 * 86400))).toBe(90_000_000);
+    expect(monthlyProrated({ ...m, startDate: undefined }, 0, 30 * 86400)).toBe(300_000_000);
   });
 
   it('公司利润按份额确认为收入；提取/存入本身是内部转移', () => {
@@ -400,7 +407,9 @@ describe('区间报表', () => {
     const empPay = log('Company employee pay', { pay: 1_000_000, job_points: 7, company: 98594 }, 'Company');
     const r = buildReport({ ...base, entries: [jobPay, empPay], quotes: new Map(), pointsPrice: null, companyMode: 'director' });
     expect(r.cashIn).toBe(1_000_600);
-    expect(r.cashRows.find((x) => x.category === 'labor')).toMatchObject({ count: 2, amount: 1_000_600, missing: false });
+    // 打工发薪与公司发薪是两个科目（v0.7.40 起按官方类型分）
+    expect(r.cashRows.find((x) => x.category === 'job_pay')).toMatchObject({ count: 1, amount: 600, missing: false });
+    expect(r.cashRows.find((x) => x.category === 'company_pay')).toMatchObject({ count: 1, amount: 1_000_000, missing: false });
   });
 
   it('关掉赌场后下注与赢回一起排除（不能只排支出，否则赢的钱成了凭空收入）', () => {
@@ -513,18 +522,18 @@ describe('官方日志索引兜底（classify）', () => {
   it('抢钱两个方向：Attack mug 是收入，Attack mug receive 是支出', () => {
     const paid = parseLogEntry(log('Attack mug', { defender: 475603, money_mugged: 5128 }, 'Attacking', 8155), { pointsPrice: null });
     expect(paid.event?.cashCategory).toBe('mug');
-    expect(paid.event!.posts[0]).toMatchObject({ kind: 'cash', dir: 'in', amount: 5128 });
+    expect(must(paid.event).posts[0]).toMatchObject({ kind: 'cash', dir: 'in', amount: 5128 });
 
     const robbed = parseLogEntry(log('Attack mug receive', { attacker: 2808435, money_mugged: 165024, hospital_time_increased: 2280 }, 'Attacking', 8156), { pointsPrice: null });
     expect(robbed.event?.cashCategory).toBe('mugged');
-    expect(robbed.event!.posts[0]).toMatchObject({ kind: 'cash', dir: 'out', amount: 165024 });
+    expect(must(robbed.event).posts[0]).toMatchObject({ kind: 'cash', dir: 'out', amount: 165024 });
   });
 
   it('官方索引标注的现金流入：赌场赢', () => {
     // 单条结算式赌局：注额记流出、彩金记流入，净额才是真实输赢
     const win = parseLogEntry(log('Casino slots win', { bet_amount: 10000, won_amount: 30000 }, 'Casino', 8300), { pointsPrice: null });
     expect(win.event?.cashCategory).toBe('casino_win');
-    expect(win.event!.posts).toEqual([
+    expect(must(win.event).posts).toEqual([
       { kind: 'cash', dir: 'out', amount: 10000 },
       { kind: 'cash', dir: 'in', amount: 30000 },
     ]);
@@ -532,7 +541,7 @@ describe('官方日志索引兜底（classify）', () => {
 
   it('官方索引标注的物品流入：地上捡到物品按数量记', () => {
     const r = parseLogEntry(log('City item find', { item: 56 }, 'City finds', 7011), { pointsPrice: null });
-    expect(r.event!.posts[0]).toMatchObject({ kind: 'item', dir: 'in', itemId: 56, qty: 1 });
+    expect(must(r.event).posts[0]).toMatchObject({ kind: 'item', dir: 'in', itemId: 56, qty: 1 });
   });
 
   it('过程条只认成交条：交易报价一律忽略', () => {
@@ -542,11 +551,11 @@ describe('官方日志索引兜底（classify）', () => {
 
   it('赌场下注条照记流出：注额与结算条成对才是净输赢', () => {
     const start = parseLogEntry(log('Casino blackjack start', { player_cards: '11,7', dealer_cards: 5, bet: 10000 }, 'Casino', 8350), { pointsPrice: null });
-    expect(start.event!.posts[0]).toMatchObject({ kind: 'cash', dir: 'out', amount: 10000 });
+    expect(must(start.event).posts[0]).toMatchObject({ kind: 'cash', dir: 'out', amount: 10000 });
     const bet = parseLogEntry(log('Casino craps bet', { roll: '3,3', bets: [{ dontPass_13: 10000 }] }, 'Casino', 8330), { pointsPrice: null });
-    expect(bet.event!.posts[0]).toMatchObject({ kind: 'cash', dir: 'out', amount: 10000 });
+    expect(must(bet.event).posts[0]).toMatchObject({ kind: 'cash', dir: 'out', amount: 10000 });
     const win = parseLogEntry(log('Casino craps win', { roll: '6,1', winnings: [{ dontPass_13: 20000 }] }, 'Casino', 8331), { pointsPrice: null });
-    expect(win.event!.posts[0]).toMatchObject({ kind: 'cash', dir: 'in', amount: 20000 });
+    expect(must(win.event).posts[0]).toMatchObject({ kind: 'cash', dir: 'in', amount: 20000 });
   });
 
   it('纯状态变更（官方归为物品但不分方向）：装备 / 卸下不算流动', () => {
@@ -557,7 +566,7 @@ describe('官方日志索引兜底（classify）', () => {
   it('银行存取是自有资金换位置，按内部往来记', () => {
     const r = parseLogEntry(log('Bank invest', { amount: 2000000000, worth: 2356200000 }, 'Bank', 5450), { pointsPrice: null });
     expect(r.event).toMatchObject({ internal: true, cashCategory: 'internal' });
-    expect(r.event!.posts[0]).toMatchObject({ dir: 'out', amount: 2000000000 });
+    expect(must(r.event).posts[0]).toMatchObject({ dir: 'out', amount: 2000000000 });
   });
 
   it('官方索引不认识、也没有金额的条目仍然进未识别池', () => {
@@ -605,7 +614,7 @@ describe('并发补抓（切区间不再交替请求 / 覆盖表不互相吞）'
     // 取消 / 撞页数上限 → 只认「从最早一条往前」到 gap.to，更老的那半段必须留成缺口
     const partial = fetchedSegment(gap, { entries: [{ timestamp: 1600 }, { timestamp: 1900 }], exhausted: false });
     expect(partial).toMatchObject({ from: 1599, to: 2000 });
-    expect(coverageGaps(normalizeCoverage([partial!]), gap)).toEqual([{ from: 1000, to: 1598 }]);
+    expect(coverageGaps(normalizeCoverage([must(partial)]), gap)).toEqual([{ from: 1000, to: 1598 }]);
     // 一条都没拿到 → 什么都不记
     expect(fetchedSegment(gap, { entries: [], exhausted: false })).toBeNull();
   });
@@ -614,22 +623,22 @@ describe('并发补抓（切区间不再交替请求 / 覆盖表不互相吞）'
 describe('包裹链路（Parcels，官方 logtypes 4000/4001/4002 实测 payload）', () => {
   it('装配包裹：内容物装箱（出，标「装箱」不是消耗），开箱那条再记回来', () => {
     const r = parseLogEntry(log('Parcel create', { parcel_id: 21274511592, items: [{ id: 1228, uid: 0, qty: 1 }] }, 'Parcels', 4000), { pointsPrice: null });
-    const out = r.event!.posts.filter((p) => p.kind === 'item');
+    const out = must(r.event).posts.filter((p) => p.kind === 'item');
     expect(out).toHaveLength(1);
     expect(out[0]).toMatchObject({ dir: 'out', itemId: 1228, qty: 1, reason: 'hold' });
-    expect(r.event!.posts.some((p) => p.kind === 'cash')).toBe(false);
+    expect(must(r.event).posts.some((p) => p.kind === 'cash')).toBe(false);
   });
 
   it('换包装：只消耗一张包装纸（wrapping_paper），包裹与内容物都还在', () => {
     const r = parseLogEntry(log('Parcel wrap', { parcel_id: 21274511592, wrapping_paper: 379, parcel_type: 376 }, 'Parcels', 4002), { pointsPrice: null });
-    expect(r.event!.posts).toEqual([
+    expect(must(r.event).posts).toEqual([
       { kind: 'item', dir: 'out', amount: 0, itemId: 379, qty: 1, reason: 'consume' },
     ]);
   });
 
   it('打开包裹：内容物取回（入，标「开箱取回」）', () => {
     const r = parseLogEntry(log('Parcel open', { parcel_id: 9248198887, parcel_type: 374, items: [{ id: 412, uid: null, qty: 1 }] }, 'Parcels', 4001), { pointsPrice: null });
-    const inn = r.event!.posts.filter((p) => p.kind === 'item');
+    const inn = must(r.event).posts.filter((p) => p.kind === 'item');
     expect(inn).toHaveLength(1);
     expect(inn[0]).toMatchObject({ dir: 'in', itemId: 412, qty: 1, reason: 'hold' });
   });
@@ -637,7 +646,7 @@ describe('包裹链路（Parcels，官方 logtypes 4000/4001/4002 实测 payload
   it('装箱 → 开箱整轮净额为 0（同一物品进出各一次）', () => {
     const a = parseLogEntry(log('Parcel create', { parcel_id: 1, items: [{ id: 1228, uid: 0, qty: 2 }] }, 'Parcels', 4000), { pointsPrice: null });
     const b = parseLogEntry(log('Parcel open', { parcel_id: 1, parcel_type: 374, items: [{ id: 1228, uid: null, qty: 2 }] }, 'Parcels', 4001), { pointsPrice: null });
-    const net = (r: typeof a) => r.event!.posts
+    const net = (r: typeof a) => must(r.event).posts
       .filter((p) => p.kind === 'item')
       .reduce((s, p) => s + (p.dir === 'in' ? (p.qty ?? 0) : -(p.qty ?? 0)), 0);
     expect(net(a) + net(b)).toBe(0);
@@ -653,14 +662,14 @@ describe('包裹链路（Parcels，官方 logtypes 4000/4001/4002 实测 payload
 describe('普查新发现的四类（400 天全量里剩下的 4 个未识别）', () => {
   it('复活节捡蛋：白捡的蛋算物品流入', () => {
     const r = parseLogEntry(log('Easter egg hunt pickup egg', { egg: 475 }, 'Easter egg hunt', 8980), { pointsPrice: null });
-    expect(r.event!.posts).toEqual([{ kind: 'item', dir: 'in', amount: 0, itemId: 475, qty: 1, reason: 'gift' }]);
+    expect(must(r.event).posts).toEqual([{ kind: 'item', dir: 'in', amount: 0, itemId: 475, qty: 1, reason: 'gift' }]);
   });
 
   it('赛车上场 / 退赛成对：车暂存 + 回补，净额 0', () => {
     const a = parseLogEntry(log('Racing enlist car', { car: 511 }, 'Racing', 8700), { pointsPrice: null });
     const b = parseLogEntry(log('Racing unenlist car', { car: 511 }, 'Racing', 8701), { pointsPrice: null });
-    expect(a.event!.posts[0]).toMatchObject({ dir: 'out', itemId: 511, reason: 'hold' });
-    expect(b.event!.posts[0]).toMatchObject({ dir: 'in', itemId: 511, reason: 'hold' });
+    expect(must(a.event).posts[0]).toMatchObject({ dir: 'out', itemId: 511, reason: 'hold' });
+    expect(must(b.event).posts[0]).toMatchObject({ dir: 'in', itemId: 511, reason: 'hold' });
   });
 
   it('改车名 / 拆升级是状态变更，不记账（官方把 rename car 也归进 itemsIn，不能照抄）', () => {
@@ -673,8 +682,8 @@ describe('普查新发现的四类（400 天全量里剩下的 4 个未识别）
 
   it('赌场高低：提现底池记流入，下注记流出，中间的 win/lose 是底池快照不算钱', () => {
     const cash = parseLogEntry(log('Casino high-low cash in full', { round: 1, pot: 1250 }, 'Casino', 8314), { pointsPrice: null });
-    expect(cash.event!.posts[0]).toMatchObject({ kind: 'cash', dir: 'in', amount: 1250 });
-    expect(cash.event!.cashCategory).toBe('casino_win');
+    expect(must(cash.event).posts[0]).toMatchObject({ kind: 'cash', dir: 'in', amount: 1250 });
+    expect(must(cash.event).cashCategory).toBe('casino_win');
     const win = parseLogEntry(log('Casino high-low win', { round: 1, pot: 1250, pot_increase: 250 }, 'Casino', 8313), { pointsPrice: null });
     expect(win.event).toBeNull();
     expect(win.ignored).toBe(true);
@@ -682,15 +691,15 @@ describe('普查新发现的四类（400 天全量里剩下的 4 个未识别）
 
   it('借贷本金：还款记内部往来（不计支出），金额取 returned', () => {
     const r = parseLogEntry(log('Loan decrease', { returned: 258500, loan_balance: 0 }, 'Loan', 6201), { pointsPrice: null });
-    expect(r.event!.posts[0]).toMatchObject({ kind: 'cash', dir: 'out', amount: 258500 });
-    expect(r.event!.internal).toBe(true);
-    expect(r.event!.cashCategory).toBe('internal');
+    expect(must(r.event).posts[0]).toMatchObject({ kind: 'cash', dir: 'out', amount: 258500 });
+    expect(must(r.event).internal).toBe(true);
+    expect(must(r.event).cashCategory).toBe('internal');
   });
 
   it('贷款利息金额取 fee_paid（旧规则读 cost/money 一直是 0）', () => {
     const r = parseLogEntry(log('Loan fees pay', { fee_paid: 6463, fee_balance: 0 }, 'Loan', 6204), { pointsPrice: null });
-    expect(r.event!.posts[0]).toMatchObject({ kind: 'cash', dir: 'out', amount: 6463 });
-    expect(r.event!.missingAmount).toBeFalsy();
+    expect(must(r.event).posts[0]).toMatchObject({ kind: 'cash', dir: 'out', amount: 6463 });
+    expect(must(r.event).missingAmount).toBeFalsy();
   });
 });
 
@@ -734,52 +743,138 @@ describe('帮派资金 / 帮派收益（Faction money，实测 400 天 394 条�
   it('别人替我从金库提出属于我的钱：内部转移，不进收支', () => {
     const r = parseLogEntry(log('Faction give money receive', { sender: 2807246, faction: 9356, money_given: 14300000 }, 'Faction', 6736), { pointsPrice: null });
     expect(r.event).toMatchObject({ ruleId: 'faction-give-money', cashCategory: 'internal', internal: true, note: '帮派资金' });
-    expect(r.event!.posts).toEqual([{ kind: 'cash', dir: 'in', amount: 14300000 }]);
+    expect(must(r.event).posts).toEqual([{ kind: 'cash', dir: 'in', amount: 14300000 }]);
   });
 
   it('名下帮派资金余额上涨＝rw / oc 收益，进收支', () => {
     const r = parseLogEntry(log('Faction money balance change receive', { user: 3871292, faction: 9356, balance_before: -2918406672, balance_after: -2797794098 }, 'Faction', 6738), { pointsPrice: null });
     expect(r.event).toMatchObject({ ruleId: 'faction-balance', cashCategory: 'faction_profit' });
-    expect(r.event!.internal).toBeFalsy();
-    expect(r.event!.posts).toEqual([{ kind: 'cash', dir: 'in', amount: 120612574 }]);
+    expect(must(r.event).internal).toBeFalsy();
+    expect(must(r.event).posts).toEqual([{ kind: 'cash', dir: 'in', amount: 120612574 }]);
   });
 
   it('余额被扣回时方向跟着增减走', () => {
     const r = parseLogEntry(log('Faction money balance change receive', { user: 3871292, faction: 9356, balance_before: 267000, balance_after: 0 }, 'Faction', 6738), { pointsPrice: null });
-    expect(r.event!.posts).toEqual([{ kind: 'cash', dir: 'out', amount: 267000 }]);
+    expect(must(r.event).posts).toEqual([{ kind: 'cash', dir: 'out', amount: 267000 }]);
+  });
+
+  it('data.user 是别人的 id 也照记：这条改的是我帮派账户里的存储', () => {
+    // 实测 220 天 43 笔，user 是 3871292 / 2805659 / 2848822（帮派成员），但余额是我名下那本账
+    const r = parseLogEntry(log('Faction money balance change receive', { user: 3871292, faction: 9356, balance_before: -2918406672, balance_after: -2797794098 }, 'Faction', 6738), { pointsPrice: null });
+    expect(must(r.event).posts).toEqual([{ kind: 'cash', dir: 'in', amount: 120612574 }]);
   });
 
   it('两件事必须落在不同科目上（曾经取回记成收入、收益记成内部）', () => {
     const give = parseLogEntry(log('Faction give money receive', { sender: 1, faction: 9356, money_given: 1 }, 'Faction', 6736), { pointsPrice: null });
     const bal = parseLogEntry(log('Faction money balance change receive', { user: 1, faction: 9356, balance_before: 0, balance_after: 1 }, 'Faction', 6738), { pointsPrice: null });
-    expect(give.event!.cashCategory).toBe('internal');
-    expect(bal.event!.cashCategory).toBe('faction_profit');
-    expect(give.event!.internal).toBe(true);
-    expect(bal.event!.internal).toBeFalsy();
+    expect(must(give.event).cashCategory).toBe('internal');
+    expect(must(bal.event).cashCategory).toBe('faction_profit');
+    expect(must(give.event).internal).toBe(true);
+    expect(must(bal.event).internal).toBeFalsy();
+  });
+});
+
+describe('悬赏（Bounties 家族：只有领取和挂出动钱）', () => {
+  it('我领了别人的悬赏：钱进钱包', () => {
+    const r = parseLogEntry(log('Bounty claim', { lister: 4491838, anonymous: 0, target: 284143, bounty_reward: 300000 }, 'Bounties', 6710), { pointsPrice: null });
+    expect(r.event).toMatchObject({ ruleId: 'bounty-claim', cashCategory: 'bounty' });
+    expect(must(r.event).posts).toEqual([{ kind: 'cash', dir: 'in', amount: 300000 }]);
+  });
+
+  it('我挂出赏金：钱出钱包（含手续费）', () => {
+    const r = parseLogEntry(log('Bounty place', { target: 3169669, quantity: 1, bounty_reward: 300000, cost: 450000 }, 'Bounties', 6700), { pointsPrice: null });
+    expect(must(r.event).posts).toEqual([{ kind: 'cash', dir: 'out', amount: 450000 }]);
+  });
+
+  it('别人领走我挂的赏金：只是通知，不动钱', () => {
+    // 官方索引 6711 是 0 位；我出的 450k 已经在 Bounty place 记过，再记一次就凭空多 300k 收入
+    const r = parseLogEntry(log('Bounty claim lister', { claimer: 2080088, anonymous: 0, target: 3169669, bounty_reward: 300000 }, 'Bounties', 6711), { pointsPrice: null });
+    expect(r.event).toBeNull();
+    expect(r.ignored).toBe(true);
+  });
+
+  it('挂在我身上的赏金被领走 / 别人挂我：都不动钱', () => {
+    for (const [title, id, data] of [
+      ['Bounty claim target', 6712, { claimer: 0, anonymous: 1, lister: 0, bounty_reward: 300000 }],
+      ['Bounty place receive', 6701, { user: 0, anonymous: true, quantity: 1, bounty_reward: 300000 }],
+    ] as const) {
+      const r = parseLogEntry(log(title, data, 'Bounties', id), { pointsPrice: null });
+      expect(r.event).toBeNull();
+      expect(r.ignored).toBe(true);
+    }
+  });
+
+  it('四个方向只在账本里留两条：领取进、挂出出', () => {
+    const entries = [
+      log('Bounty claim', { lister: 1, bounty_reward: 100000 }, 'Bounties', 6710),
+      log('Bounty claim lister', { claimer: 2, bounty_reward: 100000 }, 'Bounties', 6711),
+      log('Bounty place', { target: 3, bounty_reward: 100000, cost: 150000 }, 'Bounties', 6700),
+      log('Bounty place receive', { user: 0, bounty_reward: 100000 }, 'Bounties', 6701),
+    ];
+    const r = buildReport({ entries, quotes: new Map(), pointsPrice: null, from: 0, to: 10 ** 12 });
+    expect(r.cashIn).toBe(100000);
+    expect(r.cashOut).toBe(150000);
+  });
+});
+
+describe('彩票奖金走支票（Checks 兑现条）', () => {
+  it('兑现支票才进收入，科目是「支票兑现」而不是「银行利息」', () => {
+    // 官方 /torn/logcategories 把 Cashiers check withdraw 归到 Bank + Money incoming，
+    // 旧兜底会按类别落到「银行利息」，实际这是彩票奖金变现
+    const r = parseLogEntry(log('Cashiers check withdraw', { amount: 9_819_190_000 }, 'Checks', 5460), { pointsPrice: null });
+    expect(r.event).toMatchObject({ ruleId: 'catalog', cashCategory: 'check_cash' });
+    expect(must(r.event).posts).toEqual([{ kind: 'cash', dir: 'in', amount: 9_819_190_000 }]);
+  });
+
+  it('中奖条本身不动钱包：官方 0 位，忽略', () => {
+    // 8341 Casino lottery win：data 里的 cost 是奖金总额，但钱进的是支票不是钱包，
+    // 记了它、再记兑现条就是双份
+    const r = parseLogEntry(log('Casino lottery win', { lottery: 'Lucky Shot', cost: 9_819_190_000 }, 'Casino', 8341), { pointsPrice: null });
+    expect(r.event).toBeNull();
+    expect(r.ignored).toBe(true);
+  });
+});
+
+describe('明细字段里的 HTML 实体（官方把中文编码成 &#NNNN;）', () => {
+  it('留言里的中文还原成字，不再显示 &#26222;&#29031;', () => {
+    const e = log('Money receive', { sender: 3982794, anonymous: 0, money: 7_140_000, message: '&#26222;&#29031; form paomian' }, 'Money sending', 4810);
+    const r = parseLogEntry(e, { pointsPrice: null });
+    expect(must(r.event).cashCategory).toBe('transfer_in');
+    const raw = summarizeData(must(e.data));
+    expect(raw).toContain('普照 form paomian');
+    expect(raw).not.toContain('&#');
+  });
+
+  it('十六进制实体与常见命名实体一起还原，标签照旧剥掉', () => {
+    expect(summarizeData({ message: '&#x666E;&#x7167; &amp; &lt;b&gt;ok&lt;/b&gt;' })).toBe('留言 普照 & <b>ok</b>');
+  });
+
+  it('日志里的攻击链接只留文字，不留 <a href>', () => {
+    expect(summarizeData({ reason: '[<a href = "/page.php">view</a>]' })).toBe('reason [ view ]');
   });
 });
 
 describe('玩家交易（Trades 成交条，实测 payload）', () => {
   it('收钱那条记「玩家交易收款」', () => {
     const r = parseLogEntry(log('Trade money incoming', { user: 2893264, parsed_trade_id: 13901995, money: 92261974 }, 'Trades', 4441), { pointsPrice: null });
-    expect(r.event!.posts).toEqual([{ kind: 'cash', dir: 'in', amount: 92261974 }]);
-    expect(r.event!.cashCategory).toBe('trade_sell');
+    expect(must(r.event).posts).toEqual([{ kind: 'cash', dir: 'in', amount: 92261974 }]);
+    expect(must(r.event).cashCategory).toBe('trade_sell');
   });
 
   it('付钱那条记「玩家交易付款」', () => {
     const r = parseLogEntry(log('Trade money outgoing', { user: 4001525, parsed_trade_id: 13960721, money: 45112500 }, 'Trades', 4440), { pointsPrice: null });
-    expect(r.event!.posts[0]).toMatchObject({ kind: 'cash', dir: 'out', amount: 45112500 });
-    expect(r.event!.cashCategory).toBe('trade_buy');
+    expect(must(r.event).posts[0]).toMatchObject({ kind: 'cash', dir: 'out', amount: 45112500 });
+    expect(must(r.event).cashCategory).toBe('trade_buy');
   });
 
   it('出货算卖出（资产转出），不是消耗', () => {
     const r = parseLogEntry(log('Trade items outgoing', { user: 2893264, parsed_trade_id: 13901995, items: [{ id: 271, uid: null, qty: 590 }, { id: 273, uid: null, qty: 29 }] }, 'Trades', 4445), { pointsPrice: null });
-    expect(r.event!.posts.map((p) => [p.itemId, p.qty, p.reason])).toEqual([[271, 590, 'sale'], [273, 29, 'sale']]);
+    expect(must(r.event).posts.map((p) => [p.itemId, p.qty, p.reason])).toEqual([[271, 590, 'sale'], [273, 29, 'sale']]);
   });
 
   it('进货记物品流入', () => {
     const r = parseLogEntry(log('Trade items incoming', { user: 3839044, parsed_trade_id: 11729528, items: [{ id: 511, uid: 0, qty: 1 }] }, 'Trades', 4446), { pointsPrice: null });
-    expect(r.event!.posts[0]).toMatchObject({ kind: 'item', dir: 'in', itemId: 511, qty: 1 });
+    expect(must(r.event).posts[0]).toMatchObject({ kind: 'item', dir: 'in', itemId: 511, qty: 1 });
   });
 
   it('过程条仍然忽略：报价变更 / 交易完成 / 对方改单', () => {

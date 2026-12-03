@@ -38,9 +38,9 @@ export interface AllocRow {
 export function calibrateRow(r: AllocRow | null | undefined, posMap: Record<string, PositionDef> | null): Calib {
   const cur = posMap?.[r?.position ?? ''];
   const official = Number(r?.comp?.working_stats);
-  if (!cur || !Number.isFinite(official) || official <= 0) return { mult: 1, delta: 0 };
-  const base = wsPredict(r!.stats, cur, 1) ?? 0;
-  const boosted = wsPredict(r!.stats, cur, CONFIG.BUS2110_MULT) ?? 0;
+  if (!r || !cur || !Number.isFinite(official) || official <= 0) return { mult: 1, delta: 0 };
+  const base = wsPredict(r.stats, cur, 1) ?? 0;
+  const boosted = wsPredict(r.stats, cur, CONFIG.BUS2110_MULT) ?? 0;
   const useBoost = Math.abs(official - boosted) < Math.abs(official - base);   // 并列取裸口径（保守）
   return { mult: useBoost ? CONFIG.BUS2110_MULT : 1, delta: official - (useBoost ? boosted : base) };
 }
@@ -218,7 +218,8 @@ export function planAllocation({ rows, posMap, staffing, hardPositions = [] }: {
 
   // 逐人口径校准（free 行各算一次）；predOf = 校准后官方口径属性分量预测
   const calibById = new Map(free.map((r) => [r.id, calibrateRow(r, posMap)]));
-  const predOf = (r: AllocRow, posName: string) => calibratedPred(r.stats, posMap[posName], calibById.get(r.id)!) ?? 0;
+  const predOf = (r: AllocRow, posName: string) =>
+    calibratedPred(r.stats, posMap[posName], calibById.get(r.id) ?? { mult: 1, delta: 0 }) ?? 0;
 
   // 建议执行后的岗位人数（未推荐方案时 = 现状；含编制目标中的空坑键，避免 undefined++ → NaN）
   const planCount: Record<string, number> = { ...currentCount };
@@ -232,8 +233,9 @@ export function planAllocation({ rows, posMap, staffing, hardPositions = [] }: {
       : predOf(r, s.posName) - (s.posName === r.position ? 0 : 1e-6)));
     const { assign } = hungarianMax(value);
     const plan = free.map((r, i) => {
-      const to = (assign[i] >= 0 && slots[assign[i]].posName) ? slots[assign[i]].posName! : r.position;
-      return { r, to };
+      const idx = assign[i];
+      const slotPos = idx >= 0 ? slots[idx]?.posName ?? null : null;
+      return { r, to: slotPos ?? r.position };
     });
 
     // 编制结构是固定政策（用户确认的实测模板），算法无权否决——始终输出最优指派。

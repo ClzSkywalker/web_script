@@ -2,7 +2,7 @@
 // 数据形状取自 2026-12-02 实测样本（docs/监视/需求文档.md §10）
 import { describe, expect, it } from 'vitest';
 import {
-  DEFAULT_RULES, cloneRules, detailOfRules, eventText, hasAnyRule, hitsOf, migrateRules, parseBazaar,
+  DEFAULT_RULES, batchText, cloneRules, detailOfRules, eventText, hasAnyRule, hitsOf, migrateRules, parseBazaar,
   parseBounties, parseProfile, parseTravel, perTickBudget, planRate, statesOf, summaryOfRules, transitionsOf,
   watchesDim, type WatchRules, type WatchSnapshot,
 } from '../lib/watch';
@@ -255,6 +255,12 @@ describe('文案', () => {
     expect(summaryOfRules(r)).toBe('悬赏 · 状态');
     expect(detailOfRules(r)).toBe('悬赏（有悬赏） · 状态（住院/OK（可行动））');
     expect(summaryOfRules(DEFAULT_RULES)).toBe('未选监视项');
+  });
+
+  it('批量通知正文带分隔符与总数（曾拼成「A、B、C5 条变化」）', () => {
+    expect(batchText(['Kresk', 'Beru'], 2)).toBe('Kresk、Beru 等 2 条变化');
+    expect(batchText(['A', 'B', 'C', 'D'], 7)).toBe('A、B、C 等 7 条变化');
+    expect(batchText(['Kresk'], 1)).toBe('Kresk 有变化');
   });
 
   it('通知文案按状态值给', () => {

@@ -32,6 +32,7 @@ export const CACHE_POLICIES = {
   /** 挖人 · 他司员工名单（7d 持久化；人级事实走 headhunt_player 表，不进 cache） */
   'headhunt:employees': { ttl: 7 * DAY, persist: true, maxStale: 30 * DAY } satisfies CachePolicy<unknown>,
 
-  /** 训练规划 · 当前健身房与 perks（24h 内存） */
-  'training:gymPerks': { ttl: DAY } satisfies CachePolicy<unknown>,
+  /** 训练规划 · perks 增益文案（24h 内存；帮派/教育/公司特技变化很慢）
+   *  ⚠ 当前健身房 id 不进缓存：换馆当天就要跟着变（见 fetchGymPerkInfo，2026-12-03 修） */
+  'training:perks': { ttl: DAY } satisfies CachePolicy<unknown>,
 } as const;

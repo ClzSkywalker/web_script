@@ -60,7 +60,7 @@ const validPts = computed(() =>
 const hasSpark = computed(() => validPts.value.length >= 2);
 
 const domain = computed(() => {
-  const vals = validPts.value.map((p) => p.profit!);
+  const vals = validPts.value.map((p) => p.profit ?? 0);
   const min = Math.min(0, ...vals), max = Math.max(0, ...vals);
   return { min, max, span: max - min || 1 };
 });
@@ -78,7 +78,7 @@ const sparkPath = computed(() => {
   return d;
 });
 const sparkDots = computed(() =>
-  validPts.value.map((p) => ({ date: p.date, profit: p.profit, x: xAt(p.i), y: yAt(p.profit!) })));
+  validPts.value.map((p) => ({ date: p.date, profit: p.profit, x: xAt(p.i), y: yAt(p.profit ?? 0) })));
 const zeroY = computed(() => (domain.value.min < 0 && domain.value.max > 0 ? yAt(0) : null));
 const sparkColor = computed(() => (props.week.profit < 0 ? '#ef4444' : '#4ade80'));
 </script>

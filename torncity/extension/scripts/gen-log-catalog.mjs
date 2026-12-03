@@ -1,5 +1,5 @@
 // 经济收益模块 · 生成官方日志类型索引表（开发期运行，产物提交进仓库）
-// 用法：node scripts/gen-log-catalog.mjs            → 联网抓取后重写 lib/economy/logCatalog.ts
+// 用法：node scripts/gen-log-catalog.mjs            → 联网抓取后重写 public/data/logCatalog.json
 //      node scripts/gen-log-catalog.mjs --cache=路径 → 用已下载的 {id,title,types[]}[] JSON 生成（离线）
 // 依据：官方 /torn/logcategories（229 个索引类别）+ /torn/{id}/logtypes（1174 个唯一日志类型）。
 // 索引里的方向桶就是官方给的「这条日志会不会动钱 / 动物品 / 往哪流」判定，代码只按位用，不再自己猜。
@@ -8,7 +8,7 @@ import path from 'node:path';
 
 const KEY = process.env.TORN_API_KEY;
 const ROOT = path.resolve(import.meta.dirname, '..');
-const OUT = path.join(ROOT, 'lib/economy/logCatalog.ts');
+const OUT = path.join(ROOT, 'public/data/logCatalog.json');
 
 const FLAGS = [
   ['moneyIn', 1, ['Money incoming', 'Money sending']],
@@ -76,41 +76,17 @@ for (let i = 0; i < ids.length; i += 6) {
   lines.push('  ' + ids.slice(i, i + 6).map((id) => `${id}:${idFlags.get(id)}`).join(', ') + ',');
 }
 
-const body = `// 生成文件 —— 勿手改。来源：官方 /torn/logcategories + /torn/{id}/logtypes。
-// 重新生成：TORN_API_KEY=xxx node scripts/gen-log-catalog.mjs
-//
-// 位标记：1 现金流入  2 现金流出  4 物品流入  8 物品流出  16 物品消耗  32 纯状态（官方归类为物品但不分方向）
-// 官方索引类别 ${catalog.length} 个、日志类型 ${idTitle.size} 种，其中涉及价值的 ${ids.length} 种进了表。
-// 没进表的类型 = 官方索引自己都没归到钱 / 物品桶，本模块按「无价值流动」忽略。
-// 0 位标记同样忽略、且**不**按 data 里的数值字段反推——400 天普查实测：Bail receive 的 cost 是保人
-// 替你付的钱、Halloween basket upgrade 的 cost 是糖果、Casino high-low win 的 pot 是底池快照。
-export const LOG_CATALOG = {
-  generatedAt: '${new Date().toISOString().slice(0, 10)}',
-  categories: ${catalog.length},
-  types: ${idTitle.size},
-  valuedTypes: ${ids.length},
-} as const;
-
-/** 位标记（与表内数字对应） */
-export const LOG_FLAG = {
-  moneyIn: 1,
-  moneyOut: 2,
-  itemsIn: 4,
-  itemsOut: 8,
-  use: 16,
-  state: 32,
-} as const;
-
-/** 日志类型 id → 位标记 */
-export const LOG_TYPE_FLAGS: Record<number, number> = {
-${lines.join('\n')}
+// 输出 JSON（审核 R3）：日志索引表只在「规则表没命中、要按官方索引兜底」时才用得到，
+// 42 KB 的 TS 字面量不该跟着 classify.ts 一起进首屏 chunk。与 public/data/catalog/*.json 同一套做法，
+// 运行时由 lib/economy/logCatalogLoader.ts 懒加载一次、常驻内存；结构见 lib/economy/logCatalog.ts。
+const doc = {
+  generatedAt: new Date().toISOString().slice(0, 10),
+  categories: catalog.length,
+  types: idTitle.size,
+  valuedTypes: ids.length,
+  typeFlags: Object.fromEntries(ids.map((id) => [id, idFlags.get(id)])),
+  titleFlags: Object.fromEntries(titleFlags),
 };
 
-/** 标题 → 位标记（兼容早期只存标题、没存类型 id 的老缓存；0 = 官方判定无价值流动） */
-export const LOG_TITLE_FLAGS: Record<string, number> = {
-${titleFlags.map(([t, f]) => `  ${JSON.stringify(t)}: ${f},`).join('\n')}
-};
-`;
-
-fs.writeFileSync(OUT, body);
-console.log(`写出 ${OUT}：类别 ${catalog.length}、类型 ${idTitle.size}、入表 ${ids.length}`);
+fs.writeFileSync(OUT, JSON.stringify(doc) + '\n');
+console.log(`写出 ${OUT}：类别 ${doc.categories}、类型 ${doc.types}、入表 ${doc.valuedTypes}`);

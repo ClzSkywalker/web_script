@@ -93,13 +93,16 @@ export interface Shard { shardKey: string; meta: ShardMeta; rows: BackupRow[]; }
 
 /** 按域声明分片：dateKey 有 → 按年分组（无日期键的行防御性丢弃）；无 → 单 all 分片 */
 export function partitionDomain(domain: BackupDomainMeta, rows: BackupRow[]): Shard[] {
-  const kept = domain.keepRow ? rows.filter((r) => domain.keepRow!(r)) : rows;
-  if (!domain.dateKey) {
+  // 先落到局部常量：TS 不会把 `domain.keepRow` 的窄化带进闭包，写成 `!` 只是把风险挪到运行时
+  const keep = domain.keepRow;
+  const kept = keep ? rows.filter((r) => keep(r)) : rows;
+  const dateKey = domain.dateKey;
+  if (!dateKey) {
     return [{ shardKey: 'all', meta: { type: 'all', count: kept.length }, rows: kept }];
   }
   const byYear = new Map<string, BackupRow[]>();
   for (const r of kept) {
-    const date = domain.dateKey(r);
+    const date = dateKey(r);
     if (!date) continue;
     const y = date.slice(0, 4);
     const arr = byYear.get(y);
@@ -109,7 +112,7 @@ export function partitionDomain(domain: BackupDomainMeta, rows: BackupRow[]): Sh
     .sort((a, b) => (a[0] < b[0] ? -1 : 1))
     .map(([year, rs]) => ({
       shardKey: year,
-      meta: { type: 'year', year: Number(year), from: minDate(rs, domain.dateKey!), to: maxDate(rs, domain.dateKey!), count: rs.length },
+      meta: { type: 'year', year: Number(year), from: minDate(rs, dateKey), to: maxDate(rs, dateKey), count: rs.length },
       rows: rs,
     }));
 }
@@ -184,7 +187,7 @@ export function roundStamp(d = new Date()): string {
 
 export interface ExportDomainInput { domain: BackupDomainMeta; rows: BackupRow[]; }
 
-function makePlan(domain: BackupDomainMeta, shard: Shard, filename: string, appVersion: string, now: number): ShardPlan {
+export function makeShardPlan(domain: BackupDomainMeta, shard: Shard, filename: string, appVersion: string, now: number): ShardPlan {
   const json = JSON.stringify({
     format: BACKUP_FORMAT,
     containerVer: CONTAINER_VER,
@@ -198,13 +201,26 @@ function makePlan(domain: BackupDomainMeta, shard: Shard, filename: string, appV
   return { domainId: domain.id, shardKey: shard.shardKey, filename, json, watermark: { count: shard.rows.length, hash: rowsHash(shard.rows) } };
 }
 
+/** 用分页导出的「一个分片的行」直接组 Shard（不再先 partition 整表；审核 F2） */
+export function shardOf(domain: BackupDomainMeta, shardKey: string, rows: BackupRow[]): Shard {
+  const keep = domain.keepRow;
+  const kept = keep ? rows.filter((r) => keep(r)) : rows;
+  const dateKey = domain.dateKey;
+  if (!dateKey) return { shardKey: 'all', meta: { type: 'all', count: kept.length }, rows: kept };
+  return {
+    shardKey,
+    meta: { type: 'year', year: Number(shardKey.slice(0, 4)), from: minDate(kept, dateKey), to: maxDate(kept, dateKey), count: kept.length },
+    rows: kept,
+  };
+}
+
 /** 自动备份计划：水位线过滤（无变化的分片不产出计划 → 磁盘文件保持不动） */
 export function planAutoExport(inputs: ExportDomainInput[], watermarks: Watermarks, appVersion: string, now = Date.now()): ShardPlan[] {
   const plans: ShardPlan[] = [];
   for (const { domain, rows } of inputs) {
     for (const shard of partitionDomain(domain, rows)) {
       if (!shardChanged(watermarks[domain.id]?.[shard.shardKey], shard.rows)) continue;
-      plans.push(makePlan(domain, shard, autoPath(domain.id, shard.shardKey), appVersion, now));
+      plans.push(makeShardPlan(domain, shard, autoPath(domain.id, shard.shardKey), appVersion, now));
     }
   }
   return plans;
@@ -215,7 +231,7 @@ export function planManualExport(inputs: ExportDomainInput[], appVersion: string
   const plans: ShardPlan[] = [];
   for (const { domain, rows } of inputs) {
     for (const shard of partitionDomain(domain, rows)) {
-      plans.push(makePlan(domain, shard, manualPath(round, domain.id, shard.shardKey), appVersion, now));
+      plans.push(makeShardPlan(domain, shard, manualPath(round, domain.id, shard.shardKey), appVersion, now));
     }
   }
   return plans;

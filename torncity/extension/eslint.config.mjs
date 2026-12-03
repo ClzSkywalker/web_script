@@ -2,8 +2,8 @@
 // ESLint flat config（对齐 docs/common/技术设计文档.md 设计原则）：
 // - 纯函数与 IO 分离（原则 5）：PURE_LAYER_FILES「Node 可测层」禁 DOM/存储/网络，ESLint 落地而非靠自觉
 // - 合规双保险：lib/ 禁裸 fetch（必须走 API / ffscouter 客户端），与 tests/compliance.scan.test.ts URL 白名单互补
-// - MAIN 世界红线：lib/torn-site/dom.ts + openDm.ts 禁扩展 API（chrome/browser/#imports）
-//   ——openDm 链运行在 torn.com 页面世界，拉进任何 chrome.* 都会直接挂
+// - 内容脚本 DOM 层红线：lib/torn-site/dom.ts + openDm.ts 禁扩展 API（chrome/browser/#imports）
+//   ——这一层只做 DOM 读写，v0.6.31 起已不再有 MAIN 世界脚本（审核 C1）
 // - 扩展 API 必须经 #imports 显式引入（wxt.config.ts imports:false 决策），全项目禁裸全局 chrome/browser
 // - 分层边界（DDD）：域之间互不 import、域外只走 barrel、公共层/通用组件不含业务（见文件内三条 no-restricted-imports）
 // Prettier 有意不引入：现有手写风格一致，全量 format 会污染 blame；格式类 vue 规则用 flat/essential 规避。
@@ -99,7 +99,9 @@ export default tseslint.config(
       // .call()/委托调用，unbound-method 在此纯噪音 → 关
       '@typescript-eslint/unbound-method': 'off',
 
-      '@typescript-eslint/no-non-null-assertion': 'warn',  // 逐步清理（db._tx / setReactInput 等）
+      // v0.9.11（审核 R4）：249 处已清空——测试里 `x!` 换成 `must(x)`（tests/must.ts，失败时报出变量名），
+      // 业务代码改早返回 / 局部常量窄化。规则升 error，防止新代码再把「这里不该为空」写成静默断言。
+      '@typescript-eslint/no-non-null-assertion': 'error',
 
       // 扩展 API / 全局禁令（见文件头注释）
       'no-restricted-globals': ['error',
@@ -156,17 +158,6 @@ export default tseslint.config(
     },
   },
 
-  // ── MAIN 世界红线补充：torn-site 的 MAIN 世界文件不得拉进扩展侧客户端（会把 chrome.* 带进页面） ──
-  {
-    files: ['lib/torn-site/dom.ts', 'lib/torn-site/openDm.ts'],
-    rules: {
-      'no-restricted-imports': ['error', {
-        paths: [{ name: './chatClient', message: 'MAIN 世界不得 import chatClient（其依赖 #imports → chrome.*，注入页面即挂）' }],
-        patterns: [{ group: ['**/torn-site/chatClient'], message: 'MAIN 世界不得 import chatClient（其依赖 #imports → chrome.*，注入页面即挂）' }],
-      }],
-    },
-  },
-
   // ── 日志唯一出口：只有 log.ts 能碰 console ──
   {
     files: ['lib/core/log.ts'],
@@ -202,8 +193,8 @@ export default tseslint.config(
   },
   {
     // fetch 客户端白名单（重新声明禁令清单，仅去掉 fetch）
-    // catalog/loader.ts：读扩展包内 public/data/catalog/*.json（本地资源，非网络请求面，无外部 host）
-    files: ['lib/core/api.ts', 'lib/faction-war/ffscouter.ts', 'lib/catalog/loader.ts', 'lib/industry/catalog.ts'],
+    // catalog/loader.ts 与 economy/logCatalogLoader.ts：读扩展包内 public/data/*.json（本地资源，非网络请求面，无外部 host）
+    files: ['lib/core/api.ts', 'lib/faction-war/ffscouter.ts', 'lib/catalog/loader.ts', 'lib/industry/catalog.ts', 'lib/economy/logCatalogLoader.ts'],
     rules: {
       'no-restricted-globals': ['error',
         { name: 'chrome', message: GLOBAL_BANS.chrome },
@@ -212,17 +203,18 @@ export default tseslint.config(
     },
   },
 
-  // ── MAIN 世界红线（torn-site 的 DOM/React fiber 层）：禁扩展 API，DOM 是它的本职 ──
+  // ── 内容脚本 DOM 层（torn-site 的 dom/openDm）：只读 DOM + 点一次已有元素，
+  //    禁扩展 API 与网络（合规红线：Torn《SCRIPTING ABUSE》，见 docs/代码审核-2026-12-03.md C1） ──
   {
     files: ['lib/torn-site/dom.ts', 'lib/torn-site/openDm.ts'],
     rules: {
       'no-restricted-globals': ['error',
-        { name: 'chrome', message: 'MAIN 世界脚本无扩展 API：拉进 chrome.* 内容脚本即挂（torn-chat-main.content.ts 头注释）' },
-        { name: 'browser', message: 'MAIN 世界脚本无扩展 API：拉进 browser.* 内容脚本即挂（torn-chat-main.content.ts 头注释）' },
-        { name: 'fetch', message: 'MAIN 世界层零网络请求（合规红线：Torn《SCRIPTING ABUSE》）' },
+        { name: 'chrome', message: 'DOM 层不碰扩展 API：内容脚本里的 DOM 操作不需要它，拉进来就把页面世界和扩展世界搅在一起' },
+        { name: 'browser', message: 'DOM 层不碰扩展 API：内容脚本里的 DOM 操作不需要它，拉进来就把页面世界和扩展世界搅在一起' },
+        { name: 'fetch', message: 'DOM 层零网络请求（合规红线：Torn《SCRIPTING ABUSE》）' },
       ],
       'no-restricted-imports': ['error',
-        { name: '#imports', message: 'MAIN 世界层禁扩展 API（含 #imports）——与隔离世界桥只经 window.postMessage 通信' },
+        { name: '#imports', message: 'DOM 层禁扩展 API（含 #imports）——消息往来只经 lib/torn-site/protocol.ts 的 runtime 消息' },
       ],
     },
   },

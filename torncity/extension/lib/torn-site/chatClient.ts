@@ -2,9 +2,10 @@
 // 合规边界（与 Torn 玩家列表私聊按钮 v0.3.2 一致）：仅在用户手动点击后触发一次；
 // 不批量、不自动化、不自动发消息；本模块自身不构造任何网络请求（DM 服务端同步由 Torn 原生 tchat 完成）。
 // 链路：tabs.query 定位 torn.com 标签页 → tabs.sendMessage {type:'torn:openDm'} →
-//       隔离世界桥 postMessage 给 MAIN 世界脚本执行 openDm 三级降级链 → 回传 {ok, stage, message}。
+//       隔离世界内容脚本点一次该玩家已存在的聊天页签 → 回传 {ok, stage, message}。
+//       （v0.6.31 起不再有 MAIN 世界脚本与 React fiber 直调，见 lib/torn-site/openDm.ts 头注释）
 // 降级（用户预期行为，v0.5.3 统一）：无 torn.com 标签页 / 桥未注入 / 调起失败 → 都新开标签打开
-//       资料页（用户点 Start chat）；失败信息带 MAIN 世界回传的阶段诊断（缺件摘要），便于定位
+//       资料页（用户点 Start chat）；失败信息带桥回传的阶段诊断（no-chat-root / no-tab），便于定位
 //       Torn 聊天 DOM 是否改版；用户名复制在**扩展页上下文**做（torn 标签页失焦时其 clipboard 会拒绝）。
 // v0.5.4 用户决策：独立全屏页（mode=full）点私聊**不走聊天桥**——后台 torn 标签页定时器被 Chrome
 //       强节流，链路又慢又易败；直接新开资料页。仅 popup（悬浮在 torn 页面上）走聊天桥，且优先
@@ -24,9 +25,9 @@ export interface ChatResult {
 const TORN_PATTERN = ['https://www.torn.com/*'];
 
 /**
- * 设置键：原生 DM 调起（React fiber 直调 tchat 内部 openDm + 合成 input）。
- * **默认关闭**：这段交互属于 Torn《SCRIPTING ABUSE》禁止的「驱动站点交互」范畴，
- * 只保留给知情并明确开启的用户（设置页有风险说明）。关闭时「私聊」= 开资料页 + 复制用户名。
+ * 设置键：聊天页签恢复（点击已存在的 DM 页签，把聊天窗调出来）。
+ * **默认关闭**：即使用户开启，也只点一次已有元素、不读 fiber、不合成输入；关闭时
+ * 「私聊」= 开资料页 + 复制用户名（v0.6.31 按合规评审 C1 方案 A 删掉了 fiber 直调与搜索兜底）。
  */
 export const DM_BRIDGE_KEY = 'tornSite.dmBridge';
 
@@ -80,7 +81,7 @@ export async function openChatFor(xid: number, name: string): Promise<ChatResult
       return { ok: true, message: r.message || '聊天窗口已打开' };
     }
     // 桥在但调起失败（v0.5.3 按用户预期改行为）：不再只给手动指引，直接新开资料页标签——
-    // 带失败阶段诊断（缺件摘要来自 MAIN 世界），用户名复制放扩展页（文档有焦点，必成功）
+    // 带失败阶段诊断（stage 来自内容脚本），用户名复制放扩展页（文档有焦点，必成功）
     const copied = await copyName(nick);
     const detail = r?.message || STAGE_HINTS[r?.stage ?? ''] || '未知原因';
     const fb = await fallbackProfile(xid, nick, detail);

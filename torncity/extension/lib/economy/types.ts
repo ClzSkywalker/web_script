@@ -50,60 +50,180 @@ export interface LedgerPost {
   memo?: boolean;
 }
 
-/** 现金科目（用于收支表分类，与需求 §6 的 M 编号一一对应） */
+/**
+ * 现金科目：一个科目只对应一种官方日志类型，不把两类日子的钱塞进一个名字里
+ * （v0.7.40 起）。命名就是官方类型的翻译，「比官方更细」这件事只发生在口径上，不发生在名字上。
+ * 官方日志的「类别 / 类型」原文另存于 LedgerEvent.category / title，明细里并排展示。
+ */
 export type CashCategory =
-  | 'market_sell' | 'bazaar_sell' | 'stock_cash' | 'bank_interest' | 'crime' | 'mug'
-  | 'bounty' | 'mission' | 'faction_profit' | 'labor' | 'transfer_in' | 'points_sell' | 'asset_sell' | 'company_profit'
-  /** 股票买卖：钱 ↔ 证券的资产置换，金额进现金账但不进物品账 */
-  | 'stock_buy' | 'stock_sell'
-  | 'purchase' | 'fee' | 'refill' | 'loan_interest' | 'travel' | 'casino' | 'bounty_place'
-  | 'transfer_out' | 'points_buy' | 'faction_deposit' | 'other'
-  /** 官方索引兜底层新增的科目：NPC 商店买卖、赌场赢、被抢、其他收入 */
-  | 'shop_sell' | 'shop_buy' | 'casino_win' | 'mugged' | 'other_in'
-  /** 玩家交易（面对面交易成交）：收款 / 付款 */
-  | 'trade_sell' | 'trade_buy'
-  /** 内部往来：帮派资金、公司资金与个人钱包之间的转移（不计收支） */
+  // ── 收入 ──────────────────────────────────────────────
+  /** 物品市场卖出（Item market sell） */
+  | 'itemmarket_sell'
+  /** 集市卖出（Bazaar sell） */
+  | 'bazaar_sell'
+  /** 商店卖出（Item shop sell，NPC 回收） */
+  | 'shop_sell'
+  /** 海外卖出（Item abroad sell） */
+  | 'abroad_sell'
+  /** 玩家交易收款（Trade money incoming / accepted） */
+  | 'trade_sell'
+  /** 他人转账（Money receive） */
+  | 'transfer_in'
+  /** 抢钱（Attack mug receive） */
+  | 'mug'
+  /** 犯罪收益（Crime success money gain） */
+  | 'crime'
+  /** 犯罪支出（官方 Crime 类别里往流出的一侧，如雇人做案付的钱） */
+  | 'crime_cost'
+  /** 悬赏所得（Bounty claim） */
+  | 'bounty'
+  /** 任务奖励（Missions complete / Mission rewards） */
+  | 'mission'
+  /** 打工工资（Job pay） */
+  | 'job_pay'
+  /** 公司工资（Company employee pay） */
+  | 'company_pay'
+  /** 公司利润（经营数据：老板全额 / 代持分成，非日志） */
+  | 'company_profit'
+  /** 公司提取（Company director pay）：公司钱即我的钱，算内部往来 */
+  | 'company_withdraw'
+  /** 帮派收益（Faction money balance change receive / OC 奖励） */
+  | 'faction_profit'
+  /** 点数卖出（Points market sell） */
+  | 'points_sell'
+  /** 资产卖出（Property sell） */
+  | 'asset_sell'
+  /** 股票卖出（Stock sell） */
+  | 'stock_sell'
+  /** 股票分红（Stock special money / Stock special withdrawal ready） */
+  | 'stock_cash'
+  /** 银行利息（Bank） */
+  | 'bank_interest'
+  /** 离岸利息（Offshore bank interest） */
+  | 'offshore_interest'
+  /** 支票兑现（Cashiers check withdraw）：彩票奖金等以支票入账，兑现时才进钱包 */
+  | 'check_cash'
+  /** 赌场赢（赌场结算条） */
+  | 'casino_win'
+  /** 赛车奖金（Racing receive winnings） */
+  | 'racing_win'
+  /** 赛车退款（Racing receive refund） */
+  | 'racing_refund'
+  /** 旅行退款（Travel refund 类） */
+  | 'travel_in'
+  /** 手工收入（手动项：月薪 / 分成，无日志） */
+  | 'labor'
+  | 'other_in'
+  // ── 支出 ──────────────────────────────────────────────
+  /** 集市买入（Bazaar buy） */
+  | 'bazaar_buy'
+  /** 物品市场买入（Item market buy） */
+  | 'itemmarket_buy'
+  /** 商店买入（Item shop buy） */
+  | 'shop_buy'
+  /** 海外买入（Item abroad buy） */
+  | 'abroad_buy'
+  /** 弹药购买（Ammo buy） */
+  | 'ammo_buy'
+  /** 资产买入（Property 相关支出） */
+  | 'asset_buy'
+  /** 拍卖中标（Auction house item win） */
+  | 'auction_buy'
+  /** 股票买入（Stock buy） */
+  | 'stock_buy'
+  /** 点数买入（Points market buy） */
+  | 'points_buy'
+  /** 赌场（赌场下注条） */
+  | 'casino'
+  /** 赛车改装（Racing upgrade car） */
+  | 'racing'
+  /** 赛车报名费（Racing pay join fee） */
+  | 'racing_fee'
+  /** 旅行费用（Travel fee / business class ticket） */
+  | 'travel'
+  /** 学费（Education start） */
+  | 'education'
+  /** 医疗费（Hospital / Rehab） */
+  | 'hospital'
+  /** 健身房（Gym purchase） */
+  | 'gym'
+  /** 挂悬赏（Bounty place） */
+  | 'bounty_place'
+  /** 帮派资金往来（Faction deposit money 等，内部往来的日志侧） */
+  | 'faction_deposit'
+  /** 转出给他人（Money send） */
+  | 'transfer_out'
+  /** 玩家交易付款（Trade money outgoing） */
+  | 'trade_buy'
+  /** 被抢（Attack mug 被打） */
+  | 'mugged'
+  /** 手续费（Item market / Stock 交易费） */
+  | 'fee'
+  /** refill（点数，物品账口径的点数消耗） */
+  | 'refill'
+  /** 贷款利息（手动项） */
+  | 'loan_interest'
+  /** 内部转移：帮派 / 公司 / 银行之间搬钱，不计收支 */
   | 'internal'
-  /** 公司提取（director pay）：公司钱即我的钱，内部转移；金额另由经营数据确认为收入 */
-  | 'company_withdraw';
+  | 'other';
 
 export const CASH_LABEL: Record<CashCategory, { label: string; dir: FlowDir }> = {
-  market_sell: { label: '市场卖出', dir: 'in' },
-  bazaar_sell: { label: '摆摊卖出', dir: 'in' },
-  stock_cash: { label: '股票分红（现金）', dir: 'in' },
-  bank_interest: { label: '银行 / 离岸利息', dir: 'in' },
-  crime: { label: '犯罪收益', dir: 'in' },
+  itemmarket_sell: { label: '物品市场卖出', dir: 'in' },
+  bazaar_sell: { label: '集市卖出', dir: 'in' },
+  shop_sell: { label: '商店卖出', dir: 'in' },
+  abroad_sell: { label: '海外卖出', dir: 'in' },
+  trade_sell: { label: '玩家交易收款', dir: 'in' },
+  transfer_in: { label: '他人转账', dir: 'in' },
   mug: { label: '抢钱', dir: 'in' },
+  crime: { label: '犯罪收益', dir: 'in' },
   bounty: { label: '悬赏所得', dir: 'in' },
   mission: { label: '任务奖励', dir: 'in' },
+  job_pay: { label: '打工工资', dir: 'in' },
+  company_pay: { label: '公司工资', dir: 'in' },
+  company_profit: { label: '公司利润（经营数据）', dir: 'in' },
+  company_withdraw: { label: '公司提取', dir: 'in' },
   faction_profit: { label: '帮派收益', dir: 'in' },
-  labor: { label: '工资 / 公司提取', dir: 'in' },
-  transfer_in: { label: '他人转账', dir: 'in' },
   points_sell: { label: '点数卖出', dir: 'in' },
   asset_sell: { label: '资产卖出', dir: 'in' },
-  company_profit: { label: '公司利润（老板 / 分成）', dir: 'in' },
   stock_sell: { label: '股票卖出', dir: 'in' },
+  stock_cash: { label: '股票分红', dir: 'in' },
+  bank_interest: { label: '银行利息', dir: 'in' },
+  offshore_interest: { label: '离岸利息', dir: 'in' },
+  check_cash: { label: '支票兑现', dir: 'in' },
+  casino_win: { label: '赌场赢', dir: 'in' },
+  racing_win: { label: '赛车奖金', dir: 'in' },
+  racing_refund: { label: '赛车退款', dir: 'in' },
+  travel_in: { label: '旅行退款', dir: 'in' },
+  labor: { label: '手工录入收入', dir: 'in' },
+  other_in: { label: '其他收入', dir: 'in' },
+
+  bazaar_buy: { label: '集市买入', dir: 'out' },
+  itemmarket_buy: { label: '物品市场买入', dir: 'out' },
+  shop_buy: { label: '商店买入', dir: 'out' },
+  abroad_buy: { label: '海外买入', dir: 'out' },
+  ammo_buy: { label: '弹药购买', dir: 'out' },
+  asset_buy: { label: '资产买入', dir: 'out' },
+  auction_buy: { label: '拍卖中标', dir: 'out' },
   stock_buy: { label: '股票买入', dir: 'out' },
-  purchase: { label: '买入物品', dir: 'out' },
+  points_buy: { label: '点数买入', dir: 'out' },
+  casino: { label: '赌场', dir: 'out' },
+  racing: { label: '赛车改装', dir: 'out' },
+  racing_fee: { label: '赛车报名费', dir: 'out' },
+  travel: { label: '旅行费用', dir: 'out' },
+  education: { label: '学费', dir: 'out' },
+  hospital: { label: '医疗费', dir: 'out' },
+  gym: { label: '健身房', dir: 'out' },
+  bounty_place: { label: '挂悬赏', dir: 'out' },
+  faction_deposit: { label: '帮派资金往来', dir: 'out' },
+  transfer_out: { label: '转出给他人', dir: 'out' },
+  trade_buy: { label: '玩家交易付款', dir: 'out' },
+  mugged: { label: '被抢', dir: 'out' },
   fee: { label: '手续费', dir: 'out' },
+  crime_cost: { label: '犯罪支出', dir: 'out' },
   refill: { label: 'refill（点数）', dir: 'out' },
   loan_interest: { label: '贷款利息', dir: 'out' },
-  travel: { label: '旅行 / 海外', dir: 'out' },
-  casino: { label: '赌场', dir: 'out' },
-  bounty_place: { label: '挂悬赏', dir: 'out' },
-  transfer_out: { label: '转出给他人', dir: 'out' },
-  points_buy: { label: '点数买入', dir: 'out' },
-  faction_deposit: { label: '帮派资金往来', dir: 'out' },
   internal: { label: '内部转移', dir: 'out' },
-  company_withdraw: { label: '公司提取', dir: 'in' },
   other: { label: '其他', dir: 'out' },
-  shop_sell: { label: '商店卖出（NPC）', dir: 'in' },
-  trade_sell: { label: '玩家交易收款', dir: 'in' },
-  trade_buy: { label: '玩家交易付款', dir: 'out' },
-  shop_buy: { label: '商店买入（NPC / 海外）', dir: 'out' },
-  casino_win: { label: '赌场赢', dir: 'in' },
-  mugged: { label: '被抢', dir: 'out' },
-  other_in: { label: '其他收入', dir: 'in' },
 };
 
 /** 落库的账本事件（一条日志 → 若干分录） */
@@ -148,23 +268,40 @@ export interface EconSnapshot {
   personalstats?: Record<string, unknown>;
 }
 
-/** 手动科目（贷款利息、工资、分成） */
+/** 手动科目：现在只手工录贷款利息（工资走日志、代持分成走经营数据的比例配置）。
+ *  salary / share 是 v0.9.4 之前能建、现在只读的旧科目，留着是为了老数据照原样展示与删除。 */
 export interface ManualEntry {
   id: string;
   type: 'loan' | 'salary' | 'share';
   label: string;
-  /** 贷款：本金；工资/分成：月额或比例 */
+  /** 贷款：本金 */
   principal?: number;
-  /** 月利率（贷款）或分成比例（0~1，代持） */
+  /** 月利率（贷款） */
   rate?: number;
   startDate?: string;           // YYYY-MM-DD
   endDate?: string;
-  monthlyAmount?: number;       // 工资 / 固定分成
+  monthlyAmount?: number;       // 旧科目（salary / share）的月额，只读
   note?: string;
+}
+
+/**
+ * 经常性覆盖的人工覆盖项（改了哪项就记哪项，原值仍按日志 / API 算，随时能回滚）。
+ * 口径见 docs/经济收益/经常性覆盖-方案.md。
+ */
+export interface RecurringOverrides {
+  xanaxPerDay?: number;
+  xanaxPrice?: number;
+  refillPrice?: number;
+  /** 合租分摊比例 0–1（默认按 used_by 人数平分） */
+  rentShare?: number;
+  /** 关掉的项 id */
+  off?: string[];
 }
 
 /** 模块配置（settings 单行） */
 export interface EconConfig {
+  /** 经常性覆盖的人工覆盖项（用量 / 单价 / 分摊 / 开关） */
+  recurring?: RecurringOverrides;
   /** 点数单价（refill 折算用；为空则实时取点数市场价） */
   pointsPrice?: number | null;
   /** 赌场是否计入收支（默认计入：实测是主要支出之一）；关掉则下注与赢回一起不进账 */

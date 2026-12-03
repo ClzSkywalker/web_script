@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+defaults:
+  run:
+    working-directory: torncity/extension
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: torncity/extension/package-lock.json
+
+      - run: npm ci
+      # 三道门禁与 AGENTS.md 的验证口径一致：类型 → 静态规则 → 测试
+      - run: npm run compile
+      - run: npm run lint
+      - run: npm test

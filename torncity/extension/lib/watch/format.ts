@@ -52,6 +52,12 @@ export function eventText(e: WatchEvent, name: string): string {
   }
 }
 
+/** 批量通知正文：只列前 3 个名字，再补总数（此前少一个分隔符，拼成「A、B、C5 条变化」） */
+export function batchText(names: string[], count: number): string {
+  const head = names.slice(0, 3).join('、');
+  return count > 1 ? `${head} 等 ${count} 条变化` : `${head} 有变化`;
+}
+
 /** 数据时点副标题：悬赏/摆摊都是服务端快照，必须标出来（需求「诚实性」原则） */
 export function eventSourceNote(e: WatchEvent): string | null {
   const ts = Number((e.data ?? {}).ts ?? 0);

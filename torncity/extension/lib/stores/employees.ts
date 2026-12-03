@@ -136,12 +136,12 @@ export const useEmployeesStore = defineStore('employees', () => {
         ? { date: yesterday.date, ...diffEmployees(data.value.employees, yRows) }
         : null;
       yEmp.value = yRows ? new Map(yRows.map((y) => [Number(y.id), y])) : null;
-      log.info(`昨日快照：${diff.value ? yesterday!.date : '无（今日首次积累）'}`);
+      log.info(`昨日快照：${diff.value ? yesterday?.date ?? '—' : '无（今日首次积累）'}`);
     } catch (e) { log.warn('昨日快照读取失败', e); }
   }
 
   /**
-   * Xan 补拉（手动触发，工具条按钮）：每人 1 次 v1 请求（profile+personalstats），1200ms 串行。
+   * Xan 补拉（手动触发，工具条按钮）：每人 1 次 v1 请求（profile+personalstats），1000ms 串行。
    * 以前每次进员工页都自动跑——18 人≈12 秒、18 次请求，在 100/分 的配额里没有意义，
    * 当天已缓存的员工本来也会命中，真正需要的是「用户决定什么时候花这 N 次请求」。
    */

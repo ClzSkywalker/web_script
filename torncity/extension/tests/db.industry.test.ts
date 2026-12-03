@@ -3,6 +3,7 @@
 import 'fake-indexeddb/auto';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { DB } from '../lib/core/db';
+import { must } from './must';
 
 const S = (k: string) => `industry_${k}` as const;
 
@@ -12,7 +13,7 @@ beforeAll(async () => {
 
 describe('DB v8 结构', () => {
   it('新增四张行业表，且三张带 by_type 索引', () => {
-    const db = DB.db!;
+    const db = must(DB.db);
     for (const name of ['industry_company', 'industry_prev', 'industry_week', 'industry_meta']) {
       expect(db.objectStoreNames.contains(name)).toBe(true);
     }
@@ -23,8 +24,8 @@ describe('DB v8 结构', () => {
   });
 
   it('既有表不受迁移影响', () => {
-    expect(DB.db!.objectStoreNames.contains('finance_daily')).toBe(true);
-    expect(DB.db!.objectStoreNames.contains('cache')).toBe(true);
+    expect(must(DB.db).objectStoreNames.contains('finance_daily')).toBe(true);
+    expect(must(DB.db).objectStoreNames.contains('cache')).toBe(true);
   });
 });
 

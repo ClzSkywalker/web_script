@@ -15,7 +15,7 @@
     <span v-else class="dim" title="每天首次加载数据时自动留存快照，明天起可用">对比昨日 —</span>
     <span class="spacer"></span>
     <button class="btn" :disabled="st.xanLoading" @click="st.backfillXan()"
-      :title="'Xan/日 数据按人逐个请求官方 API（每人 1 次、1200ms 串行）；当天已缓存的员工不发请求'">
+      :title="'Xan/日 数据按人逐个请求官方 API（每人 1 次、1000ms 串行）；当天已缓存的员工不发请求'">
       {{ st.xanLoading ? `补拉中 ${st.xanProgress?.done ?? 0}/${st.xanProgress?.total ?? 0}` : '补拉 Xan' }}
     </button>
     <button class="btn" @click="st.exportCsv()">导出 CSV</button>
@@ -65,20 +65,22 @@ const posInfoHtml = computed(() => st.pos ? (posInfoBody(st.filters.pos).html ||
 const posInfoTitle = computed(() => st.pos ? (posInfoBody(st.filters.pos).title || '') : '');
 
 function posInfoBody(sel: string): { html: string; title: string } {
-  const adapter = st.pos?.adapter ?? null;
-  const note = (n: string) => adapter?.positionNotes?.[n] || '';
+  // 先窄化到局部常量：下面几个分支里 `st.pos!` 只是把「不该为空」推给运行时，读起来还要自己反证
+  const pos = st.pos;
+  if (!pos) return { html: '', title: '' };
+  const note = (n: string) => pos.adapter?.positionNotes?.[n] || '';
   if (sel === '__hard__') {
-    const hardNames = [...st.pos!.hardSet].map((n) => n).join('、');
+    const hardNames = [...pos.hardSet].map((n) => n).join('、');
     return {
       html: `<span class="dim">⚑ 编制/特效岗（现任者锁定）：${esc(hardNames) || '—'}</span>`,
       title: '硬编制岗现任者不会被分配算法移动',
     };
   }
   if (sel === '__prod__') {
-    const prod = Object.values(st.pos!.map).filter((p) => !st.pos!.hardSet.has(p.name) && !p.special).map((p) => p.name).join('、');
+    const prod = Object.values(pos.map).filter((p) => !pos.hardSet.has(p.name) && !p.special).map((p) => p.name).join('、');
     return { html: `<span class="dim">生产岗（分配算法全局优化）：${esc(prod)}</span>`, title: '' };
   }
-  const p = st.pos!.map[sel];
+  const p = pos.map[sel];
   if (!p) return { html: '<span class="dim">选中具体岗位后，此处显示合格条件与职责</span>', title: '' };
   const reqTxt = p.req ? `${p.primary} ≥ ${kfmt(p.req)}` : '无要求';
   const req2Txt = p.req2 ? `${p.secondary} ≥ ${kfmt(p.req2)}` : '';

@@ -101,7 +101,8 @@ function trim(namespace: string): void {
 export interface CacheApi<T> {
   /** 只读：新鲜返回新鲜值，过期返回 fresh:false 的旧值，没有则 null。不触发取数 */
   get(key?: string): Promise<CacheHit<T> | null>;
-  /** 批量只读（一次 L2 读）：loadItemMeta / resolveQuotes 这类一次要几十条的调用方用 */
+  /** 批量只读（一次 L2 读）：与 get 同语义——过期的内存值也返回（fresh:false），磁盘行覆盖同键。
+   *  loadItemMeta / resolveQuotes 这类一次要几十条的调用方用，命中与否由调用方按 fresh 判。 */
   getMany(keys: string[]): Promise<Map<string, CacheHit<T>>>;
   /** 主入口：新鲜即返回；否则（或 force）跑一次 loader 并写回；失败可降级旧值 */
   getOrLoad(key: string | undefined, load: () => Promise<T> | T, opts?: { force?: boolean }): Promise<CacheHit<T>>;
@@ -136,7 +137,9 @@ export function defineCache<T>(namespace: string, policy: CachePolicy<T>): Cache
     m.set(key, { value, ts });
     trim(namespace);
     if (persist && (!policy.storeIf || policy.storeIf(value))) {
-      const exp = ts + Math.max(policy.ttl, maxStale > 0 ? maxStale : policy.ttl);
+      // maxStale=0 = 永不过期（策略表约定）：exp=0 表示「不清扫」，与 getOrLoad 的降级判断同一语义；
+      // 旧写法在 0 时退化成 ts+ttl，sweepCaches 会把「不限」的行按 ttl 删掉。
+      const exp = maxStale === 0 ? 0 : ts + Math.max(policy.ttl, maxStale);
       await store.put({ key: rowKey(namespace, key), value, ts, exp });
     }
   }
@@ -162,8 +165,9 @@ export function defineCache<T>(namespace: string, policy: CachePolicy<T>): Cache
     const missing: string[] = [];
     for (const k of keys) {
       const local = readMemory(k);
-      if (local?.fresh) out.set(k, local);
-      else missing.push(k);
+      // 过期的内存值也先放进结果（fresh:false）——与 get() 同语义；下面若 L2 有行再覆盖。
+      if (local) out.set(k, local);
+      if (!local?.fresh) missing.push(k);
     }
     if (!persist || !missing.length) return out;
     const rows = await store.getMany(missing.map((k) => rowKey(namespace, k)));

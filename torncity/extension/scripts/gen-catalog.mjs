@@ -1,8 +1,10 @@
-// 生成 public/data/catalog/*.json：物品 / 股票 / 城市商店的固定基本信息（id、名字、图片、买卖价、奖金等）。
+// 生成 public/data/catalog/*.json：物品 / 股票 / 城市商店 / 健身房的固定基本信息（id、名字、图片、买卖价、dots 等）。
 // 数据源为官方只读接口，各一次请求：
 //   /v2/torn/items       1509 种物品
 //   /v2/torn/stocks      35 支股票
 //   /v2/torn/cityshops   14 家城市商店
+//   /v2/torn/gyms        33 家健身房（dots 系数 / 会费 / 单枪能量 / 类别 / 官方 note）
+//   /v2/torn/education   12 个学位 / 131 门课程（课程代码 / 名称 / 官方效果文案，训练加成反查名字用）
 // 用法：
 //   TORN_API_KEY=xxx node scripts/gen-catalog.mjs             # 从官方接口重新生成
 //   node scripts/gen-catalog.mjs --cache <dir>                # 离线：读 dir 下缓存的 items/stocks/cityshops.json
@@ -19,6 +21,10 @@ const IMAGE_RULE_TEXT = 'https://www.torn.com/images/items/{id}/large.png';
 const args = process.argv.slice(2);
 const cacheIdx = args.indexOf('--cache');
 const CACHE_DIR = cacheIdx >= 0 ? args[cacheIdx + 1] : null;
+// --only items,gyms：只重生成指定文件（避免顺手刷新无关目录的 generatedAt）
+const onlyIdx = args.indexOf('--only');
+const ONLY = onlyIdx >= 0 ? new Set(args[onlyIdx + 1].split(',').map((x) => x.trim())) : null;
+const want = (name) => !ONLY || ONLY.has(name);
 const KEY = process.env.TORN_API_KEY;
 
 const fail = (msg) => {
@@ -48,15 +54,24 @@ function fromCache(name) {
 
 // ---- 取原始载荷 -------------------------------------------------------------
 
-const rawItems = CACHE_DIR ? fromCache('items.json') : await fromApi('/torn/items');
-const rawStocks = CACHE_DIR ? fromCache('stocks.json') : await fromApi('/torn/stocks');
-if (!CACHE_DIR) await sleep(700);
-const rawShops = CACHE_DIR ? fromCache('cityshops.json') : await fromApi('/torn/cityshops');
+const load = async (name, path, cachedName) => {
+  if (!want(name)) return null;
+  const raw = CACHE_DIR ? fromCache(cachedName ?? `${name}.json`) : await fromApi(path);
+  if (!CACHE_DIR) await sleep(700);
+  return raw;
+};
+const rawItems = await load('items', '/torn/items');
+const rawStocks = await load('stocks', '/torn/stocks');
+const rawShops = await load('shops', '/torn/cityshops');
+const rawGyms = await load('gyms', '/torn/gyms');
+const rawEdu = await load('education', '/torn/education');
 
 // 官方 v2 三个接口的载荷形态不一致：items 是 id→对象 的映射，stocks/cityshops 在具名数组里。
-const itemList = Array.isArray(rawItems) ? rawItems : rawItems.items ?? Object.values(rawItems);
-const stockList = rawStocks.stocks ?? rawStocks;
-const shopList = rawShops.cityshops ?? rawShops;
+const itemList = !rawItems ? [] : (Array.isArray(rawItems) ? rawItems : rawItems.items ?? Object.values(rawItems));
+const stockList = !rawStocks ? [] : (rawStocks.stocks ?? rawStocks);
+const shopList = !rawShops ? [] : (rawShops.cityshops ?? rawShops);
+const gymList = !rawGyms ? [] : (rawGyms.gyms ?? rawGyms);
+const eduDegrees = !rawEdu ? [] : Object.values(rawEdu.education ?? {});
 
 // ---- 映射为固定信息 ---------------------------------------------------------
 
@@ -110,18 +125,75 @@ for (const sh of shopList) {
   shops[sh.id] = { name: sh.name, items: prices };
 }
 
+// 健身房：官方按 class 分档（Basic / Lightweight / Middleweight / Heavyweight / Specialist），
+// modifiers 即公式里的 dots（系数，越高的馆越大）；Specialist 有属性比例/药物门槛，掉档会被踢出。
+const GYM_CLASS_STAGE = { Basic: 0, Lightweight: 1, Middleweight: 2, Heavyweight: 3, Specialist: 4 };
+// 邀请制馆官方下发 name="Unknown"，用社区通用名补上（note 仍是官方的 "Membership by invite only"）
+const GYM_NAME_OVERRIDES = { 32: 'Fight Club' };
+
+const gyms = {};
+for (const g of gymList) {
+  if (!g || !Number.isFinite(g.id) || !g.name) fail(`健身房条目缺少 id/name：${JSON.stringify(g).slice(0, 120)}`);
+  const stage = GYM_CLASS_STAGE[g.class];
+  if (!Number.isFinite(stage)) fail(`健身房 ${g.id} 类别未知：${g.class}`);
+  const m = g.modifiers ?? {};
+  gyms[g.id] = {
+    name: GYM_NAME_OVERRIDES[g.id] ?? g.name,
+    apiName: g.name,
+    class: g.class,
+    stage,
+    special: g.class === 'Specialist',
+    cost: g.cost ?? 0,
+    energy: g.energy_cost ?? 0,
+    dots: { strength: m.strength ?? 0, speed: m.speed ?? 0, defense: m.defense ?? 0, dexterity: m.dexterity ?? 0 },
+    note: g.note ?? null,
+  };
+}
+
+// 教育：官方按学位分组下发课程，摊平成 code → {name, effect, degree, duration, cost}；
+// 训练加成的名字/效果文案直接对这张表，不再手抄 wiki
+const eduCourses = {};
+for (const d of eduDegrees) {
+  for (const c of d.courses ?? []) {
+    if (!c || !c.code || !c.name) fail(`教育课程缺少 code/name：${JSON.stringify(c).slice(0, 120)}`);
+    eduCourses[c.code] = {
+      name: c.name,
+      degree: d.name ?? null,
+      effect: c.rewards?.effect ?? null,
+      durationSec: c.duration ?? null,
+      cost: c.prerequisites?.cost ?? null,
+    };
+  }
+}
+
 // ---- 自校验（写盘前） -------------------------------------------------------
 
-const idsOf = (map) => Object.keys(map).map(Number);
-for (const [label, map] of [['items', items], ['stocks', stocks], ['shops', shops]]) {
+// 键集合：education 用课程代码（SPT2440）作键，其余用数字 id —— 统一按字符串口径查重
+const idsOf = (map) => Object.keys(map);
+for (const [label, map] of [['items', items], ['stocks', stocks], ['shops', shops], ['gyms', gyms], ['education', eduCourses]].filter(([k]) => want(k))) {
   const ids = idsOf(map);
   if (!ids.length) fail(`${label} 解析为空，拒绝写入`);
   if (new Set(ids).size !== ids.length) fail(`${label} 存在重复 id`);
 }
-if (Object.keys(items).length < 1000) fail(`物品数量异常（${Object.keys(items).length}），接口可能改版`);
-if (Object.keys(stocks).length < 20) fail(`股票数量异常（${Object.keys(stocks).length}）`);
-if (Object.keys(shops).length < 10) fail(`城市商店数量异常（${Object.keys(shops).length}）`);
-for (const [id, it] of Object.entries(items)) {
+if (want('items') && Object.keys(items).length < 1000) fail(`物品数量异常（${Object.keys(items).length}），接口可能改版`);
+if (want('stocks') && Object.keys(stocks).length < 20) fail(`股票数量异常（${Object.keys(stocks).length}）`);
+if (want('shops') && Object.keys(shops).length < 10) fail(`城市商店数量异常（${Object.keys(shops).length}）`);
+if (want('gyms') && Object.keys(gyms).length !== 33) fail(`健身房数量异常（${Object.keys(gyms).length}），接口可能改版`);
+for (const [id, g] of (want('gyms') ? Object.entries(gyms) : [])) {
+  if (![0, 1, 2, 3, 4].includes(g.stage)) fail(`健身房 ${id} 档位非法：${g.stage}`);
+  if (![5, 10, 25, 50].includes(g.energy)) fail(`健身房 ${id} 单枪能量非法：${g.energy}`);
+  for (const k of ['strength', 'speed', 'defense', 'dexterity']) {
+    if (!(g.dots[k] >= 0)) fail(`健身房 ${id} 的 ${k} 系数非法：${g.dots[k]}`);
+  }
+}
+if (want('gyms') && Object.values(gyms).filter((g) => g.special).length !== 8) fail('专业馆数量不是 8，接口可能改版');
+if (want('education') && eduDegrees.length < 10) fail(`学位数量异常（${eduDegrees.length}），接口可能改版`);
+if (want('education') && Object.keys(eduCourses).length < 100) fail(`课程数量异常（${Object.keys(eduCourses).length}）`);
+if (want('education')) {
+  const gymCourses = Object.entries(eduCourses).filter(([, c]) => /gym/i.test(c.effect ?? ''));
+  if (gymCourses.length !== 5) fail(`健身加成课程不是 5 门（${gymCourses.length}），训练模块的对照表需要同步`);
+}
+for (const [id, it] of (want('items') ? Object.entries(items) : [])) {
   if (typeof it.name !== 'string' || !it.name.trim()) fail(`物品 ${id} 名字为空`);
   if (it.sellPrice !== null && !(it.sellPrice >= 0)) fail(`物品 ${id} 回收价非法：${it.sellPrice}`);
   if (it.buyPrice !== null && !(it.buyPrice >= 0)) fail(`物品 ${id} 买入价非法：${it.buyPrice}`);
@@ -133,6 +205,8 @@ const files = {
   'items.json': { schema: 1, generatedAt: nowIso, count: Object.keys(items).length, items },
   'stocks.json': { schema: 1, generatedAt: nowIso, count: Object.keys(stocks).length, stocks },
   'cityshops.json': { schema: 1, generatedAt: nowIso, count: Object.keys(shops).length, shops },
+  'gyms.json': { schema: 1, generatedAt: nowIso, count: Object.keys(gyms).length, gyms },
+  'education.json': { schema: 1, generatedAt: nowIso, count: Object.keys(eduCourses).length, degrees: eduDegrees.length, courses: eduCourses },
   'meta.json': {
     schema: 1,
     generatedAt: nowIso,
@@ -140,6 +214,8 @@ const files = {
       { file: 'items.json', api: '/v2/torn/items', count: Object.keys(items).length },
       { file: 'stocks.json', api: '/v2/torn/stocks', count: Object.keys(stocks).length },
       { file: 'cityshops.json', api: '/v2/torn/cityshops', count: Object.keys(shops).length },
+      { file: 'gyms.json', api: '/v2/torn/gyms', count: Object.keys(gyms).length },
+      { file: 'education.json', api: '/v2/torn/education', count: Object.keys(eduCourses).length },
     ],
     itemImageRule: IMAGE_RULE_TEXT,
     imageOverrides,
@@ -147,9 +223,14 @@ const files = {
   },
 };
 
+const onlyFiles = Object.fromEntries(Object.entries(files).filter(([name]) => {
+  if (name === 'meta.json') return !ONLY;                 // meta 只在全量运行时重写
+  return want(name.split('.')[0]);
+}));
+
 mkdirSync(OUT_DIR, { recursive: true });
 let total = 0;
-for (const [name, payload] of Object.entries(files)) {
+for (const [name, payload] of Object.entries(onlyFiles)) {
   const text = JSON.stringify(payload);
   const target = join(OUT_DIR, name);
   const tmp = `${target}.tmp`;
@@ -164,4 +245,11 @@ if (Object.keys(imageOverrides).length) {
   console.log(JSON.stringify(imageOverrides, null, 1));
 }
 
-console.log(`✓ 写入 ${OUT_DIR}：物品 ${Object.keys(items).length} / 股票 ${Object.keys(stocks).length} / 商店 ${Object.keys(shops).length}，合计 ${(total / 1024).toFixed(0)} KB`);
+const parts = [
+  want('items') ? `物品 ${Object.keys(items).length}` : null,
+  want('stocks') ? `股票 ${Object.keys(stocks).length}` : null,
+  want('shops') ? `商店 ${Object.keys(shops).length}` : null,
+  want('gyms') ? `健身房 ${Object.keys(gyms).length}` : null,
+  want('education') ? `课程 ${Object.keys(eduCourses).length}` : null,
+].filter(Boolean);
+console.log(`✓ 写入 ${OUT_DIR}：${parts.join(' / ')}，合计 ${(total / 1024).toFixed(0)} KB`);

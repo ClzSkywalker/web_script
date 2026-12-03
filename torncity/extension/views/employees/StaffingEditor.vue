@@ -55,14 +55,17 @@ const verifiedList = computed(() => st.pos?.adapter?.presetVerified ?? []);
 const curCap = computed(() => st.staffing?.capacity ?? null);
 const typeId = computed(() => st.pos?.adapter?.typeId ?? '?');
 
-const posList = computed(() => Object.values(st.pos?.map ?? {})
-  .sort((a, b) => (a.order ?? 999) - (b.order ?? 999))
-  .map((p) => ({
-    name: p.name,
-    hard: st.pos!.hardSet.has(p.name),
-    special: p.special,
-    note: st.pos?.adapter?.positionNotes?.[p.name] || '',
-  })));
+const posList = computed(() => {
+  const pos = st.pos;
+  return Object.values(pos?.map ?? {})
+    .sort((a, b) => (a.order ?? 999) - (b.order ?? 999))
+    .map((p) => ({
+      name: p.name,
+      hard: pos?.hardSet.has(p.name) ?? false,
+      special: p.special,
+      note: pos?.adapter?.positionNotes?.[p.name] || '',
+    }));
+});
 
 const sum = computed(() => Object.values(values).reduce((s, v) => s + (Number(v) || 0), 0));
 const sumHtml = computed(() => {

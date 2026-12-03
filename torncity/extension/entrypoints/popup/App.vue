@@ -123,8 +123,9 @@ onMounted(async () => {
   // 备份补漏（24h 节流，静默）+ 顶栏待备份提醒
   void backup.pageCatchup();
 
-  // 顶栏 API 用量（1s）
-  usageTimer = setInterval(() => app.refreshUsage(), 1000);
+  // 顶栏 API 用量：4s 一次（此前 1s = 常驻每秒读一次 chrome.storage.session，全屏页开一整天是
+  // 8.6 万次读 + 8.6 万次响应式更新；倒计时精度对顶栏这个用途没有意义，见审核 F1）
+  usageTimer = setInterval(() => app.refreshUsage(), 4000);
 
   // 侧栏「监视」徽标（命中数）：进页面读一次，之后 10s 对一次
   void refreshWatchHits();

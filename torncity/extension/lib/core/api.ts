@@ -9,6 +9,7 @@ import { CONFIG, API_ERROR_KINDS, type ApiErrorKind } from './config';
 import { sleep } from '../utils/async';
 import { linkedAbortSignal } from '../utils/fetch';
 import { storageGetKey, storageSetKey } from './keyStorage';
+import { webLocks } from './locks';
 import { logger } from './log';
 
 const log = logger('api');
@@ -25,9 +26,8 @@ const GATE_LOCK = 'tci:api-gate';
  * Web Locks 在同起源的任何浏览上下文（扩展页、SW）间互斥；没有该 API 时直接执行（单上下文语义）。
  */
 function withGateLock(fn: () => Promise<void>): Promise<void> {
-  const locks = (globalThis as { navigator?: { locks?: { request(name: string, cb: () => Promise<void>): Promise<void> } } })
-    .navigator?.locks;
-  if (!locks || typeof locks.request !== 'function') return fn();
+  const locks = webLocks();
+  if (typeof locks?.request !== 'function') return fn();
   return locks.request(GATE_LOCK, fn);
 }
 
@@ -193,7 +193,7 @@ export const API = {
   async _request(url: string): Promise<TornJson> {
     let rateRetries = 0, netRetries = 0, lastErr: Error | null = null;
     for (;;) {
-      await this._gate();            // 1200ms 串行 + 跨上下文 60s 窗口，排队放行（官方按账号计，不按上下文）
+      await this._gate();            // 1000ms 串行（60 次/分自压）+ 跨上下文 60s 窗口，排队放行（官方按账号计，不按上下文）
 
       let j: TornJson | null = null;
       try {

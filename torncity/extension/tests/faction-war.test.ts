@@ -2,7 +2,8 @@
 // 覆盖：ffscouter 契约解析（URL/分批/响应/错误体）、v2 成员归一化（位置/住院推导）、
 //       合并策略、过滤器各条件（含冰蛙语义的住院剩余过滤）、三态排序（空值靠后）、CSV
 import { describe, it, expect } from 'vitest';
-import { buildStatsUrl, chunkIds, parseStatsResponse, parseCheckKey, toMs, normalizeMember, normalizeMembers, parseBasic, mergeStats, statsFromSnapshot, filterMembers, sortMembers, defaultOrder, hospRemainingSec, buildCsvRows, DEFAULT_FILTERS, type FactionMemberRow, type FactionSnapshot, type TargetsFilters } from '../lib/faction-war';
+import { buildStatsUrl, chunkIds, parseStatsResponse, parseCheckKey, toMs, normalizeMember, normalizeMembers, parseBasic, mergeStats, statsFromSnapshot, filterMembers, sortMembers, defaultOrder, hospRemainingSec, buildCsvRows, DEFAULT_FILTERS, type FactionMemberRow, type FactionSnapshot, type TargetsFilters } from '../lib/faction-war';import { must } from './must';
+
 
 const NOW_MS = 1_700_000_100_000;                    // 固定"当前时刻"（ms）
 const NOW_S = NOW_MS / 1000;
@@ -55,13 +56,13 @@ describe('ffscouter: parseStatsResponse', () => {
     ]);
     expect(r.ok).toBe(true);
     if (!r.ok) return;
-    const s1 = r.stats.get(1)!;
+    const s1 = must(r.stats.get(1));
     expect(s1.fairFight).toBe(3);
     expect(s1.bsEstimate).toBe(2_000_000);
     expect(s1.bsHuman).toBe('2m');
     expect(s1.noData).toBe(false);
     expect(s1.lastUpdated).toBe(NOW_S * 1000);            // 秒 → ms 归一
-    expect(r.stats.get(2)!.noData).toBe(true);
+    expect(must(r.stats.get(2)).noData).toBe(true);
   });
 
   it('错误体：code 21 限速带 retry_after_seconds', () => {
@@ -188,7 +189,7 @@ describe('members: mergeStats / statsFromSnapshot', () => {
     } as unknown as FactionSnapshot;
     const m = statsFromSnapshot(snap);
     expect(m.size).toBe(1);
-    expect(m.get(1)!.bsEstimate).toBe(2_000_000);
+    expect(must(m.get(1)).bsEstimate).toBe(2_000_000);
     expect(statsFromSnapshot(null).size).toBe(0);
   });
 });

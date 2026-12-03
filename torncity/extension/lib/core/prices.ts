@@ -1,5 +1,5 @@
 // 公共价格模块 —— 全局唯一市场价取数入口（训练规划 / 经济收益共用同一数据源）
-// 数据源：v2 /market/{id}/itemmarket、/market/pointsmarket（官方只读，走 API 客户端 1200ms 限速）
+// 数据源：v2 /market/{id}/itemmarket、/market/pointsmarket（官方只读，走 API 客户端 1000ms 串行限速）
 // 缓存：统一走 core/cache（内存 + IndexedDB cache 表，1h TTL、并发单飞、失败降级旧值）；
 //       本模块只负责取数与解析，不再自己维护内存表 / 持久化行（v0.6.27 收敛）
 import { API, type TornJson } from './api';

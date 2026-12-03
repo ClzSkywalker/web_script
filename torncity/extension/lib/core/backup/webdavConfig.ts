@@ -1,6 +1,7 @@
 // WebDAV 配置存取与 optional host 权限（chrome.storage.local / chrome.permissions）
 // 凭据只存本机 chrome.storage.local，永不进 IndexedDB settings、永不入备份文件（需求 §1/§8）。
 // 与 webdav.ts（纯协议，Node 可测）分离：本文件带存储/权限副作用（chrome 全局），不可被单测导入。
+import { chromeApi } from '../chrome';
 import { parseOrigin } from './davError';
 import type { WebdavConfig } from './webdav';
 import { logger } from '../log';
@@ -13,24 +14,6 @@ export interface WebdavState {
 }
 
 const LS_KEY = 'tw.webdav';                 // 非扩展环境（localhost 预览）回退
-
-interface ChromeLike {
-  storage?: {
-    local?: {
-      get(keys?: string | string[] | Record<string, unknown> | null): Promise<Record<string, unknown>>;
-      set(items: Record<string, unknown>): Promise<void>;
-      remove(keys: string | string[]): Promise<void>;
-    };
-  };
-  permissions?: {
-    contains(o: { origins: string[] }): Promise<boolean>;
-    request(o: { origins: string[] }): Promise<boolean>;
-  };
-}
-
-function chromeApi(): ChromeLike | null {
-  return (globalThis as { chrome?: ChromeLike }).chrome ?? null;
-}
 
 /** 读配置（url 为空视为未配置 → null） */
 export async function getWebdavConfig(): Promise<WebdavConfig | null> {
@@ -84,7 +67,7 @@ export async function ensureWebdavPermission(url: string): Promise<void> {
   if (!c?.permissions) return;
   // 运行中的 manifest 未声明 optional_host_permissions（wxt.config 变更后未重载扩展，或加载了旧构建产物）
   // 时 request 必然失败且报因不明——前置拦截给出准确指引（manifest 仅在「重新加载」时重读，重开弹窗无效）
-  const manifest = (c as { runtime?: { getManifest?: () => { optional_host_permissions?: string[] } } }).runtime?.getManifest?.();
+  const manifest = c.runtime?.getManifest?.();
   if (!manifest?.optional_host_permissions?.length) {
     throw new Error('运行中的扩展还没有拿到新的 manifest——请到 chrome://extensions 点扩展卡片上的「重新加载」⟳ 按钮，然后重开扩展再试');
   }

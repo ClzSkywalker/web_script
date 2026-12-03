@@ -65,8 +65,10 @@ export const DB = {
           db.createObjectStore('econ_config', { keyPath: 'id' });          // {id:'main', ...EconConfig}
         }
         // v6：日志按 ts 建索引（存量库同步补建）
-        if (db.objectStoreNames.contains('econ_log')) {
-          const logStore = req.transaction!.objectStore('econ_log');
+        // 升级事务只在 onupgradeneeded 里存在；拿不到就直接跳过索引补建（下次升级再来）。
+        const upgradeTx = req.transaction;
+        if (upgradeTx && db.objectStoreNames.contains('econ_log')) {
+          const logStore = upgradeTx.objectStore('econ_log');
           if (!logStore.indexNames.contains('ts')) logStore.createIndex('ts', 'ts');
         }
         if (!db.objectStoreNames.contains('employee_notes')) {
@@ -113,8 +115,8 @@ export const DB = {
         }
         // v7 迁移：旧版把缓存写在 settings（prices:cache / econ:items / econ:quotes），还进过备份域；
         // 缓存可再生，直接删掉不迁移，避免陈旧报价残留
-        if (db.objectStoreNames.contains('settings')) {
-          const settings = req.transaction!.objectStore('settings');
+        if (upgradeTx && db.objectStoreNames.contains('settings')) {
+          const settings = upgradeTx.objectStore('settings');
           for (const legacy of ['prices:cache', 'econ:items', 'econ:quotes']) settings.delete(legacy);
         }
       };
@@ -124,7 +126,10 @@ export const DB = {
   },
 
   _tx(storeName: StoreName, mode: IDBTransactionMode): IDBObjectStore {
-    return this.db!.transaction(storeName, mode).objectStore(storeName);
+    const db = this.db;
+    // 未 init 就调业务方法 = 调用顺序错了；抛明确文案，别让后面的 `.transaction of undefined` 把人带偏
+    if (!db) throw new Error('IndexedDB 未初始化：先 await DB.init()');
+    return db.transaction(storeName, mode).objectStore(storeName);
   },
 
   _wrap<T>(request: IDBRequest<T>): Promise<T> {
@@ -136,6 +141,21 @@ export const DB = {
 
   async put<T>(storeName: StoreName, value: T): Promise<IDBValidKey> {
     return this._wrap(this._tx(storeName, 'readwrite').put(value));
+  },
+
+  /** 单事务批量写（同 store）：N 行只开一次事务。逐行 put 每行一次事务，
+   *  监视每拍几十个目标就是几十次事务开销（审核 F3） */
+  async putMany<T>(storeName: StoreName, values: T[]): Promise<void> {
+    if (!values.length) return;
+    const os = this._tx(storeName, 'readwrite');
+    await Promise.all(values.map((v) => this._wrap(os.put(v as never))));
+  },
+
+  /** 单事务批量删除（同 store） */
+  async removeMany(storeName: StoreName, keys: IDBValidKey[]): Promise<void> {
+    if (!keys.length) return;
+    const os = this._tx(storeName, 'readwrite');
+    await Promise.all(keys.map((k) => this._wrap(os.delete(k))));
   },
 
   async get<T = unknown>(storeName: StoreName, key: IDBValidKey): Promise<T | undefined> {
@@ -156,6 +176,34 @@ export const DB = {
 
   async getAll<T = unknown>(storeName: StoreName): Promise<T[]> {
     return this._wrap<T[]>(this._tx(storeName, 'readonly').getAll() as IDBRequest<T[]>);
+  },
+
+  /** 游标遍历（可选索引 / 范围 / 方向）：cb 返回 false 提前结束。
+   *  备份导出用——一次只持有一年的行，不把整表读进内存（审核 F2）。 */
+  async iterate<T = unknown>(storeName: StoreName, opts: {
+    indexName?: string;
+    range?: IDBKeyRange | null;
+    direction?: IDBCursorDirection;
+    onRow(value: T, key: IDBValidKey): boolean | void;
+  }): Promise<void> {
+    const os = this._tx(storeName, 'readonly');
+    const src: IDBObjectStore | IDBIndex = opts.indexName ? os.index(opts.indexName) : os;
+    const req = opts.range
+      ? src.openCursor(opts.range, opts.direction ?? 'next')
+      : src.openCursor(null, opts.direction ?? 'next');
+    await new Promise<void>((resolve, reject) => {
+      req.onerror = () => reject(req.error ?? new Error('IndexedDB 游标失败'));
+      req.onsuccess = () => {
+        const cur = req.result;
+        if (!cur) return resolve();
+        let keep: boolean | void = true;
+        try { keep = opts.onRow(cur.value as T, cur.key); } catch (e) {
+          return reject(e instanceof Error ? e : new Error(String(e)));
+        }
+        if (keep === false) return resolve();
+        cur.continue();
+      };
+    });
   },
 
   /** 按主键删除（v3 新增：帮派战看板单帮派清缓存用） */

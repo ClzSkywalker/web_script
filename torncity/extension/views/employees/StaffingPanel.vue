@@ -46,12 +46,15 @@
 // 编制面板（旧 renderPanel 移植）：逐岗 实际/目标 + KPI 行 + 编制来源/编辑入口
 import { computed } from 'vue';
 import { useEmployeesStore } from '../../lib/stores/employees';
+import type { CompanyData } from '../../lib/employees';
 import { esc } from '../../lib/utils/format';
 
 const st = useEmployeesStore();
 const emit = defineEmits<{ 'edit-staffing': [] }>();
 
-const d = computed(() => st.data!);
+/** 空态占位：面板在无数据时也保持模板可渲染（不再用 `st.data!` 把空值推给运行时） */
+const EMPTY_DATA: CompanyData = { profile: {}, detailed: {}, employees: [], news: {}, typeId: 0, fetchedAt: 0 };
+const d = computed<CompanyData>(() => st.data ?? EMPTY_DATA);
 const hired = computed(() => d.value.employees.length);
 const capacity = computed<number | null>(() => d.value.profile?.employees?.capacity ?? null);
 const rating = computed(() => d.value.profile?.rating ?? '?');

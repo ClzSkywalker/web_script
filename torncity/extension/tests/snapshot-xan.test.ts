@@ -1,10 +1,11 @@
 // Xan 日均 + 快照对比（移植自旧 tests/run-tests.js）
 import { describe, it, expect } from 'vitest';
-import { calcPerDay, parseXanRecord, pickYesterday, diffEmployees } from '../lib/employees';
+import { calcPerDay, parseXanRecord, pickYesterday, diffEmployees } from '../lib/employees';import { must } from './must';
+
 
 describe('M3：Xan 日均 + 快照对比', () => {
   it('calcPerDay：xantaken/age 基础计算', () => {
-    const d = calcPerDay(3070, 1899)!;
+    const d = must(calcPerDay(3070, 1899));
     expect(Math.abs(d - 3070 / 1899)).toBeLessThan(1e-12);
   });
 
@@ -22,7 +23,7 @@ describe('M3：Xan 日均 + 快照对比', () => {
       { date: '2026-11-28', employees: [] },   // 今天
     ];
     const y = pickYesterday(snaps, '2026-11-28');
-    expect(y!.date).toBe('2026-11-27');
+    expect(must(y).date).toBe('2026-11-27');
     expect(pickYesterday([], '2026-11-28')).toBe(null);
     expect(pickYesterday([{ date: '2026-11-28', employees: [] }], '2026-11-28')).toBe(null);
   });
@@ -46,7 +47,7 @@ describe('M3：Xan 日均 + 快照对比', () => {
     expect(d.totalAfter).toBe(210);    // 110+70+30
     expect(d.totalDelta).toBe(-40);
     expect(d.stayedDelta).toBe(10);    // 同人口径：A +10，C ±0
-    const moved = d.stayed.find((s) => s.id === 1)!;
+    const moved = must(d.stayed.find((s) => s.id === 1));
     expect(moved.posBefore).toBe('Mill Operator');
     expect(moved.posAfter).toBe('Sales Executive');
     expect(moved.totalAfter - moved.totalBefore).toBe(10);
@@ -72,7 +73,7 @@ describe('parseXanRecord：v1 /user/{id} 响应归一', () => {
     expect(r.player_id).toBe(7);
     expect(r.xantaken).toBe(3070);
     expect(r.age).toBe(1899);
-    expect(Math.abs(r.perDay! - 3070 / 1899)).toBeLessThan(1e-12);
+    expect(Math.abs(must(r.perDay) - 3070 / 1899)).toBeLessThan(1e-12);
   });
 
   it('缺字段 → 0 / perDay null（不产生 NaN 污染）', () => {

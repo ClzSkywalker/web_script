@@ -3,6 +3,8 @@ import { describe, it, expect } from 'vitest';
 import { buildDashboardView } from '../lib/app/dashboard';
 import { buildKpis, buildInfo, buildStats, debuffEmployees, trainsWarning, resolveStorageSpace, MAX_DAILY_TRAINS, DEBUFF_THRESHOLD, type CompanyData } from '../lib/employees';
 import { allocateBySales, stockWarnings, resolveStockItems, weekProfit, weekSparkline, type StockWarnInput, buildRows, type FinanceRecord, type FinanceRaw } from '../lib/finance';
+import { must } from './must';
+
 
 // ── F1 实测锚点（与 finance.test.ts 同源：18 人矿业公司，2026-11-29） ──
 const PROFILE = {
@@ -203,7 +205,7 @@ describe('stockWarnings（F1 锚点：Salt 库存 5198 / 销量 5821 / 容量 10
       { name: 'B', inStock: 100, onOrder: 0, soldAmount: 10 },
     ];
     const r = stockWarnings(items, 1_000);
-    const b = r.items.find((i) => i.name === 'B')!;
+    const b = must(r.items.find((i) => i.name === 'B'));
     expect(b.target).toBe(500);
     expect(b.level).toBe('warn');
     expect(b.reason).toBe('库存极低（100/500）');

@@ -1,7 +1,8 @@
 // 匈牙利算法 + planAllocation + resolveStaffing（移植自旧 tests/run-tests.js，断言逐条等价）
 import { describe, it, expect } from 'vitest';
 import * as A from '../lib/employees';
-import { mining as adapter, mergePositions, resolveHardPositions } from '../lib/employees';
+import { mining as adapter, mergePositions, resolveHardPositions } from '../lib/employees';import { must } from './must';
+
 
 const posMapM2 = mergePositions(adapter, {});
 const HARD = [...resolveHardPositions(adapter, posMapM2)];
@@ -119,11 +120,11 @@ describe('planAllocation 内部重排', () => {
     const plan = A.planAllocation({ rows, posMap: posMapM2, staffing, hardPositions: HARD });
     const m2 = plan.moves.find((m) => m.id === 2);
     expect(m2 && m2.to === 'Sales Executive').toBe(true);
-    expect(m2!.totalFrom).toBe(115);           // 官方 total 原值
-    expect(m2!.totalTo).toBe(160);             // wsTo(90) + K(70)
-    expect(m2!.gain).toBe(45);                 // = totalTo − totalFrom = ws 变化
+    expect(must(m2).totalFrom).toBe(115);           // 官方 total 原值
+    expect(must(m2).totalTo).toBe(160);             // wsTo(90) + K(70)
+    expect(must(m2).gain).toBe(45);                 // = totalTo − totalFrom = ws 变化
     const m3 = plan.moves.find((m) => m.id === 3);
-    expect(m3!.totalFrom === 108 && m3!.totalTo === 155).toBe(true);   // wsTo 92（Q 实测 45 检出 1.2× 口径）+ K(63)
+    expect(must(m3).totalFrom === 108 && must(m3).totalTo === 155).toBe(true);   // wsTo 92（Q 实测 45 检出 1.2× 口径）+ K(63)
     expect(plan.gainTotal).toBe(92);          // Σ 官方总效能增益
   });
 
@@ -217,7 +218,7 @@ describe('planAllocation 内部重排', () => {
     const plan = A.planAllocation({ rows, posMap: posMapM2, staffing, hardPositions: HARD });
     const m = plan.moves.find((x) => x.id === 3);
     expect(m && m.to === 'Sales Executive', 'C 应被建议换入 SE（B 占 Mill 坑）').toBe(true);
-    expect(m!.impacts.some((i) => i.flag === '⚠' && /不满足/.test(i.text)), `impacts=${JSON.stringify(m!.impacts)}`).toBe(true);
+    expect(must(m).impacts.some((i) => i.flag === '⚠' && /不满足/.test(i.text)), `impacts=${JSON.stringify(must(m).impacts)}`).toBe(true);
     const a = plan.moves.find((x) => x.id === 1);
     expect(a && a.to === 'Sales Executive', 'A 应进 SE（收益加权最优）').toBe(true);
   });
@@ -244,7 +245,7 @@ describe('planAllocation 内部重排', () => {
       mkRow(4, 'C', 'Mill Operator', { MAN: 40000, INT: 0, END: 20000 }, { ws: 40 }),
     ];
     const plan = A.planAllocation({ rows, posMap: posMapM2, staffing: { 'Site Manager': 1, 'Mill Operator': 1 }, hardPositions: HARD });
-    expect(plan.staffingCheck.find((c) => c.name === 'Mill Operator')!.diff).toBe(2);
+    expect(must(plan.staffingCheck.find((c) => c.name === 'Mill Operator')).diff).toBe(2);
     expect(plan.vacant.some((v) => v.name === 'Mill Operator'), '超编岗位不进招聘列表').toBe(false);
     expect(plan.moves.every((m) => !(m.from === 'Mill Operator' && m.to === 'Mill Operator'))).toBe(true);
   });
@@ -260,7 +261,7 @@ describe('planAllocation 内部重排', () => {
     expect(plan.moves, '无更优内部排列时不产生变更').toEqual([]);
     const me = plan.vacant.find((v) => v.name === 'Mine Engineer');
     expect(me && me.count === 1, 'ME 距编制差 1 应列入招聘优先级').toBe(true);
-    expect(me!.candidates.length, '应附内部候选参考').toBeGreaterThan(0);
+    expect(must(me).candidates.length, '应附内部候选参考').toBeGreaterThan(0);
     expect(plan.vacant.some((v) => v.name === 'Mill Operator'), 'Mill 2/2 满编不报空缺').toBe(false);
   });
 

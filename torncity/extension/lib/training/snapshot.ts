@@ -1,7 +1,7 @@
 // 训练快照管道（I/O 层：官方 API 只读 + IndexedDB；禁 DOM）—— 需求 docs/训练规划/需求文档.md §7
 // 每日 1 次合并请求：v1 user selections=battlestats,bars,personalstats,basic（todayKey UTC18:00 闸门）
 // gym/perks 低频缓存（公共缓存 24h）：当前健身房 + perks 增益连乘
-// 合规：全部只读 selections；走 API 客户端 1200ms 串行限速
+// 合规：全部只读 selections；走 API 客户端 1000ms 串行限速
 import { API, type TornJson } from '../core/api';
 import { defineCache } from '../core/cache';
 import { CACHE_POLICIES } from '../core/cachePolicies';
@@ -37,6 +37,7 @@ export function snapshotFromApi(j: TornJson, dateKey: string, now: number): Trai
     happyMax: num(j?.happy?.maximum),
     energyMax: num(j?.energy?.maximum),
     xantaken: num(j?.personalstats?.xantaken),
+    exttaken: num(j?.personalstats?.exttaken),
     donator: num(j?.donator),
     gymId: null,
   };
@@ -127,37 +128,33 @@ export async function lastKnownGymId(): Promise<number | null> {
 }
 
 /**
- * 当前健身房 + perks 增益（24h 内存缓存）。
+ * 当前健身房 + perks 增益。
  * 响应形态（2026-11-29 用户实测确认）：
  *   v2 /user/gym → {gym:{id, name, unlocked_gyms:[{id,name,available}]}}（主路径）
  *   v1 selections=gym,perks → active_gym（平铺数字，兜底）+ perks 平铺顶层 8 组数组（整包 j 交给解析器）
  * 整体失败时回退 settings 的上次已知值（perks 全 1）。
+ *
+ * ⚠ 缓存边界（2026-12-03 修）：perks 文案 24h 缓存，**当前健身房每次现取**。
+ * 早先把两者打包缓存 24h —— 用户在游戏里换馆后，页面仍按旧馆的 dots 与 e/次 算一整天，
+ * 表现是「锻炼一次」和天数与实测差一倍多（George's 7.3 dots × 10e vs Frontline 7.5 × 25e）。
  */
-const gymPerks = defineCache<GymPerkInfo>('training:gymPerks', CACHE_POLICIES['training:gymPerks']);
+const perksCache = defineCache<TornJson>('training:perks', CACHE_POLICIES['training:perks']);
 
 export async function fetchGymPerkInfo(): Promise<GymPerkInfo> {
-  return (await gymPerks.getOrLoad(undefined, async (): Promise<GymPerkInfo> => {
-    const fallback: GymPerkInfo = {
-      gymId: await lastKnownGymId(), gymName: null, unlockedIds: null,
-      perkMult: { strength: 1, defense: 1, speed: 1, dexterity: 1 }, perkHits: [], perkRaw: null,
-    };
-    try {
-      const [gymV2, perksV1] = await Promise.all([
-        API.v2('/user/gym').catch(() => null),
-        API.raw('user', 'perks'),
-      ]);
-      const fromV2 = parseGymInfoV2(gymV2);
-      const { gymName, unlockedIds } = fromV2;
-      // v2 无 id → v1 active_gym 兜底 → settings 上次已知值
-      const gymId = fromV2.gymId ?? (num(perksV1?.active_gym) || null) ?? fallback.gymId;
-      if (gymId) void setSetting('training:lastGymId', gymId);
-      return {
-        gymId, gymName, unlockedIds,
-        perkMult: parseGymGainPerks(perksV1), perkHits: listGymGainPerks(perksV1),
-        perkRaw: (perksV1 && typeof perksV1 === 'object' ? perksV1 : null),
-      };
-    } catch {
-      return fallback;
-    }
-  })).value;
+  const [perksV1, gymV2] = await Promise.all([
+    perksCache.getOrLoad(undefined, () => API.raw('user', 'perks')).then((r) => r.value).catch(() => null),
+    API.v2('/user/gym').catch(() => null),
+  ]);
+  const fromV2 = parseGymInfoV2(gymV2);
+  // v2 无 id → v1 active_gym 兜底 → settings 上次已知值
+  const gymId = fromV2.gymId ?? (num(perksV1?.active_gym) || null) ?? await lastKnownGymId();
+  if (gymId) void setSetting('training:lastGymId', gymId);
+  return {
+    gymId,
+    gymName: fromV2.gymName,
+    unlockedIds: fromV2.unlockedIds,
+    perkMult: parseGymGainPerks(perksV1),
+    perkHits: listGymGainPerks(perksV1),
+    perkRaw: perksV1 && typeof perksV1 === 'object' ? perksV1 : null,
+  };
 }

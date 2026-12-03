@@ -15,7 +15,8 @@ describe('固定信息表 · 装载', () => {
   it('测试环境已装载，且条目数量与官方一致', () => {
     expect(isCatalogReady()).toBe(true);
     const meta = catalogMeta() ?? cat().meta;
-    expect(meta.counts.items).toBe(1509);
+    // 官方 /v2/torn/items 条目数：2026-12-03 为 1514（v0.9.9 重新生成目录后含新增 1558–1562）
+    expect(meta.counts.items).toBe(1514);
     expect(meta.counts.stocks).toBe(35);
     expect(meta.counts.shops).toBe(14);
     expect(meta.generatedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
@@ -34,10 +35,10 @@ describe('固定信息表 · 装载', () => {
     expect(catalogItemImage(206)).toBe('https://www.torn.com/images/items/206/large.png');
   });
 
-  it('物品：不是每件都能回收（1509 里有 920 件 sellPrice 为 null）', () => {
+  it('物品：不是每件都能回收（1514 里有 925 件 sellPrice 为 null）', () => {
     expect(catalogItemSellPrice(206)).toBe(825000);
     const noVendor = cat().allItems().filter((i) => i.sellPrice === null);
-    expect(noVendor.length).toBe(920);
+    expect(noVendor.length).toBe(925);   // 占位：随目录条目数同步（1514 里 925 件无官方回收价）
   });
 
   it('股票：名字 / 缩写 / 图片 / 分红信息', () => {

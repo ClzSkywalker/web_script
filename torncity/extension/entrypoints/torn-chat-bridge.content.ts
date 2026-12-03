@@ -1,16 +1,14 @@
-// Torn 聊天桥 · 隔离世界脚本（薄壳；协议在 lib/torn-site/protocol.ts，扩展页编排在其 chatClient.ts）
-// 职责只有一件，脚本自身绝不发起任何网络请求：
-// 1) 监听扩展页（帮派战目标看板等）转发的 {type:'torn:openDm'} → 经 window.postMessage 交给
-//    MAIN 世界脚本（torn-chat-main.content.ts）执行 openDm 三级降级链 → 等结果回传给扩展页。
-//    为什么拆两个世界：隔离世界读不到页面 JS 挂在 DOM 上的 React fiber 键（__reactProps$ 等），
-//    openDm 定位必须跑在 MAIN 世界；而 chrome.* 消息 API 只在隔离世界可用。
-// 合规边界（Torn《SCRIPTING ABUSE》规则）：只读取用户手动浏览页面的 DOM；聊天调起只由用户在看板中
-//   逐个手动点击触发，绝不自动化、绝不批量、不自动发消息；DM 服务端同步由 Torn 原生 tchat 完成。
+// Torn 聊天桥 · 隔离世界内容脚本（v0.6.31 起只剩这一个世界）
+//
+// 职责：监听扩展页的 {type:'torn:openDm'} → 点一次该玩家**已存在**的聊天页签 → 回报结果。
+// 脚本自身零网络请求；不读 React fiber、不合成输入、不代替用户搜索（合规边界见 lib/torn-site/openDm.ts）。
+//
+// 为什么不再需要 MAIN 世界脚本：只有「直调 tchat 内部 openDm」才必须跑在页面世界（fiber 键在隔离世界
+// 看不到）。砍掉那条路径后，点击已存在的元素与读 DOM 都在隔离世界完成，协议也从 postMessage 双跳
+// 变成一次 runtime 消息（lib/torn-site/protocol.ts）。
 import { defineContentScript, browser } from '#imports';
-import {
-  TORN_POST_FLAG, MSG_OPEN_DM, MSG_OPEN_DM_RESULT, DM_BRIDGE_TIMEOUT_MS,
-  newRequestId, type BridgeResult,
-} from '../lib/torn-site/protocol';
+import { MSG_OPEN_DM } from '../lib/torn-site/protocol';
+import { handleOpenDm } from '../lib/torn-site/openDm';
 import { logger } from '../lib/core/log';
 
 const log = logger('chat');
@@ -19,42 +17,15 @@ export default defineContentScript({
   matches: ['https://www.torn.com/*'],
   runAt: 'document_idle',
   main() {
-    // ── MAIN 世界结果回传：按 requestId 配对唤醒等待者 ──
-    const pending = new Map<string, { resolve: (r: BridgeResult) => void; timer: number }>();
-    window.addEventListener('message', (e: MessageEvent) => {
-      const d = e.data as { flag?: unknown; type?: string; requestId?: string; ok?: boolean; stage?: string; message?: string } | null;
-      if (e.source !== window || d?.flag !== TORN_POST_FLAG || d.type !== MSG_OPEN_DM_RESULT || !d.requestId) return;
-      const p = pending.get(d.requestId);
-      if (!p) return;
-      clearTimeout(p.timer);
-      pending.delete(d.requestId);
-      p.resolve({ ok: !!d.ok, stage: String(d.stage ?? 'unknown'), message: String(d.message ?? '') });
-    });
-
-    // ── 扩展页消息入口：torn:openDm {xid, name} → 转发 MAIN 世界 → 回传 {ok, stage, message} ──
-    // 回应走 sendResponse + 同步 return true（Chrome 148 之前不认监听器返回 Promise，
-    // 那时扩展页收到 undefined 会把「调起成功」误判成「桥未就绪」而直接开资料页）
+    // 纯同步：点一下已存在的页签不需要等任何东西，直接 sendResponse 回结果。
+    // （早期三跳链路要走 postMessage + 等 MAIN 世界回传，才有 return true 与 15s 兜底超时；
+    //   v0.6.31 删掉那条链路后这些都不需要了。）
     browser.runtime.onMessage.addListener((msg: unknown, _sender, sendResponse) => {
       const m = msg as { type?: string; xid?: unknown; name?: unknown } | null;
       if (m?.type !== MSG_OPEN_DM) return false;
-      void forwardOpenDm(Number(m.xid), String(m.name ?? '')).then(sendResponse);
-      return true;
+      sendResponse(handleOpenDm(Number(m.xid), String(m.name ?? '')));
+      return false;
     });
-
-    // 整体兜底超时（15s：MAIN 链内部各级 waitFor 有界，正常亚秒级成功；
-    // 失败路径超时后由扩展页降级开资料页，不让用户久等）
-    function forwardOpenDm(xid: number, name: string): Promise<BridgeResult> {
-      const requestId = newRequestId();
-      return new Promise<BridgeResult>((resolve) => {
-        const timer = window.setTimeout(() => {
-          pending.delete(requestId);
-          resolve({ ok: false, stage: 'timeout', message: '聊天桥响应超时' });
-        }, DM_BRIDGE_TIMEOUT_MS);
-        pending.set(requestId, { resolve, timer });
-        window.postMessage({ flag: TORN_POST_FLAG, type: MSG_OPEN_DM, requestId, xid, name }, window.location.origin);
-      });
-    }
-
     log.info('聊天桥（隔离世界）已注入');
   },
 });

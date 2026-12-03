@@ -29,18 +29,23 @@ export interface IndustryCatalog {
 let cached: IndustryCatalog | null = null;
 let pending: Promise<IndustryCatalog | null> | null = null;
 
-function fileUrl(): string {
+function fileUrl(): string | null {
   const runtime = (globalThis as { chrome?: { runtime?: { getURL(path: string): string } } }).chrome?.runtime;
   if (runtime?.getURL) return runtime.getURL(`${DIR}/${FILE}`);
+  // 本地预览（有 window）用绝对路径；Node / 单测没有可解析的基线 URL，直接判「无资料」——
+  // 否则 fetch('/data/...') 每次都抛 TypeError 并打一条 warn，把测试输出染红（审核 B6）
+  if (typeof window === 'undefined') return null;
   return `/${DIR}/${FILE}`;
 }
 
 /** 装载静态资料（幂等）。失败返回 null，不抛。 */
 export function loadIndustryCatalog(): Promise<IndustryCatalog | null> {
   if (cached) return Promise.resolve(cached);
+  const url = fileUrl();
+  if (!url) return Promise.resolve(null);
   pending ??= (async () => {
     try {
-      const res = await fetch(fileUrl());
+      const res = await fetch(url);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const doc = (await res.json()) as CatalogDoc;
       const list = Object.values(doc.types ?? {})

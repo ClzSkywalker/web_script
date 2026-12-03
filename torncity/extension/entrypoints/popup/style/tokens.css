@@ -12,6 +12,11 @@
   --c-yellow: #facc15;
   --c-red: #ef4444;
   --c-purple: #c084fc;
+  /* 收支构成饼图的类别色：8 色固定序列 + 「其他」中性灰。
+     与语义色（正/负/警示）分开——绿色同时表示「收入」和「某个分类」会互相干扰 */
+  --cat-1: #4ade80; --cat-2: #38bdf8; --cat-3: #c084fc; --cat-4: #facc15;
+  --cat-5: #fb923c; --cat-6: #2dd4bf; --cat-7: #f472b6; --cat-8: #93c5fd;
+  --cat-o: #5b636e;
   /* 滚动条皮肤（唯一消费方 style/scrollbar.css，规范见 docs/common/UI布局规范.md §4） */
   --c-sb-size: 10px;
   --c-sb-thumb: #39414b;

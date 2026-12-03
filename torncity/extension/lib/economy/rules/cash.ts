@@ -1,5 +1,6 @@
 // 经济收益模块 · 现金收支规则：犯罪 / 抢钱 / 任务 / 帮派资金 / 点数 / 工资 / 赌场 / 旅行 / 贷款 / 公司（纯粹表顺序：RULES 先匹配先生效，调整条目顺序会改变归类结果）
 import { cash, d, num, POINTS_ITEM_ID } from './shared';
+import type { CashCategory } from '../types';
 import type { FlowDir, LedgerPost, LogRule } from './shared';
 
 export const CASH_RULES: LogRule[] = [
@@ -33,8 +34,11 @@ export const CASH_RULES: LogRule[] = [
     build: (e) => ({ posts: [cash('in', num(d(e).money))], cashCategory: 'mission' }),
   },
   {
+    // 只有 `Bounty claim` = 我领了别人的悬赏，钱进我钱包。同族的三条一律不算钱：
+    // `Bounty claim lister`（别人领走我挂的赏金）、`Bounty claim target`（挂在我身上的赏金被领走）、
+    // `Bounty place receive`（别人挂我）都是通知，官方索引给的也是 0 位；我出的钱已经由 `Bounty place` 记过。
     id: 'bounty-claim', label: '领取悬赏',
-    test: (t) => t === 'Bounty claim lister' || t === 'Bounty claim',
+    test: (t) => t === 'Bounty claim',
     build: (e) => ({ posts: [cash('in', num(d(e).bounty_reward))], cashCategory: 'bounty' }),
   },
   {
@@ -65,9 +69,11 @@ export const CASH_RULES: LogRule[] = [
     build: (e) => ({ posts: [cash('in', num(d(e).money_given))], cashCategory: 'internal', internal: true, note: '帮派资金' }),
   },
   {
-    // 帮派收益（rw / oc）不是打进钱包，而是记进我名下的帮派资金余额：余额增减就是收益本身。
-    // 实测 400 天 68 笔、净 +2.13b（正 56 笔 / 负 12 笔为扣回）
-    id: 'faction-balance', label: '帮派收益（名下余额变动）',
+    // 帮我名下的帮派资金余额增减＝我的帮派收益 / 支出（用户口径：这是在改我帮派账户里的存储，
+    // 正常记收支）。balance_before / balance_after 就是这笔变动前后的余额。
+    // **别按 data.user 过滤**：那是发起 / 归属成员，实战里和我自己的 id 并不一致，
+    // 按它过滤会把真收益全丢掉（45 天 362m 全是「不是我」的 id，但确实是我的帮派账户）。
+    id: 'faction-balance', label: '帮派收益（我名下余额变动）',
     test: (t) => t === 'Faction money balance change receive',
     build: (e) => {
       const data = d(e);
@@ -97,22 +103,19 @@ export const CASH_RULES: LogRule[] = [
     // 打工发薪：`Job pay` / `Company employee pay` 的金额在 data.pay
     // （实测 Job pay：{"pay":600,"job":"Law","job_points":2,...}），标题文本里也有 $ 数字，两处都对得上。
     // `Company director pay` 实测只有 job_points / working_stats_received，**没有金额**——老板不领工资，
-    // 其收益来自「经营数据」的公司利润（老板全额 / 代持 × 分成比例），所以这条只记内部提取，
-    // 绝不重复计收入（否则同一笔利润会被算两遍）。
+    // 其收益来自「经营数据」的公司利润（老板全额 / 代持 × 分成比例），所以这条直接不记，
+    // 绝不重复计收入（否则同一笔利润会被算两遍），也不留一条 0 元的分录占位。
     id: 'labor-pay', label: '工资 / 公司提取',
     test: (t) => t === 'Job pay' || t === 'Company employee pay' || t === 'Company director pay'
       || t === 'Job special gain money' || t === 'Company special gain money',
     build: (e) => {
       const data = d(e);
       const amount = num(data.pay ?? data.money ?? data.amount ?? data.value);
-      if ((e.details?.title ?? '') === 'Company director pay') {
-        return {
-          posts: [cash('in', amount)], cashCategory: 'company_withdraw', internal: true,
-          note: '公司提取（老板不领工资，这条日志没有金额；收益按经营数据里的公司利润确认，此处不重复计）',
-        };
-      }
+      if ((e.details?.title ?? '') === 'Company director pay') return null;
+      // 工资按官方类型分科目：打工发薪 / 公司发薪是两件事（老板给不给发薪是第三件，见上面的公司提取）
+      const wageCat: CashCategory = (e.details?.title ?? '').startsWith('Company') ? 'company_pay' : 'job_pay';
       return {
-        posts: [cash('in', amount)], cashCategory: 'labor', missingAmount: amount === 0,
+        posts: [cash('in', amount)], cashCategory: wageCat, missingAmount: amount === 0,
         note: amount === 0 ? '这条日志没有金额字段；如需计入请在「手动项」补记' : undefined,
       };
     },

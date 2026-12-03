@@ -93,7 +93,7 @@ export function mergePositions(
       req: a.req ?? b.req ?? 0,
       secondary: a.secondary ?? b.secondary ?? null,
       req2: a.req2 ?? b.req2 ?? 0,
-      gain: Object.keys(a.gain || {}).length ? a.gain! : (b.gain || {}),
+      gain: a.gain && Object.keys(a.gain).length ? a.gain : (b.gain ?? {}),
       special: a.special ?? b.special ?? null,
       order: a.order ?? b.order ?? 999,
     };

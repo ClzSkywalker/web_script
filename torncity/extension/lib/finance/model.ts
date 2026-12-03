@@ -164,7 +164,8 @@ export function buildRows(records: FinanceRecord[]): FinanceRow[] {
         employeesHired: numOr0(r.raw.employeesHired) || null,
       });
     } else {
-      const c = r.cols!;
+      const c = r.cols;
+      if (!c) continue;                    // 既无 raw 也无解析列（防御）：不产出该行
       rows.push({
         date: r.date, source: r.source, ts: r.ts,
         income: numOr0(c.income), wages: numOr0(c.wages), ad: numOr0(c.ad), cost: numOr0(c.cost),

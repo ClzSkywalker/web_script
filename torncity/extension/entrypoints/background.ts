@@ -14,7 +14,7 @@ const log = logger('background');
 // A2 启动补采：浏览器启动时尝试一次（F1 实测 daily 字段保留至下次日报，窗口约 24h，可补昨日）。
 // 备份自动触发（需求 docs/common/备份模块-需求文档.md §6.1）：
 //   采集成功后顺带节流检查（'collect'，24h）+ 每周兜底闹钟（'alarm'，绕过节流）+ 启动补漏（'startup'，24h）。
-// 合规：仅定时调用官方 API 只读 selection（每日 ≤2 次闹钟 + ≤1 次启动），走 1200ms 串行限速客户端；
+// 合规：仅定时调用官方 API 只读 selection（每日 ≤2 次闹钟 + ≤1 次启动），走 1000ms 串行限速客户端；
 //       备份写用户自有存储（WebDAV 启用 → 云端；未启用 → 本地下载目录 downloads 权限），不碰游戏站请求。
 const ALARMS = [
   { name: 'finance-collect-b1', hour: 18, minute: 25 },

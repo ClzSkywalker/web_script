@@ -4,7 +4,7 @@
 //  · 买入按实付、卖出按实收（日志给了金额就用金额），否则用估值单价
 //  · 帮派 / 公司资金往来属内部转移：只做对账，不进收入、不计支出
 import { itemName } from './names';
-import { parseLogEntries } from './parse';
+import { parseLogEntries, type ParseBatchResult } from './parse';
 import {
   CASH_LABEL, POINTS_ITEM_ID, POINTS_ITEM_NAME, isStockItem,
   type CashCategory, type ItemQuote, type LedgerEvent, type LedgerPost, type ManualEntry, type RawLogEntry,
@@ -17,7 +17,6 @@ export interface ReportInput {
   pointsPrice: number | null;
   from: number;
   to: number;
-  manual?: ManualEntry[];
   /** 赌场是否计入收支（默认计入）；关掉则下注与赢回一起排除 */
   includeCasino?: boolean;
   /** 老板 / 委托人 XID：转给他们的钱算分成结算（内部往来） */
@@ -28,6 +27,11 @@ export interface ReportInput {
   memoOverrides?: Record<string, 'faction' | 'own'>;
   /** 公司利润中属于我的部分（老板 = 全额；代持 = 利润 × 分成比例），来自经营数据模块 */
   companyIncome?: number;
+  /**
+   * 已解析的事件（可省略）。给了就复用，避免同一次刷新被
+   * buildReport / buildFlows 各解析一遍；调用方须保证它就是 in-range entries 的解析结果。
+   */
+  parsed?: ParseBatchResult;
 }
 
 /** 表外备忘行：帮派物资（不是我的资产，只记数量；valueUsed 仅供说明「自己买要花多少」） */
@@ -111,9 +115,6 @@ export interface Report {
   transferred: number;
   cashRows: CashRow[];
   itemRows: ItemRow[];
-  recurringIn: number;
-  recurringOut: number;
-  coverage: number | null;
   unpricedItems: number;
   /** 区间内确认为收入的公司利润（老板全额 / 代持按比例） */
   companyIncome: number;
@@ -123,11 +124,14 @@ export interface Report {
   memoValue: number;
 }
 
-const PURCHASE_CATEGORIES: CashCategory[] = ['purchase', 'points_buy'];
+/** 采购类支出：钱换成了物品 / 点数 / 资产，算「花掉了但账本里有东西」，与纯消耗区分 */
+const PURCHASE_CATEGORIES: CashCategory[] = [
+  'bazaar_buy', 'itemmarket_buy', 'shop_buy', 'abroad_buy', 'ammo_buy', 'asset_buy', 'auction_buy', 'points_buy',
+];
 
 export function buildReport(input: ReportInput): Report {
   const inRange = input.entries.filter((e) => e && e.timestamp >= input.from && e.timestamp <= input.to);
-  const parsed = parseLogEntries(inRange, {
+  const parsed = input.parsed ?? parseLogEntries(inRange, {
     pointsPrice: input.pointsPrice,
     principalXids: input.principalXids,
     companyMode: input.companyMode,
@@ -136,7 +140,8 @@ export function buildReport(input: ReportInput): Report {
   // 关掉赌场 = 赌场整块出账：下注（casino）与赢回（casino_win）必须一起排除，
   // 只排支出会把赢的钱当成凭空的收入，净收益虚高。
   const events: LedgerEvent[] = parsed.events.filter(
-    (e) => input.includeCasino !== false || (e.cashCategory !== 'casino' && e.cashCategory !== 'casino_win'),
+    (e) => e.ts >= input.from && e.ts <= input.to
+      && (input.includeCasino !== false || (e.cashCategory !== 'casino' && e.cashCategory !== 'casino_win')),
   );
 
   const cashByCat = new Map<CashCategory, { count: number; amount: number; missing: boolean }>();
@@ -166,7 +171,9 @@ export function buildReport(input: ReportInput): Report {
    * paid 只用来记「这一批实际付了多少现金」，供界面显示「买得多便宜」，不参与任何口径。
    */
   const bumpItem = (p: LedgerPost, kind: 'in' | 'sale' | 'consume', value: number, paid = 0) => {
-    const id = p.itemId!;
+    // 物品分录必须带 id（点数 = -1）；没有 id 的分录在 parse 层已被滤掉，这里防御一次
+    const id = Number(p.itemId);
+    if (!id) return;
     const q = quoteOf(id);
     const row = itemMap.get(id) ?? {
       itemId: id, name: q?.name ?? itemName(id) ?? `#${id}`, unitPrice: q?.unitPrice ?? null,
@@ -243,23 +250,6 @@ export function buildReport(input: ReportInput): Report {
     if (cashPosts.length && e.cashCategory) bump(cashByCat, e.cashCategory, cashAmount, !!e.missingAmount);
   }
 
-  // 手动科目：贷款利息（支出）与固定月薪 / 分成（收入）都按月额 × 天数 / 30 摊到区间
-  for (const m of input.manual ?? []) {
-    if (m.type === 'loan') {
-      const interest = loanInterestForRange(m, input.from, input.to);
-      if (interest > 0) {
-        cashOut += interest;
-        bump(cashByCat, 'loan_interest', interest, false);
-      }
-      continue;
-    }
-    const amount = monthlyProrated(m, input.from, input.to);
-    if (amount > 0) {
-      cashIn += amount;
-      bump(cashByCat, 'labor', amount, false);
-    }
-  }
-
   // 公司利润：提取/存入算内部转移，所以利润本身要单独确认为收入（老板全额 / 代持按比例）
   if (input.companyIncome && input.companyIncome > 0) {
     cashIn += input.companyIncome;
@@ -307,10 +297,6 @@ export function buildReport(input: ReportInput): Report {
   const transferred = itemTransfer;
   const net = cashIn + itemIn - cashOut - itemConsume - itemTransfer;
 
-  const recurringIn = sumCashCategory(cashRows, ['stock_cash', 'labor'])
-    + itemRows.reduce((s, r) => s + (isStockDividendItem(events, r.itemId) ? r.valueIn : 0), 0);
-  const recurringOut = itemConsume + sumCashCategory(cashRows, ['refill', 'loan_interest']);
-
   return {
     from: input.from,
     to: input.to,
@@ -321,8 +307,6 @@ export function buildReport(input: ReportInput): Report {
     cashIn, cashOut, itemIn, itemConsume, itemTransfer, itemNet,
     net, spend, consumed, transferred,
     cashRows, itemRows,
-    recurringIn, recurringOut,
-    coverage: recurringOut > 0 ? recurringIn / recurringOut : null,
     unpricedItems: itemRows.filter((r) => !r.priced).length,
     companyIncome: input.companyIncome ?? 0,
     memoRows,
@@ -344,14 +328,6 @@ function groupUnknown(entries: RawLogEntry[]): UnknownGroup[] {
     }
   }
   return [...map.values()].sort((a, b) => b.count - a.count);
-}
-
-const sumCashCategory = (rows: CashRow[], cats: CashCategory[]): number =>
-  rows.filter((r) => cats.includes(r.category)).reduce((s, r) => s + r.amount, 0);
-
-/** 该物品在本区间是否有股票分红流入（用于「经常性收入」口径） */
-function isStockDividendItem(events: LedgerEvent[], itemId: number): boolean {
-  return events.some((e) => e.ruleId === 'stock-item' && e.posts.some((p) => p.kind === 'item' && p.itemId === itemId));
 }
 
 /** 贷款在 [from, to] 内的利息（本金 × 月利率 × 天数 / 30，按自然日切分） */

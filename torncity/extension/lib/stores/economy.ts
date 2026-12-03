@@ -2,18 +2,27 @@
 // 展示数据全部由纯函数派生（lib/economy/aggregate），本 store 只负责：配置、手动项、日志同步、估值缓存。
 import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
+import { API } from '../core/api';
+import { XAN_ITEM_ID } from '../core/prices';
 import { DB } from '../core/db';
 import { getPointsUnitPrice } from '../economy/items';
 import { toast } from '../../components/toast';
-import { buildReport, collectSnapshot, coverageGaps, coverageRatio, ensureLogs, readCoverage, readLogs, resolveQuotes, staleManualKeys, todayUtc } from '../economy';
-import type { Coverage } from '../economy';
+import { buildFlows, buildRecurring, buildReport, collectSnapshot, coverageGaps, coverageRatio, ensureLogs, parseLogEntries, readCoverage, readLogs, resolveQuotes, staleManualKeys, todayUtc } from '../economy';
+import type { Coverage, Flows, PropertyView, Recurring, RecurringOverrides, StockDividendView } from '../economy';
+import { POINTS_ITEM_ID, type CashCategory } from '../economy/types';
 import { buildRows, type FinanceRecord } from '../finance';
-import { loadCatalog } from '../catalog';
+import { catalogStock, getCatalog, loadCatalog } from '../catalog';
 import type { EconConfig, EconSnapshot, ItemQuote, ManualEntry, RawLogEntry, Report } from '../economy';
 
 export type RangeKey = '7d' | '30d' | 'month' | 'custom';
 
 const DAY = 86400;
+
+/** 「不在那儿干了」的日志标题：离职 / 被辞 / 退出公司（各自的工资线以此为停发分界） */
+const LEFT_TITLES = new Set(['Job quit', 'Job fired', 'Company quit', 'Company fire receive']);
+/** 两条工资线各自算「最近一次发薪」的标题（与 cash.ts 的 labor-pay 规则同源） */
+const JOB_PAY_TITLES = new Set(['Job pay', 'Job special gain money']);
+const COMPANY_PAY_TITLES = new Set(['Company employee pay', 'Company special gain money']);
 
 /**
  * 需要估值的物品 id：直接取报表的物品行（账面看得见的才要价），不再从日志 data 里二次刮。
@@ -50,13 +59,44 @@ export const useEconomyStore = defineStore('economy', () => {
   const error = ref<string | null>(null);
 
   const report = ref<Report | null>(null);
+  /** 交易明细（时间序流水 + 无时点摊派项），与 report 同一份解析结果 */
+  const flows = ref<Flows | null>(null);
   /** 区间内的原始日志（物品行展开明细用） */
   const lastEntries = ref<RawLogEntry[]>([]);
   const pointsPriceUsed = ref<number | null>(null);
   const snapshots = ref<EconSnapshot[]>([]);
   const quotes = ref<Map<number, ItemQuote>>(new Map());
+  // ── 经常性覆盖（固定 31 天窗口，与页面所选区间无关） ──
+  /** 自己的 user id（判断房产是我出租还是我租住） */
+  const myId = ref<number | null>(null);
+  let myIdLoading: Promise<number | null> | null = null;
+
+  /** 取一次自己的 id 并缓存：页面刷新会多次要它，/key/info 只发一次 */
+  function ensureMyId(): Promise<number | null> {
+    if (myId.value != null) return Promise.resolve(myId.value);
+    myIdLoading ??= API.v2('/key/info')
+      .then((k) => { myId.value = Number(k?.info?.user?.id) || null; return myId.value; })
+      .catch(() => null)
+      .finally(() => { myIdLoading = null; });
+    return myIdLoading;
+  }
+  const propertyViews = ref<PropertyView[] | null>(null);
+  const stockViews = ref<StockDividendView[] | null>(null);
+  const cityBank = ref<{ profit: number; duration: number } | null>(null);
+  /** 31 天窗口的日志聚合（现金科目合计 / refill 点数 / Xanax 用量 / 覆盖天数） */
+  const recurringAgg = ref<{
+    coverDays: number;
+    cashRows: { category: CashCategory | null; amount: number }[];
+    refillPoints: number;
+    xanaxUsed: number;
+    wage: { jobPayAt: number | null; companyPayAt: number | null; leftAt: number | null };
+  } | null>(null);
+
   /** 公司利润来源（区间内有几天落到经营数据、毛利、我的份额）：没数据时页面要能说清为什么是 0 */
   const companyInfo = ref<{ mode: EconConfig['companyMode']; profit: number; days: number; gross?: number } | null>(null);
+
+  /** 当前岗位（`/v2/user/job`：只有岗位名 / 职位，没有日薪）——工资项为 0 时用来说明原因 */
+  const jobInfo = ref<{ name: string; position: string } | null>(null);
 
   const hasManual = computed(() => manual.value.length > 0);
 
@@ -90,6 +130,7 @@ export const useEconomyStore = defineStore('economy', () => {
         principalXids: Array.isArray(row.principalXids) ? row.principalXids : [],
         memoOverrides: row.memoOverrides && typeof row.memoOverrides === 'object' ? row.memoOverrides : {},
         pointsPrice: row.pointsPrice ?? null,
+        recurring: row.recurring && typeof row.recurring === 'object' ? row.recurring : {},
         watermarkTs: row.watermarkTs,
       };
     }
@@ -111,7 +152,7 @@ export const useEconomyStore = defineStore('economy', () => {
     for (const k of staleManualKeys(list.map((m) => m.id), await DB.getAllKeys('econ_manual'))) {
       await DB.remove('econ_manual', k);
     }
-    for (const m of list) await DB.put('econ_manual', JSON.parse(JSON.stringify(m)));
+    await DB.putMany('econ_manual', list.map((m) => JSON.parse(JSON.stringify(m))));
   }
 
   /** 打开页面：读配置/手动项/快照；当天没有快照就补一条；再按区间出报表 */
@@ -217,19 +258,43 @@ export const useEconomyStore = defineStore('economy', () => {
     pointsPriceUsed.value = pointsPrice;
     lastEntries.value = entries;
 
-    const build = (companyIncome: number) => buildReport({
-      entries,
-      companyIncome,
-      quotes: quotes.value,
+    // 解析一次、两处复用：报表（分类汇总）与明细（时间序流水）必须是同一份事件，
+    // 否则两者的合计会在边界上对不上（见方案 §3.2 闭合恒等式）。
+    const parsed = parseLogEntries(entries, {
       pointsPrice,
-      from,
-      to,
-      manual: manual.value,
-      includeCasino: config.value.includeCasino,
       principalXids: config.value.principalXids,
       companyMode: config.value.companyMode,
       memoOverrides: config.value.memoOverrides,
     });
+
+    const build = (companyIncome: number) => {
+      flows.value = buildFlows({
+        entries,
+        parsed,
+        quotes: quotes.value,
+        pointsPrice,
+        companyIncome,
+        includeCasino: config.value.includeCasino,
+        from,
+        to,
+      });
+      return buildReport({
+        entries,
+        parsed,
+        companyIncome,
+        quotes: quotes.value,
+        pointsPrice,
+        from,
+        to,
+        includeCasino: config.value.includeCasino,
+        principalXids: config.value.principalXids,
+        companyMode: config.value.companyMode,
+        memoOverrides: config.value.memoOverrides,
+      });
+    };
+
+    void refreshRecurringLogs();
+    void loadRecurringExternal();
 
     const companyIncome = await companyIncomeFor(from, to);
     if (seq !== refreshSeq) return;
@@ -284,14 +349,230 @@ export const useEconomyStore = defineStore('economy', () => {
     }
   }
 
+  // ── 经常性覆盖：派生（纯函数在 lib/economy/recurring.ts） ──────────────
+  const recurring = computed<Recurring | null>(() => {
+    const agg = recurringAgg.value;
+    if (!agg) return null;
+    return buildRecurring({
+      coverDays: agg.coverDays,
+      cashRows: agg.cashRows,
+      refillPoints: agg.refillPoints,
+      xanaxUsed: agg.xanaxUsed,
+      properties: propertyViews.value,
+      stocks: stockViews.value,
+      cityBank: cityBank.value,
+      xanaxPrice: quotes.value.get(XAN_ITEM_ID)?.unitPrice ?? null,
+      pointsPrice: pointsPriceUsed.value,
+      manual: manual.value,
+      overrides: config.value.recurring ?? {},
+      wage: agg.wage,
+      job: jobInfo.value,
+    });
+  });
+
+  /** 房产：owner 是不是我，决定这套房进收入还是进支出 */
+  function mapProperties(json: { properties?: Record<string, any>[] }, me: number | null): PropertyView[] {
+    return (json.properties ?? []).map((p) => ({
+      name: p?.property?.name ?? `房产 #${p?.id ?? '?'}`,
+      mine: me != null && Number(p?.owner?.id) === me,
+      rented: p?.status === 'rented',
+      forRent: p?.status === 'for_rent',
+      costPerDay: Number(p?.cost_per_day) || 0,
+      daysLeft: Number(p?.rental_period_remaining) || 0,
+      upkeepPerDay: (Number(p?.upkeep?.property) || 0) + (Number(p?.upkeep?.staff) || 0),
+      users: Array.isArray(p?.used_by) ? p.used_by.length : 0,
+      occupied: Array.isArray(p?.used_by) && me != null && p.used_by.some((u: { id?: number }) => Number(u?.id) === me),
+    }));
+  }
+
+  /** 官方股票目录里的分红描述分四类：`$12,000,000` / `1x Drug Pack` / `100 points` / 加成（+能量、广告位…） */
+  function parseStockBonus(desc: string): { kind: 'cash' | 'item' | 'points' | 'bonus'; amount: number; itemName?: string; qty?: number } {
+    const t = (desc ?? '').trim();
+    const cash = /^\$([\d,]+)$/.exec(t);
+    if (cash) return { kind: 'cash', amount: Number(cash[1].replace(/,/g, '')) };
+    const item = /^(\d+)\s*x\s+(.+)$/i.exec(t);
+    if (item) return { kind: 'item', amount: 0, qty: Number(item[1]), itemName: item[2].trim() };
+    const pts = /^(\d+)\s+points?$/i.exec(t);
+    if (pts) return { kind: 'points', amount: Number(pts[1]) };
+    return { kind: 'bonus', amount: 0 };
+  }
+
+  /** 物品名（官方目录里的英文名）→ 物品 id，用来给「1x Drug Pack」这类分红估值 */
+  let itemIdByNameCache: Map<string, number> | null = null;
+  function itemIdByName(name: string): number | null {
+    if (!itemIdByNameCache) {
+      itemIdByNameCache = new Map();
+      for (const it of getCatalog()?.allItems() ?? []) {
+        itemIdByNameCache.set(it.name.toLowerCase(), it.id);
+      }
+    }
+    return itemIdByNameCache.get(name.toLowerCase()) ?? null;
+  }
+
+  /** 股票：分红周期 / 达标股数来自官方目录，每次分红的**价值**则要按类型折钱 */
+  function mapStocks(
+    json: { stocks?: Record<string, any>[] },
+    quotesMap: Map<number, ItemQuote>,
+    pointsPrice: number | null,
+  ): StockDividendView[] {
+    return (json.stocks ?? []).map((s) => {
+      const info = catalogStock(s?.id);
+      const bonus = parseStockBonus(String(info?.bonus?.description ?? ''));
+      let perValue = bonus.amount;
+      let note = String(info?.bonus?.description ?? '').trim();
+      if (bonus.kind === 'item' && bonus.itemName) {
+        const id = itemIdByName(bonus.itemName);
+        const unit = id != null ? quotesMap.get(id)?.unitPrice ?? null : null;
+        perValue = unit != null ? unit * (bonus.qty ?? 1) : 0;
+      } else if (bonus.kind === 'points') {
+        perValue = pointsPrice != null ? bonus.amount * pointsPrice : 0;
+        note = `${bonus.amount} 点`;
+      }
+      const invested = Array.isArray(s?.transactions)
+        ? s.transactions.reduce((sum: number, t: { shares?: number; price?: number }) =>
+          sum + (Number(t?.shares) || 0) * (Number(t?.price) || 0), 0)
+        : 0;
+      return {
+        sym: info?.acronym ?? info?.name ?? `#${s?.id ?? '?'}`,
+        shares: Number(s?.shares) || 0,
+        need: Number(info?.bonus?.requirement) || 0,
+        freq: Number(info?.bonus?.frequency) || 31,
+        perValue,
+        kind: bonus.kind,
+        note,
+        invested,
+      };
+    });
+  }
+
+  /** 拉房产 / 股票 / 定存三个只读接口（29 秒服务端缓存，失败就降级成只用日志） */
+  async function loadRecurringExternal() {
+    try {
+      await ensureMyId();
+      propertyViews.value = mapProperties(await API.v2('/user/properties'), myId.value);
+      const job = await API.v2('/user/job').catch(() => null);
+      const j = job?.job;
+      jobInfo.value = j && typeof j.name === 'string' && j.name
+        ? { name: j.name, position: String(j.position ?? '') }
+        : null;
+      const money = await API.v2('/user/money');
+      const cb = money?.money?.city_bank;
+      cityBank.value = cb && Number(cb.profit) > 0 && Number(cb.duration) > 0
+        ? { profit: Number(cb.profit), duration: Number(cb.duration) }
+        : null;
+      const stocksJson = await API.v2('/user/stocks');
+      // 物品类分红（`1x Drug Pack`）要先有估值才能折钱：把缺的报价补上再建视图
+      const needed: number[] = [];
+      for (const s of stocksJson?.stocks ?? []) {
+        const bonus = parseStockBonus(String(catalogStock(s?.id)?.bonus?.description ?? ''));
+        if (bonus.kind !== 'item' || !bonus.itemName) continue;
+        const id = itemIdByName(bonus.itemName);
+        if (id != null && !quotes.value.has(id)) needed.push(id);
+      }
+      if (needed.length) {
+        const extra = await resolveQuotes(needed).catch(() => new Map<number, ItemQuote>());
+        if (extra.size) {
+          const merged = new Map(quotes.value);
+          for (const [k, v] of extra) merged.set(k, v);
+          quotes.value = merged;
+        }
+      }
+      stockViews.value = mapStocks(stocksJson, quotes.value, pointsPriceUsed.value);
+    } catch {
+      // 没权限（key 不是 Full Access）或掉线：房产 / 分红两块缺数据，卡片照常显示日志那部分
+    }
+  }
+
+  /** 31 天窗口的日志聚合：只读本地库，不触发网络 */
+  async function refreshRecurringLogs() {
+    const now = Math.floor(Date.now() / 1000);
+    const win = { from: now - 31 * DAY, to: now };
+    const rows = await readLogs(win.from, win.to);
+    const entries: RawLogEntry[] = rows.map((r) => ({
+      id: r.id,
+      timestamp: r.ts,
+      details: { id: r.typeId ?? 0, title: r.title, category: r.category },
+      data: r.data,
+      params: r.params,
+    }));
+    const parsed = parseLogEntries(entries, {
+      pointsPrice: pointsPriceUsed.value,
+      principalXids: config.value.principalXids,
+      companyMode: config.value.companyMode,
+      memoOverrides: config.value.memoOverrides,
+    });
+    const byCat = new Map<CashCategory, number>();
+    let refillPoints = 0;
+    let xanaxUsed = 0;
+    for (const e of parsed.events) {
+      if (e.internal) continue;
+      const cash = e.posts.filter((p) => p.kind === 'cash').reduce((sum, p) => sum + p.amount, 0);
+      if (e.cashCategory && cash > 0) byCat.set(e.cashCategory, (byCat.get(e.cashCategory) ?? 0) + cash);
+      const isRefill = /refill/i.test(e.title);
+      for (const p of e.posts) {
+        if (p.kind !== 'item' || p.dir !== 'out') continue;
+        if (p.itemId === POINTS_ITEM_ID && isRefill) refillPoints += p.qty ?? 0;
+        if (p.itemId === XAN_ITEM_ID && p.reason === 'consume') xanaxUsed += p.qty ?? 0;
+      }
+    }
+    // 工资项的有效性按原始日志行判：离职 / 被辞 / 退出公司这些时刻，与两条工资线各自最后一次发薪比。
+    // 不看 parsed.events——`Job quit` 这类日志被归进「已知忽略」，本来就进不了账本事件流。
+    let leftAt = 0;
+    const lastPayAt: Partial<Record<'job_pay' | 'company_pay', number>> = {};
+    for (const r of rows) {
+      if (LEFT_TITLES.has(r.title)) leftAt = Math.max(leftAt, r.ts);
+      if (JOB_PAY_TITLES.has(r.title)) lastPayAt.job_pay = Math.max(lastPayAt.job_pay ?? 0, r.ts);
+      if (COMPANY_PAY_TITLES.has(r.title)) lastPayAt.company_pay = Math.max(lastPayAt.company_pay ?? 0, r.ts);
+    }
+    const cov = coverage.value.length ? coverage.value : await readCoverage();
+    // 覆盖天数取「覆盖表比例」与「本地实际有日志的天数」的较大值：
+    // 只用了 7 天区间时覆盖表只有 7 天，但库里可能存着更早的日志——按 7 天折算会把日均用量放大 4 倍。
+    const loggedDays = new Set(rows.map((r) => new Date(r.ts * 1000).toISOString().slice(0, 10))).size;
+    recurringAgg.value = {
+      coverDays: Math.min(31, Math.max(Math.round(coverageRatio(cov, win) * 31), loggedDays)),
+      cashRows: [...byCat].map(([category, amount]) => ({ category, amount })),
+      refillPoints,
+      xanaxUsed,
+      wage: {
+        jobPayAt: lastPayAt.job_pay ?? null,
+        companyPayAt: lastPayAt.company_pay ?? null,
+        leftAt: leftAt || null,
+      },
+    };
+  }
+
+  /** 31 天日志不够时手动补抓（只补缺口，抓过的区间不再重抓） */
+  async function ensureRecurringDays() {
+    const now = Math.floor(Date.now() / 1000);
+    syncing.value = true;
+    try {
+      const r = await ensureLogs(now - 31 * DAY, now, { force: false });
+      if (r.fetched > 0) toast(`已补抓 ${r.fetched} 条日志`, 'success');
+      await refreshCoverage();
+      await refreshRecurringLogs();
+    } catch (e) {
+      toast((e as Error).message, 'error', 6000);
+    } finally {
+      syncing.value = false;
+    }
+  }
+
+  /** 人工覆盖项（用量 / 单价 / 分摊 / 开关）：合并后落库，原值仍按日志与 API 算 */
+  async function setRecurringOverride(patch: Partial<RecurringOverrides>) {
+    const next = { ...(config.value.recurring ?? {}), ...patch };
+    await saveConfig({ recurring: next });
+  }
+
   async function onRefresh() {
     await sync(false);
   }
 
   return {
     config, manual, range, customFrom, customTo, loading, syncing, syncInfo, priceInfo, error,
-    report, snapshots, quotes, hasManual, lastEntries, pointsPriceUsed, companyInfo,
+    report, flows, snapshots, quotes, hasManual, lastEntries, pointsPriceUsed, companyInfo,
     coverage, covered, backfillStopped,
+    recurring, myId, propertyViews, stockViews, cityBank, jobInfo,
     init, sync, ensure, refresh, refreshCoverage, onRefresh, saveConfig, saveManual,
+    ensureRecurringDays, setRecurringOverride,
   };
 });

@@ -5,12 +5,11 @@
 import { browser } from '#imports';
 import { DB, getSetting, setSetting } from '../db';
 import {
-  BACKUP_ROOT, MANUAL_KEEP_ROUNDS, getDomain, planAutoExport, planImport, planManualExport,
-  roundStamp, validateBackupFile,
-  type BackupDomainMeta, type ExportDomainInput, type ImportMode, type ImportStats,
-  type WatermarkEntry, type Watermarks,
+  BACKUP_DOMAINS, MANUAL_KEEP_ROUNDS, autoPath, getDomain, makeShardPlan, manualPath,
+  planImport, roundStamp, shardChanged, validateBackupFile,
+  type BackupDomainMeta, type ImportMode, type ImportStats, type WatermarkEntry, type Watermarks,
 } from './registry';
-import { exportAllDomainRows, importDomainRows } from './domains';
+import { forEachDomainShard, importDomainRows } from './domains';
 import { WebdavClient, type WebdavConfig } from './webdav';
 import { getWebdavConfig, setWebdavState } from './webdavConfig';
 import { logger } from '../log';
@@ -65,64 +64,77 @@ async function saveFile(filename: string, json: string, conflict: 'overwrite' | 
 export async function runAutoBackup(): Promise<BackupRunResult> {
   await DB.init();
   const cfg = await getWebdavConfig();
+  const version = appVersion();
   if (cfg?.enabled) {
     // 云备份模式（2026-11-29）：分片只上传 WebDAV，不写本地下载目录。SW 内落盘只能走 data: URL，
     // Chrome 会忽略 filename 参数（Chromium 已知问题）→ 文件落成「下载 (N).json」且下载历史条目
     // 持续膨胀（用户实测反馈纯噪音）；云端已是完整副本，本地落盘仅保留给未配置网盘的降级路径。
-    const inputs = await exportAllDomainRows();
-    const cloud = await syncCloud(inputs);
+    const cloud = await syncCloud(version);
     await setSetting(K_LAST_ERROR, cloud.error ?? null);
     if (!cloud.error) await setSetting(K_LAST_AUTO, Date.now());
     return { wroteFiles: cloud.uploaded, cloud };
   }
-  // 本地降级路径（云备份未启用时的唯一备份层）：落盘到下载目录，水位线增量
-  const watermarks = (await getSetting<Watermarks>(K_WATERMARKS)) ?? {};
-  const inputs = await exportAllDomainRows();
-  const plans = planAutoExport(inputs, watermarks, appVersion());
+  // 本地降级路径（云备份未启用时的唯一备份层）：落盘到下载目录，水位线增量。
+  // 2026-12-03 起按分片流式导出（审核 F2）：一次只持有一年的行，写完即释放——
+  // 此前 exportAllDomainRows() 把全部域的全部行读进内存，econ_log 三年就是几十 MB 的峰值。
+  //
   // 分片级容错（2026-11-29）：原先任一分片失败会作废整轮（水位线与 lastAutoAt 都不落库）→
   // 每个触发点全量重试，开弹窗触发的轮次还会反复弹下载 UI 顶掉弹窗。改为单分片失败只跳过它：
   // 成功者照常记水位线（下次不再写），失败者下次触发自动重试（覆盖式语义，无半态）；
   // 全部成功才推进节流时钟 lastAutoAt，失败摘要记 backup.lastError 供设置页展示。
+  const watermarks = (await getSetting<Watermarks>(K_WATERMARKS)) ?? {};
   let failed = 0;
-  for (const p of plans) {
-    try {
-      await saveFile(p.filename, p.json, 'overwrite');
-      const wm: Record<string, WatermarkEntry> = watermarks[p.domainId] ?? {};
-      wm[p.shardKey] = p.watermark;
-      watermarks[p.domainId] = wm;
-    } catch (e) {
-      failed++;
-      log.warn(`分片落盘失败：${p.filename}`, e);
-    }
+  let wrote = 0;
+  let seen = 0;
+  for (const domain of BACKUP_DOMAINS) {
+    await forEachDomainShard(domain, async (shard) => {
+      seen++;
+      const wm: Record<string, WatermarkEntry> = watermarks[domain.id] ?? {};
+      if (!shardChanged(wm[shard.shardKey], shard.rows)) return;   // 内容没变：磁盘文件保持不动
+      const plan = makeShardPlan(domain, shard, autoPath(domain.id, shard.shardKey), version, Date.now());
+      try {
+        await saveFile(plan.filename, plan.json, 'overwrite');
+        wm[shard.shardKey] = plan.watermark;
+        watermarks[domain.id] = wm;
+        wrote++;
+      } catch (e) {
+        failed++;
+        log.warn(`分片落盘失败：${plan.filename}`, e);
+      }
+    });
   }
   await setSetting(K_WATERMARKS, watermarks);
   if (failed === 0) await setSetting(K_LAST_AUTO, Date.now());
-  await setSetting(K_LAST_ERROR, failed ? `最近一轮 ${failed}/${plans.length} 个分片写入失败（详情见 SW 控制台）` : null);
-  return { wroteFiles: plans.length };
+  await setSetting(K_LAST_ERROR, failed ? `最近一轮 ${failed}/${seen} 个分片写入失败（详情见 SW 控制台）` : null);
+  return { wroteFiles: wrote };
 }
 
-/** 云同步（auto 镜像，同名覆盖上传）：失败不影响本地备份，错误记录到 webdavState。 */
-async function syncCloud(inputs: ExportDomainInput[]): Promise<CloudSyncResult> {
+/** 云同步（auto 镜像，同名覆盖上传）：失败不影响本地备份，错误记录到 webdavState。
+ *  与本地一样按分片流式导出（审核 F2），一次只持有一年的行。 */
+async function syncCloud(version: string): Promise<CloudSyncResult> {
   const cfg = await getWebdavConfig();
   if (!cfg?.enabled) return { uploaded: 0 };
   try {
     const client = new WebdavClient(cfg);
     const cloudWm = (await getSetting<Watermarks>(K_CLOUD_WATERMARKS)) ?? {};
-    const plans = planAutoExport(inputs, cloudWm, appVersion());
-    if (plans.length) {
-      // WebDAV 路径均相对远端根目录（客户端统一补 {dir} 前缀，勿再手拼 dir，否则双重前缀 409）
-      const dirs = new Set<string>();
-      for (const p of plans) dirs.add(p.shardKey === 'all' ? 'auto' : `auto/${p.domainId}`);
-      for (const d of dirs) await client.ensureDir(d.split('/'));
-      for (const p of plans) {
-        const path = p.shardKey === 'all' ? ['auto', `${p.domainId}.json`] : ['auto', p.domainId, `${p.shardKey}.json`];
-        await client.putFile(path, p.json);
-        cloudWm[p.domainId] = { ...(cloudWm[p.domainId] ?? {}), [p.shardKey]: p.watermark };
-      }
-      await setSetting(K_CLOUD_WATERMARKS, cloudWm);
+    let uploaded = 0;
+    for (const domain of BACKUP_DOMAINS) {
+      await forEachDomainShard(domain, async (shard) => {
+        const wm: Record<string, WatermarkEntry> = cloudWm[domain.id] ?? {};
+        if (!shardChanged(wm[shard.shardKey], shard.rows)) return;
+        // WebDAV 路径均相对远端根目录（客户端统一补 {dir} 前缀，勿再手拼 dir，否则双重前缀 409）
+        const path = shard.shardKey === 'all' ? ['auto', `${domain.id}.json`] : ['auto', domain.id, `${shard.shardKey}.json`];
+        await client.ensureDir(path.slice(0, -1));
+        const plan = makeShardPlan(domain, shard, autoPath(domain.id, shard.shardKey), version, Date.now());
+        await client.putFile(path, plan.json);
+        wm[shard.shardKey] = plan.watermark;
+        cloudWm[domain.id] = wm;
+        uploaded++;
+      });
     }
+    await setSetting(K_CLOUD_WATERMARKS, cloudWm);
     await setWebdavState({ lastSyncAt: Date.now(), lastError: null });
-    return { uploaded: plans.length };
+    return { uploaded };
   } catch (e) {
     const error = (e as Error)?.message ?? '未知错误';
     await setWebdavState({ lastSyncAt: Date.now(), lastError: error }).catch(() => { /* ignore */ });
@@ -168,12 +180,17 @@ export async function maybeAutoBackup(channel: BackupChannel): Promise<BackupRun
 export async function runManualBackup(): Promise<ManualRunResult> {
   await DB.init();
   const stamp = roundStamp();
-  const inputs = await exportAllDomainRows();
-  const plans = planManualExport(inputs, appVersion(), Date.now(), stamp);
+  const version = appVersion();
   const ids: number[] = [];
-  for (const p of plans) {
-    const id = await saveFile(p.filename, p.json, 'uniquify');
-    if (typeof id === 'number') ids.push(id);
+  let files = 0;
+  // 手动备份是「全量轮次」：不分水位线，但同样按分片流式导出（审核 F2）
+  for (const domain of BACKUP_DOMAINS) {
+    await forEachDomainShard(domain, async (shard) => {
+      const plan = makeShardPlan(domain, shard, manualPath(stamp, domain.id, shard.shardKey), version, Date.now());
+      const id = await saveFile(plan.filename, plan.json, 'uniquify');
+      if (typeof id === 'number') ids.push(id);
+      files++;
+    });
   }
   await setSetting(K_LAST_MANUAL, Date.now());
   const rounds = (await getSetting<ManualRound[]>(K_ROUNDS)) ?? [];
@@ -192,7 +209,7 @@ export async function runManualBackup(): Promise<ManualRunResult> {
   try {
     const cfg = await getWebdavConfig();
     if (cfg?.enabled) {
-      await uploadManualRound(cfg, plans, stamp);
+      await uploadManualRound(cfg, stamp, version);
       const client = new WebdavClient(cfg);
       const remote = (await client.listDir(['manual'])).filter((e) => e.isDir).map((e) => e.name).sort();
       for (const old of remote.slice(0, Math.max(0, remote.length - MANUAL_KEEP_ROUNDS))) {
@@ -204,16 +221,22 @@ export async function runManualBackup(): Promise<ManualRunResult> {
     cloudError = (e as Error)?.message ?? '未知错误';
     await setWebdavState({ lastError: cloudError }).catch(() => { /* ignore */ });
   }
-  return { stamp, files: plans.length, ...(cloudError ? { cloudError } : {}) };
+  return { stamp, files, ...(cloudError ? { cloudError } : {}) };
 }
 
-/** 本地 manual 计划 → 云端同构路径（相对远端根目录；客户端统一补 {dir} 前缀） */
-async function uploadManualRound(cfg: WebdavConfig, plans: ReturnType<typeof planManualExport>, stamp: string): Promise<void> {
+/** 本地 manual 计划 → 云端同构路径（相对远端根目录；客户端统一补 {dir} 前缀）。
+ *  与本地一致按分片流式导出，一次只持有一年的行（审核 F2）。 */
+async function uploadManualRound(cfg: WebdavConfig, stamp: string, version: string): Promise<void> {
   const client = new WebdavClient(cfg);
   await client.ensureDir(['manual', stamp]);
-  for (const p of plans) {
-    const segments = p.filename.slice(BACKUP_ROOT.length + 1).split('/');   // ['manual', stamp, ...]
-    await client.putFile(segments, p.json);
+  for (const domain of BACKUP_DOMAINS) {
+    await forEachDomainShard(domain, async (shard) => {
+      const segments = shard.shardKey === 'all'
+        ? ['manual', stamp, `${domain.id}.json`]
+        : ['manual', stamp, domain.id, `${shard.shardKey}.json`];
+      const plan = makeShardPlan(domain, shard, manualPath(stamp, domain.id, shard.shardKey), version, Date.now());
+      await client.putFile(segments, plan.json);
+    });
   }
 }
 

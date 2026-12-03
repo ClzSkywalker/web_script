@@ -16,6 +16,7 @@ export interface TrainingSnapshot {
   happyMax: number;
   energyMax: number;
   xantaken: number;                   // 终身累计（personalstats）
+  exttaken?: number;                  // 终身 Ecstasy 累计（同上；老快照无此字段）
   donator: number;                    // 0/1/2/3（basic）
   gymId: number | null;
 }

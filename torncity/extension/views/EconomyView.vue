@@ -70,7 +70,7 @@
             <div class="dim ecc-note">
               帮派与公司资金往来算内部转移，不计收支；转给老板的钱算分成结算。<br>
               赌场：勾上则下注记支出、赢回记收入；去掉则赌场整块不计（下注与赢回一起排除）。<br>
-              帮派物资不是我的资产：用掉不记支出，只在「资产与往来」里记数量与折算市值。来源靠物品行展开逐笔点「我的 / 帮派」（日志里没有来源字段，默认算自己的）。
+              帮派物资不是我的资产：用掉不记支出，只在「资产账户」的备忘里记数量与折算市值。来源靠物品行展开逐笔点「我的 / 帮派」（日志里没有来源字段，默认算自己的）。
             </div>
           </div>
         </div>
@@ -91,7 +91,7 @@
 
       <template v-else-if="r">
         <!-- ② 结论带 -->
-        <div class="page-section"><EconKpi :report="r" /></div>
+        <div class="page-section"><EconKpi :report="r" :recurring="e.recurring" /></div>
 
         <!-- ③ 主体：账本（定宽列） + 侧栏，等高 -->
         <div class="page-primary econ-work">
@@ -99,8 +99,13 @@
             <div class="econ-tabs">
               <button class="tab" :class="{ on: tab === 'items' }" @click="tab = 'items'">物品账</button>
               <button class="tab" :class="{ on: tab === 'cash' }" @click="tab = 'cash'">现金账</button>
+              <button class="tab" :class="{ on: tab === 'comp' }" @click="tab = 'comp'"
+                title="四个环图：现金/物品 × 收入/支出，合计与上面的结论带严格相等">收支构成</button>
+              <span class="econ-tab-sep"></span>
+              <button class="tab" :class="{ on: tab === 'iflow' }" @click="tab = 'iflow'">物品明细</button>
+              <button class="tab" :class="{ on: tab === 'cflow' }" @click="tab = 'cflow'">现金明细</button>
               <span class="dim" style="margin-left:auto;font-size:11px">
-                {{ tab === 'items' ? `${r.itemRows.length} 种 · 金额 ${fmtShort(totalItemOut)}` : `${r.cashRows.length} 个科目` }}
+                {{ tabMeta }}
               </span>
             </div>
             <div class="econ-table-wrap">
@@ -108,7 +113,10 @@
                 :points-price="e.pointsPriceUsed" :memo-overrides="e.config.memoOverrides || {}"
                 :quotes="e.quotes"
                 @verdict="setVerdict" />
-              <EconCashTable v-else :rows="r.cashRows" :entries="e.lastEntries" :points-price="e.pointsPriceUsed" />
+              <EconCashTable v-else-if="tab === 'cash'" :rows="r.cashRows" :entries="e.lastEntries" :points-price="e.pointsPriceUsed" />
+              <EconComposition v-else-if="tab === 'comp'" :report="r" />
+              <EconItemFlow v-else-if="tab === 'iflow'" :rows="e.flows?.item ?? []" />
+              <EconCashFlow v-else :rows="e.flows?.cash ?? []" />
             </div>
           </div>
 
@@ -125,22 +133,51 @@
               <div class="econ-kv"><span class="dim">无价物品</span><span class="num" :class="r.unpricedItems ? 'warn' : ''">{{ r.unpricedItems }}</span></div>
             </div>
 
-            <!-- 资产与往来：资金分布 + 帮派物资折算，合成一张两列卡 -->
+            <!-- 资产账户：官方快照里的全部账户余额（networth 四项 + 公司/帮派外部账户）+ 帮派物资备忘 -->
             <div class="card econ-side-last">
-              <div class="panel-title">资产与往来</div>
-              <div class="econ-kv2" v-if="pools">
-                <div class="econ-kv"><span class="dim">现金 / 保险箱</span><span class="num">{{ fmtShort(pools.cash) }}</span></div>
-                <div class="econ-kv"><span class="dim">银行 / 开曼</span><span class="num">{{ fmtShort(pools.bank) }}</span></div>
-                <div class="econ-kv"><span class="dim">公司资金</span><span class="num">{{ fmtShort(pools.company) }}</span></div>
-                <div class="econ-kv"><span class="dim">帮派资金</span><span class="num">{{ fmtShort(pools.faction) }}</span></div>
-                <div class="econ-kv"><span class="dim">公司本期利润</span><span class="num">{{ fmtShort(r.companyIncome) }}</span></div>
-                <div class="econ-kv"><span class="dim">帮派物资折算</span><span class="num">{{ fmtShort(r.memoValue) }}</span></div>
+              <div class="econ-acct-title">
+                <span class="panel-title" style="margin:0">资产账户</span>
+                <span v-if="accounts?.date" class="dim num" title="每日快照的日期：余额是那一天的，不是实时的">
+                  {{ accounts.date.slice(5) }} 快照
+                </span>
               </div>
-              <div class="econ-kv" v-else><span class="dim">资金分布</span><span class="dim">还没有 /user/money 快照</span></div>
+              <template v-if="accounts">
+                <div v-if="accounts.total != null" class="econ-kv econ-acct-total">
+                  <span class="dim">净资产（官方口径）<span class="th-q" :title="TOTAL_TIP">?</span></span>
+                  <span class="num" :title="TOTAL_TIP">{{ fmtShort(accounts.total) }}</span>
+                </div>
+                <div v-for="g in accounts.groups" :key="g.key" class="econ-acct-group">
+                  <div class="econ-acct-head">{{ g.label }}</div>
+                  <div class="econ-kv2">
+                    <div v-for="row in g.rows" :key="row.key" class="econ-kv" :class="{ zero: !row.value }">
+                      <span class="dim">{{ row.label }}<span v-if="row.hint" class="th-q" :title="row.hint">?</span></span>
+                      <span class="num" :class="{ neg: row.value < 0 }" :title="row.hint">
+                        {{ row.value ? fmtShort(row.value) : '0' }}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+                <div class="econ-acct-group">
+                  <div class="econ-acct-head">备忘 · 不计入净资产</div>
+                  <div class="econ-kv2">
+                    <div class="econ-kv">
+                      <span class="dim">帮派物资折算<span class="th-q" :title="MEMO_TIP.faction">?</span></span>
+                      <span class="num" :title="MEMO_TIP.faction">{{ fmtShort(r.memoValue) }}</span>
+                    </div>
+                    <div class="econ-kv">
+                      <span class="dim">公司本期利润<span class="th-q" :title="MEMO_TIP.company">?</span></span>
+                      <span class="num" :title="MEMO_TIP.company">{{ fmtShort(r.companyIncome) }}</span>
+                    </div>
+                  </div>
+                </div>
+              </template>
+              <div class="econ-kv" v-else>
+                <span class="dim">资产账户</span><span class="dim">还没有 /user/money 快照</span>
+              </div>
 
               <details v-if="r.memoRows.length" class="econ-memo">
                 <summary class="dim">帮派物资明细（{{ r.memoRows.length }} 种 · 表外备忘）</summary>
-                <div v-for="m in r.memoRows.slice(0, 6)" :key="m.itemId" class="econ-kv">
+                <div v-for="m in r.memoRows" :key="m.itemId" class="econ-kv">
                   <span class="dim">{{ m.name }}</span>
                   <span class="num">
                     <span v-if="m.qtyIn" class="dim">借入 {{ m.qtyIn }} · </span>用掉 {{ m.qtyOut }}
@@ -149,7 +186,9 @@
               </details>
 
               <div class="econ-note ecc-foot">
-                资金池之间搬来搬去算内部往来，不进收支；帮派物资不是我的资产，用掉不计支出，只折算市值。
+                余额取自最新一条每日快照（/user/networth + /user/money），游戏里没有独立「账户」接口的
+                （公司资金、帮派资金、帮派物资）单独放在「外部账户 / 备忘」里，不计入净资产。
+                资金池之间搬来搬去算内部往来，不进收支。
                 <template v-if="companyHint">（{{ companyHint }}）</template>
               </div>
             </div>
@@ -181,6 +220,10 @@
             </div>
           </div>
         </details>
+
+        <!-- ⑨ 经常性覆盖：夹在页面底部，独立于结论带（方案 docs/经济收益/经常性覆盖-方案.md） -->
+        <EconCoverageCard :recurring="e.recurring" :overrides="e.config.recurring || {}" :syncing="e.syncing"
+          @override="onRecurringOverride" @backfill="e.ensureRecurringDays()" />
       </template>
 
       <EconManualModal v-model:open="manualOpen" :items="e.manual" @save="onSaveManual" />
@@ -190,19 +233,23 @@
 
 <script setup lang="ts">
 // 经济收益页（#/economy，需求 docs/经济收益/需求文档.md §10）
-// 结论带 → 账本（定宽表格）+ 侧栏（体检 / 资产与往来）→ 未归类队列；
+// 结论带 → 账本（定宽表格）+ 侧栏（体检 / 资产账户）→ 未归类队列；
 // 所有数字由 lib/economy/aggregate 纯函数派生。布局契约见 docs/common/UI布局规范.md §2.3。
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import EconKpi from './economy/EconKpi.vue';
 import EconItemsTable from './economy/EconItemsTable.vue';
 import EconCashTable from './economy/EconCashTable.vue';
+import EconComposition from './economy/EconComposition.vue';
+import EconCashFlow from './economy/EconCashFlow.vue';
+import EconItemFlow from './economy/EconItemFlow.vue';
 import EconManualModal from './economy/EconManualModal.vue';
+import EconCoverageCard from './economy/EconCoverageCard.vue';
 import { useEconomyStore } from '../lib/stores/economy';
 import { API } from '../lib/core/api';
 import { fmtShort } from '../lib/utils/format';
 import { toast } from '../components/toast';
-import type { ManualEntry } from '../lib/economy';
+import { buildAccounts, type ManualEntry } from '../lib/economy';
 
 const e = useEconomyStore();
 
@@ -217,7 +264,7 @@ const companyHint = computed(() => {
 });
 const router = useRouter();
 
-const tab = ref<'items' | 'cash'>('items');
+const tab = ref<'items' | 'cash' | 'comp' | 'iflow' | 'cflow'>('items');
 const manualOpen = ref(false);
 const kailOpen = ref(false);
 const hasMainKey = ref(true);
@@ -231,6 +278,10 @@ const RANGES = [
 
 const r = computed(() => e.report);
 
+function onRecurringOverride(patch: Parameters<typeof e.setRecurringOverride>[0]) {
+  void e.setRecurringOverride(patch);
+}
+
 /** 口径摘要：收起后仍要一眼看出按什么口径算的 */
 const kailSummary = computed(() => {
   const c = e.config;
@@ -241,22 +292,33 @@ const kailSummary = computed(() => {
   return `${c.includeCasino ? '含赌场' : '不含赌场'} · ${mode}${principals ? ` · 委托人 ${principals}` : ''}`;
 });
 
-/** 最新快照的资金分布（/user/money：钱包/保险箱/银行/公司/帮派） */
-const pools = computed(() => {
+/** 净资产与备忘两行的释义（每行标签后的 ? 按钮显示） */
+const TOTAL_TIP = '官方 /user/networth 的 total：把所有账户按当前估值加起来、再减掉贷款与欠费。'
+  + '数字以官方为准，这里不自己求和，所以各账户行按官方口径可能差几块钱的对不上';
+const MEMO_TIP = {
+  faction: '从帮派仓库借来 / 领用的物资按估值折算，只是备忘：不是我的资产，用掉也不计支出',
+  company: '本期经营利润里属于我的那部分（经营数据 × 口径比例）：是本期流量，不是余额',
+};
+
+/** 最新快照的资产账户清单（/user/networth 四项 + /user/money 的公司/帮派外部账户） */
+const accounts = computed(() => {
   const snap = e.snapshots[e.snapshots.length - 1];
-  const m = (snap?.money as { money?: Record<string, unknown> } | undefined)?.money;
-  if (!m) return null;
-  const n = (v: unknown) => Number(v) || 0;
-  const bank = m.city_bank as { amount?: unknown } | undefined;
-  const faction = m.faction as { money?: unknown } | undefined;
-  return {
-    cash: n(m.wallet) + n(m.vault),
-    bank: n(bank?.amount) + n(m.cayman_bank),
-    company: n(m.company),
-    faction: n(faction?.money),
-  };
+  if (!snap) return null;
+  return buildAccounts(snap.money, snap.networth, snap.date);
 });
 const totalItemOut = computed(() => r.value?.itemRows.reduce((s, x) => s + x.valueSale + x.valueConsume, 0) ?? 0);
+
+/** tab 右侧的一句摘要：每个视图都要能一眼看出「这里有多少东西」 */
+const tabMeta = computed(() => {
+  if (!r.value) return '';
+  switch (tab.value) {
+    case 'items': return `${r.value.itemRows.length} 种 · 金额 ${fmtShort(totalItemOut.value)}`;
+    case 'cash': return `${r.value.cashRows.length} 个科目`;
+    case 'comp': return `4 个环 · 现金 ${fmtShort(r.value.cashIn + r.value.cashOut)} · 物品 ${fmtShort(r.value.itemIn + r.value.itemTransfer + r.value.itemConsume)}`;
+    case 'iflow': return `${e.flows?.item.length ?? 0} 笔`;
+    default: return `${e.flows?.cash.length ?? 0} 笔`;
+  }
+});
 
 const rangeLine = computed(() => {
   if (!r.value) return '';

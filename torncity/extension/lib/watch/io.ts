@@ -2,6 +2,8 @@
 // 数据流：due 目标 → API（1 次 profile；慢车道到期再加 bazaar/bounties）→ diff → 落库 → 必要时系统通知
 // 合规：全部走 lib/core/api（1000ms 串行 + 60 次/分共享窗口）；本域自压到 settings.cap（默认 30 次/分）。
 import { API } from '../core/api';
+import { chromeApi } from '../core/chrome';
+import { webLocks } from '../core/locks';
 import { apiErrorText } from '../core/errors';
 import { DB, getSetting, setSetting } from '../core/db';
 import { logger } from '../core/log';
@@ -9,7 +11,7 @@ import { planRate, perTickBudget } from './budget';
 import { transitionsOf, type EventDraft } from './diff';
 import { parseBazaar, parseBounties, parseProfile } from './parse';
 import { hitsOf, watchesDim } from './states';
-import { eventText } from './format';
+import { batchText, eventText } from './format';
 import { DEFAULT_SETTINGS, MAX_TARGETS, migrateRules, type WatchEvent, type WatchSettings, type WatchSnapshot, type WatchTarget } from './types';
 
 const log = logger('watch');
@@ -76,22 +78,21 @@ export async function listEvents(limit = 100): Promise<WatchEvent[]> {
 export async function appendEvents(evs: Omit<WatchEvent, 'id'>[]): Promise<number> {
   if (!evs.length) return 0;
   await DB.init();
-  for (const e of evs) await DB.put('watch_event', e);
+  await DB.putMany('watch_event', evs);
   return evs.length;
 }
 export async function markAllRead(): Promise<void> {
   await DB.init();
   const rows = await DB.getAll<WatchEvent>('watch_event');
-  for (const e of rows) if (!e.read && e.id != null) await DB.put('watch_event', { ...e, read: true });
+  const unread = rows.filter((e) => !e.read && e.id != null).map((e) => ({ ...e, read: true }));
+  await DB.putMany('watch_event', unread);
 }
 export async function pruneEvents(): Promise<void> {
   await DB.init();
   const rows = (await DB.getAll<WatchEvent>('watch_event')).sort((a, b) => b.at - a.at);
   const cutoff = Date.now() - EVENTS_MAX_AGE_MS;
-  for (let i = 0; i < rows.length; i++) {
-    const e = rows[i];
-    if (i >= EVENTS_KEEP || e.at < cutoff) if (e.id != null) await DB.remove('watch_event', e.id);
-  }
+  const dead = rows.filter((e, i) => (i >= EVENTS_KEEP || e.at < cutoff) && e.id != null).map((e) => e.id as number);
+  await DB.removeMany('watch_event', dead);
 }
 
 /* ── 单目标轮询 ───────────────────────────────────────────── */
@@ -192,17 +193,20 @@ export async function runTick(tickMs = 30_000, opts: { fromPage?: boolean } = {}
   let polled = 0;
   let spent = 0;
   const allEvents: Omit<WatchEvent, 'id'>[] = [];
+  const changed: WatchTarget[] = [];
   for (const t of due) {
     const wantBounty = hasBountyRule(t.rules) && now - t.lastSlowAt >= bountyDueMs;
     const cost = 1 + (wantBounty ? 1 : 0);
     // 每拍请求数不超预算；至少放行一个目标，避免慢车道把这一拍挤空
     if (polled > 0 && spent + cost > budget) break;
     const r = await pollTarget(t, wantBounty, Date.now());
-    await saveTarget(r.target);
+    changed.push(r.target);
     allEvents.push(...r.events);
     spent += cost;
     polled++;
   }
+  // 一拍一个事务写完（审核 F3：此前每个目标一次 put，几十个目标就是几十次事务）
+  await DB.putMany('watch_target', changed);
   if (allEvents.length) {
     await appendEvents(allEvents);
     await pruneEvents();
@@ -225,17 +229,14 @@ export async function publishStats(targets?: WatchTarget[]): Promise<{ hits: num
 }
 
 /* ── 系统通知 ─────────────────────────────────────────────── */
-function chromeApi(): any {
-  return (globalThis as any).chrome;
-}
 
 /** 页面是否持着刷新权（后台据此让出，避免双跑） */
 export async function pageLeaderActive(): Promise<boolean> {
-  const locks = (globalThis as any).navigator?.locks;
+  const locks = webLocks();
   if (!locks?.query) return false;
   try {
     const snap = await locks.query();
-    return (snap?.held ?? []).some((l: { name: string }) => l.name === 'tci:watch-poll');
+    return (snap?.held ?? []).some((l) => l.name === 'tci:watch-poll');
   } catch { return false; }
 }
 
@@ -268,10 +269,10 @@ async function notifyEvents(events: Omit<WatchEvent, 'id'>[], settings: WatchSet
     api.notifications.create(`watch:${e.xid}:${e.at}`, { type: 'basic', title, message: eventText(e, nameOf(e.xid)), iconUrl, silent: false });
     return;
   }
-  const names = [...new Set(events.map((e) => nameOf(e.xid)))].slice(0, 3).join('、');
+  const names = [...new Set(events.map((e) => nameOf(e.xid)))];
   api.notifications.create(`watch:batch:${Date.now()}`, {
     type: 'basic', title,
-    message: `${names}${events.length > 1 ? `${events.length} 条变化` : ''}`,
+    message: batchText(names, events.length),
     iconUrl, silent: false,
   });
 }
@@ -281,7 +282,8 @@ export function bindNotificationClick(): void {
   const api = chromeApi();
   if (!api?.notifications?.onClicked) return;
   api.notifications.onClicked.addListener(() => {
-    try { api.tabs?.create?.({ url: api.runtime.getURL('popup.html#/watch') }); } catch { /* 打不开就算了 */ }
+    const url = api.runtime?.getURL?.('popup.html#/watch');
+    if (url) { try { void api.tabs?.create?.({ url }); } catch { /* 打不开就算了 */ } }
   });
 }
 

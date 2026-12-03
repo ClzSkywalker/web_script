@@ -2,7 +2,8 @@
 // 分工：rules.ts 是精调层（口径、内部往来、老板/代持分成），命中即返回；本模块接住「规则表没写、
 // 但官方索引判定有价值流动」的类型，让未识别池只留真正需要人看的条目。
 // 依据 lib/economy/logCatalog.ts（生成自官方 /torn/logcategories 与 /torn/{id}/logtypes）。
-import { LOG_FLAG, LOG_TITLE_FLAGS, LOG_TYPE_FLAGS } from './logCatalog';
+import { LOG_FLAG, getLogCatalog } from './logCatalog';
+import { sumNumeric } from './amount';
 import { extractItems, type RuleOutput } from './rules';
 import type { CashCategory, FlowDir, ItemReason, LedgerPost, RawLogEntry } from './types';
 
@@ -30,20 +31,11 @@ const AMOUNT_KEYS = [
   'payout', 'money', 'pay', 'cost', 'value', 'amount', 'bet_amount', 'bet', 'bets', 'income', 'reward', 'cash', 'fee',
 ] as const;
 
-/** 赌场类字段是数组（craps 的 winnings/losses 是 [{dontPass_13: 20000}]），按层求和 */
-function deepSum(v: unknown, depth = 0): number {
-  if (v == null || depth > 3) return 0;
-  if (typeof v === 'number') return Number.isFinite(v) && v > 0 ? v : 0;
-  if (Array.isArray(v)) return v.reduce((s: number, x) => s + deepSum(x, depth + 1), 0);
-  if (typeof v === 'object') return Object.values(v as Record<string, unknown>).reduce((s: number, x) => s + deepSum(x, depth + 1), 0);
-  return 0;
-}
-
 function extractAmount(data: Record<string, unknown>): number {
   for (const k of AMOUNT_KEYS) {
-    const raw = data[k];
-    const v = typeof raw === 'number' ? raw : deepSum(raw);
-    if (Number.isFinite(v) && v > 0) return v;
+    // 只累加正数（「这笔值多少钱」口径）；数字字符串也认，见 lib/economy/amount.ts
+    const v = sumNumeric(data[k]);
+    if (v > 0) return v;
   }
   return 0;
 }
@@ -62,19 +54,162 @@ function extractFlowItems(data: Record<string, unknown>): { itemId: number; qty:
   return [];
 }
 
-/** 展示用科目：按标题关键词分到已有收支科目，认不出就落「其他」 */
-function cashCategoryFor(title: string, dir: FlowDir): CashCategory {
-  const t = title.toLowerCase();
-  if (/casino|blackjack|slots|craps|roulette|lottery|wheel/.test(t)) return dir === 'in' ? 'casino_win' : 'casino';
-  if (/shop sell|abroad sell/.test(t)) return 'shop_sell';
-  if (/shop buy|abroad buy|ammo buy/.test(t)) return dir === 'in' ? 'other_in' : 'shop_buy';
-  if (/mug/.test(t)) return dir === 'in' ? 'mug' : 'mugged';
-  if (/faction/.test(t)) return dir === 'in' ? 'faction_profit' : 'faction_deposit';
-  if (/bounty/.test(t)) return dir === 'in' ? 'bounty' : 'bounty_place';
-  if (/education|rehab|course/.test(t)) return 'fee';
-  if (/travel|abroad|flight|ticket/.test(t)) return 'travel';
-  if (/private bank|offshore|investment/.test(t)) return dir === 'in' ? 'bank_interest' : 'fee';
-  if (/item market|bazaar|item shop/.test(t)) return dir === 'in' ? 'market_sell' : 'purchase';
+/**
+ * 官方类型标题 → 科目。**一个科目只接一种官方日志类型**：名字就是官方类型的中文翻译，
+ * 不再出现「赛车改装 / 报名」这种把两件事拼进一个名字的科目（v0.7.40）。
+ * 表里没有的标题走下面的族规则（`Casino *` 这类同族前缀），再不行才用官方类别兜底。
+ */
+const TITLE_CASH: Record<string, { in?: CashCategory; out?: CashCategory }> = {
+  // 买卖：渠道各记各的（集市 / 物品市场 / 商店 / 海外 / 弹药 / 拍卖）
+  'Bazaar sell': { in: 'bazaar_sell' },
+  'Bazaar sell (legacy)': { in: 'bazaar_sell' },
+  'Item market sell': { in: 'itemmarket_sell' },
+  'Item market sell (old)': { in: 'itemmarket_sell' },
+  'Item shop sell': { in: 'shop_sell' },
+  'Item abroad sell': { in: 'abroad_sell' },
+  'Bazaar buy': { out: 'bazaar_buy' },
+  'Bazaar buy (legacy)': { out: 'bazaar_buy' },
+  'Item market buy': { out: 'itemmarket_buy' },
+  'Item market buy (old)': { out: 'itemmarket_buy' },
+  'Item shop buy': { out: 'shop_buy' },
+  'Item abroad buy': { out: 'abroad_buy' },
+  'Ammo buy': { out: 'ammo_buy' },
+  'Auction house item win': { out: 'auction_buy' },
+  'Property sell': { in: 'asset_sell' },
+  // 股票：买入 / 卖出 / 分红是三种事
+  'Stock buy': { out: 'stock_buy' },
+  'Stock sell': { in: 'stock_sell' },
+  'Stock special money': { in: 'stock_cash' },
+  'Stock special withdrawal ready': { in: 'stock_cash' },
+  // 点数市场
+  'Points market buy': { out: 'points_buy' },
+  'Points market sell': { in: 'points_sell' },
+  // 玩家交易 / 转账
+  'Trade money incoming': { in: 'trade_sell' },
+  'Trade accepted': { in: 'trade_sell' },
+  'Trade completed': { in: 'trade_sell' },
+  'Trade money outgoing': { out: 'trade_buy' },
+  'Money receive': { in: 'transfer_in' },
+  'Money send': { out: 'transfer_out' },
+  // 工资：打工 / 公司两本账
+  'Job pay': { in: 'job_pay' },
+  'Job special gain money': { in: 'job_pay' },
+  'Company employee pay': { in: 'company_pay' },
+  'Company special gain money': { in: 'company_pay' },
+  'Company director pay': { in: 'company_withdraw' },
+  // 任务 / 悬赏
+  'Missions complete': { in: 'mission' },
+  'Mission rewards': { in: 'mission' },
+  'Bounty claim': { in: 'bounty' },
+  'Bounty place': { out: 'bounty_place' },
+  // 攻击
+  'Attack mug': { in: 'mug' },
+  'Attack mug receive': { out: 'mugged' },
+  // 固定支出
+  'Education start': { out: 'education' },
+  'Gym purchase': { out: 'gym' },
+  'Rehab': { out: 'hospital' },
+  'Hospital': { out: 'hospital' },
+  'Travel fee': { out: 'travel' },
+  'Travel business class ticket': { out: 'travel' },
+  'Offshore bank interest': { in: 'offshore_interest' },
+  // 彩票奖金等走支票：钱到账那一刻才算收入。`Casino lottery win` 官方给 0 位（只发支票、不进钱包），
+  // 按它记会和这张兑现条重复；不兑现的支票在账上就是一张没变现的资产。
+  'Cashiers check withdraw': { in: 'check_cash' },
+  'Loan fees pay': { out: 'loan_interest' },
+  // 赛车：改装 / 报名费 / 退款 / 奖金，四种官方类型四个科目
+  'Racing upgrade car': { out: 'racing' },
+  'Racing pay join fee': { out: 'racing_fee' },
+  'Racing receive refund': { in: 'racing_refund' },
+  'Racing receive winnings': { in: 'racing_win' },
+};
+
+/** 同族前缀：官方标题都以类型名开头（`Casino lottery bet`、`Crime success …`），按族兜住新变体 */
+const FAMILY_CASH: [RegExp, { in?: CashCategory; out?: CashCategory }][] = [
+  [/^casino /i, { in: 'casino_win', out: 'casino' }],
+  [/^crime /i, { in: 'crime', out: 'crime_cost' }],
+  [/^attack /i, { in: 'mug', out: 'mugged' }],
+  [/^faction /i, { in: 'faction_profit', out: 'faction_deposit' }],
+  [/^bounty /i, { in: 'bounty', out: 'bounty_place' }],
+  [/^missions? /i, { in: 'mission' }],
+  [/^trade /i, { in: 'trade_sell', out: 'trade_buy' }],
+  [/^points market /i, { in: 'points_sell', out: 'points_buy' }],
+  [/^property /i, { in: 'asset_sell', out: 'asset_buy' }],
+  [/^stock /i, { in: 'stock_sell', out: 'stock_buy' }],
+  [/^racing /i, { in: 'racing_win', out: 'racing' }],
+  [/^education /i, { out: 'education' }],
+  [/^travel /i, { in: 'travel_in', out: 'travel' }],
+  [/^hospital |^rehab/i, { out: 'hospital' }],
+  [/^item market /i, { in: 'itemmarket_sell', out: 'itemmarket_buy' }],
+  [/^bazaar /i, { in: 'bazaar_sell', out: 'bazaar_buy' }],
+  [/^item shop /i, { in: 'shop_sell', out: 'shop_buy' }],
+  [/^item abroad /i, { in: 'abroad_sell', out: 'abroad_buy' }],
+  [/^ammo /i, { out: 'ammo_buy' }],
+  [/^loan /i, { in: 'other_in', out: 'loan_interest' }],
+  [/^company /i, { in: 'company_pay', out: 'fee' }],
+  [/^job /i, { in: 'job_pay', out: 'fee' }],
+  [/^money send/i, { in: 'transfer_in', out: 'transfer_out' }],
+];
+
+/**
+ * 官方类别 → 现金科目：标题表与族规则都没命中时才用（官方类别比标题粗，
+ * `Bazaars` 同时含买与卖，所以只在拿不到标题时兜底）。
+ */
+const OFFICIAL_CASH: Record<string, { in?: CashCategory; out?: CashCategory }> = {
+  Casino: { in: 'casino_win', out: 'casino' },
+  Bazaars: { in: 'bazaar_sell', out: 'bazaar_buy' },
+  'Item market': { in: 'itemmarket_sell', out: 'itemmarket_buy' },
+  Shops: { in: 'shop_sell', out: 'shop_buy' },
+  Ammo: { in: 'shop_sell', out: 'ammo_buy' },
+  Travel: { in: 'travel_in', out: 'travel' },
+  Attacking: { in: 'mug', out: 'mugged' },
+  Company: { in: 'company_pay', out: 'fee' },
+  Job: { in: 'job_pay', out: 'fee' },
+  Missions: { in: 'mission', out: 'fee' },
+  'Points market': { in: 'points_sell', out: 'points_buy' },
+  Property: { in: 'asset_sell', out: 'asset_buy' },
+  Stocks: { in: 'stock_sell', out: 'stock_buy' },
+  Trades: { in: 'trade_sell', out: 'trade_buy' },
+  'Money sending': { in: 'transfer_in', out: 'transfer_out' },
+  Racing: { in: 'racing_win', out: 'racing' },
+  Bounties: { in: 'bounty', out: 'bounty_place' },
+  Faction: { in: 'faction_profit', out: 'faction_deposit' },
+  'Organized crimes': { in: 'faction_profit', out: 'fee' },
+  Education: { out: 'education' },
+  Hospital: { out: 'hospital' },
+  Gym: { out: 'gym' },
+  Loan: { in: 'other_in', out: 'loan_interest' },
+  Bank: { in: 'bank_interest' },
+  'Offshore bank': { in: 'offshore_interest' },
+  Crimes: { in: 'crime', out: 'crime_cost' },
+  'City finds': { in: 'other_in' },
+  'Seasonal gift': { in: 'transfer_in', out: 'transfer_out' },
+};
+
+const pick = (m: { in?: CashCategory; out?: CashCategory }, dir: FlowDir): CashCategory | undefined =>
+  dir === 'in' ? m.in : m.out;
+
+/**
+ * 展示用科目：官方类型标题（精确表 → 同族前缀 → 官方类别）逐层往下，
+ * 认不出的才落「其他」。方向永远来自官方位标记，标题只决定名字。
+ */
+function cashCategoryFor(category: string, title: string, dir: FlowDir): CashCategory {
+  const exact = TITLE_CASH[title];
+  if (exact) {
+    const hit = pick(exact, dir);
+    if (hit) return hit;
+  }
+  for (const [re, m] of FAMILY_CASH) {
+    if (re.test(title)) {
+      const hit = pick(m, dir);
+      if (hit) return hit;
+    }
+  }
+  const official = OFFICIAL_CASH[category];
+  if (official) {
+    const hit = pick(official, dir);
+    if (hit) return hit;
+  }
   return dir === 'in' ? 'other_in' : 'other';
 }
 
@@ -97,7 +232,10 @@ export function classifyByCatalog(entry: RawLogEntry): RuleOutput | 'ignore' | n
   if (PROCESS_IDS.has(id) || PROCESS_RE.test(title)) return 'ignore';
   // 优先用官方类型 id；早期缓存只存了标题（没存 details.id），按标题回查——官方目录里 1174 个
   // 标题全局唯一，两者等价
-  const flags = LOG_TYPE_FLAGS[id] ?? LOG_TITLE_FLAGS[title];
+  // 索引表是静态 JSON（审核 R3），启动时懒加载一次；没装载成功就按「索引也不认」处理
+  const cat = getLogCatalog();
+  if (!cat) return null;
+  const flags = cat.typeFlags[id] ?? cat.titleFlags[title];
   if (flags === undefined) return null;                       // 目录里没有 = 新日志类型，留给未识别池
   if (flags === 0) return 'ignore';                           // 官方判定不动钱也不动物品
   if (flags & LOG_FLAG.state) return 'ignore';                // 纯状态变更（装备 / 挂牌 / 改价）
@@ -143,7 +281,7 @@ export function classifyByCatalog(entry: RawLogEntry): RuleOutput | 'ignore' | n
 
   const out: RuleOutput = { posts };
   if (cashDir) {
-    out.cashCategory = internalNote ? 'internal' : cashCategoryFor(title, cashDir);
+    out.cashCategory = internalNote ? 'internal' : cashCategoryFor(entry.details?.category ?? '', title, cashDir);
     if (internalNote) {
       out.internal = true;
       out.note = internalNote;

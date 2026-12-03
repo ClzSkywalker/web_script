@@ -7,11 +7,13 @@ import {
   validateBackupFile, planImport,
   type Watermarks,
 } from '../lib/core/backup/registry';
+import { must } from './must';
 
-const finance = getDomain('company-finance')!;
-const snapshots = getDomain('employee-snapshots')!;
-const settings = getDomain('settings')!;
-const notes = getDomain('employee-notes')!;
+
+const finance = must(getDomain('company-finance'));
+const snapshots = must(getDomain('employee-snapshots'));
+const settings = must(getDomain('settings'));
+const notes = must(getDomain('employee-notes'));
 
 const finRow = (date: string, income: number) => ({ date, ts: 0, source: 'collect', raw: { dailyIncome: income } });
 
@@ -28,21 +30,21 @@ describe('备份域注册表', () => {
     expect(settings.keyPath).toBe('key');
     expect(finance.dateKey).toBeDefined();
     expect(notes.dateKey).toBeUndefined();   // 无日期键 → 单文件域
-    expect(getDomain('faction-targets')!.store).toBe('faction_targets');  // v3：帮派战目标快照（单文件域）
-    const watchTargets = getDomain('watch-targets')!;                     // v10：监视目标（单文件，按 xid 判重）
+    expect(must(getDomain('faction-targets')).store).toBe('faction_targets');  // v3：帮派战目标快照（单文件域）
+    const watchTargets = must(getDomain('watch-targets'));                     // v10：监视目标（单文件，按 xid 判重）
     expect(watchTargets.store).toBe('watch_target');
     expect(watchTargets.keyPath).toBe('xid');
     expect(watchTargets.dateKey).toBeUndefined();
-    const training = getDomain('training-snapshots')!;                    // v4：训练规划每日快照（按年分片）
+    const training = must(getDomain('training-snapshots'));                    // v4：训练规划每日快照（按年分片）
     expect(training.store).toBe('training_daily');
     expect(training.keyPath).toBe('date');
     expect(training.dateKey).toBeDefined();
     // 经济收益（docs/经济收益/需求文档.md §11）：日志按年分片，快照按日期，手动项/配置单文件
-    expect(getDomain('economy-logs')!.dateKey?.({ ts: 1_700_000_000 })).toBe('2023');
-    expect(getDomain('economy-snapshots')!.dateKey?.({ date: '2026-11-30' })).toBe('2026-11-30');
-    expect(getDomain('economy-manual')!.dateKey).toBeUndefined();
+    expect(must(getDomain('economy-logs')).dateKey?.({ ts: 1_700_000_000 })).toBe('2023');
+    expect(must(getDomain('economy-snapshots')).dateKey?.({ date: '2026-11-30' })).toBe('2026-11-30');
+    expect(must(getDomain('economy-manual')).dateKey).toBeUndefined();
     // 行业周快照（docs/行业分析/技术文档.md §11）：按 week 年份分片，只备份不可再生的周聚合
-    const industry = getDomain('industry-weekly')!;
+    const industry = must(getDomain('industry-weekly'));
     expect(industry.store).toBe('industry_week');
     expect(industry.keyPath).toBe('key');
     expect(industry.dateKey?.({ week: '2026-11-30' })).toBe('2026-11-30');
@@ -154,7 +156,7 @@ describe('导出计划与路径（需求 §5.1）', () => {
   });
 
   it('计划 JSON：文件头自描述（format/domainVer/shard/rows 原样）', () => {
-    const plan = planAutoExport(inputs, {}, '0.4.0', 1234).find((p) => p.domainId === 'company-finance' && p.shardKey === '2026')!;
+    const plan = must(planAutoExport(inputs, {}, '0.4.0', 1234).find((p) => p.domainId === 'company-finance' && p.shardKey === '2026'));
     const parsed = JSON.parse(plan.json);
     expect(parsed.format).toBe(BACKUP_FORMAT);
     expect(parsed.containerVer).toBe(CONTAINER_VER);
