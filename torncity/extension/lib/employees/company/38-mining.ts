@@ -1,5 +1,5 @@
 // 矿业公司（Mining Corporation, company_type=38）适配器 —— 纯数据
-// 岗位数据来源：官方 Wiki《Mining Corporation》（torncity/web/），运行时被 torn/companies API 覆盖
+// 岗位数据来源：官方 Wiki《Mining Corporation》（torncity/extension/scripts/data/wiki-company.txt），运行时被 torn/companies API 覆盖
 import type { CompanyAdapter, PositionDef, SpecialAbility } from './adapter';
 
 type FallbackDef = Omit<PositionDef, 'name' | 'order'> & { name?: string; order?: number };
@@ -36,9 +36,6 @@ const mining: CompanyAdapter = {
     'Site Manager':       pos('INT', 97_000, 'END', 48_750, { INT: 67, END: 34 }, 'Manager'),
     'Secretary':          pos('END', 78_000, 'INT', 39_000, { END: 65, INT: 33 }, 'Secretary'),
   },
-
-  // 硬编制岗位（算法永不移动现任者；见需求 §6）
-  hardPositions: ['Site Manager', 'Safety Inspector'],
 
   // 编制预设：按容量档。18 = 18/18 实测模板（verified），其余为推导值（derived）
   staffingPresets: {

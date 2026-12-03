@@ -3,4 +3,5 @@
 export * from './types';
 export * from './build';
 export * from './store';
+export { stockLogoPath, stockLogoUrl } from './stockLogo';
 export { loadCatalog } from './loader';

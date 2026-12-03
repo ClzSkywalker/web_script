@@ -11,6 +11,8 @@ export type { RecurringOverrides } from './types';
 export const RECURRING_DAYS = 31;
 /** 没有实测用量时的 Xanax 默认日耗（用户口径：3 支/日） */
 export const DEFAULT_XANAX_PER_DAY = 3;
+/** 没有实测用量时的捐赠礼包默认：1 个 / 31 天（一个礼包正好管满整个窗口） */
+export const DEFAULT_DONATOR_PER_MONTH = 1;
 
 /** 一套房产在「经常性覆盖」里的样子（由 /user/properties 归一而来） */
 export interface PropertyView {
@@ -35,6 +37,8 @@ export interface PropertyView {
 
 /** 一只现金分红股（由 /user/stocks + 官方股票目录归一而来） */
 export interface StockDividendView {
+  /** 股票 id（官方 `/v2/torn/stocks` 的键）；用来找本地 logo */
+  id: number;
   sym: string;
   shares: number;
   /** 达标持股数 */
@@ -60,12 +64,16 @@ export interface RecurringInput {
   refillPoints: number;
   /** 窗口内 Xanax 消耗支数 */
   xanaxUsed: number;
+  /** 窗口内捐赠礼包（Donator Pack）开掉的个数 */
+  donatorUsed: number;
   properties: PropertyView[] | null;
   stocks: StockDividendView[] | null;
   /** /user/money 的定存（利息与存期，用来把利息摊成月额） */
   cityBank: { profit: number; duration: number } | null;
   /** Xanax 估值单价（当前市场估值）；为空则该项显示「无价」 */
   xanaxPrice: number | null;
+  /** 捐赠礼包估值单价（当前官方估值 Value）；为空则该项显示「缺少礼包估值」 */
+  donatorPrice: number | null;
   /** 点数单价（refill 折钱用） */
   pointsPrice: number | null;
   /** 手动项（贷款利息按月额计入） */
@@ -97,8 +105,8 @@ export interface RecurringItem {
   unitName?: string;
   /** 该项被人工改过 */
   manual?: boolean;
-  /** 可展开的明细行（如每只股票各自的分红），amount 为该行对应的月额 */
-  breakdown?: { name: string; detail: string; amount: number }[];
+  /** 可展开的明细行（如每只股票各自的分红），amount 为该行对应的月额；stockId 用来挂本地股票 logo */
+  breakdown?: { name: string; detail: string; amount: number; stockId?: number }[];
   /** 本金（分红类：持仓成本），用来算回报率 */
   invested?: number;
 }
@@ -217,6 +225,7 @@ export function buildRecurring(input: RecurringInput): Recurring {
           + (d.kind === 'item' || d.kind === 'points' ? `（按当前估值 ${fmtMoney(d.perValue)}）` : '')
           + (d.invested ? ` · 买入 ${fmtMoney(d.invested)}` : ''),
         amount: (d.perValue / d.freq) * days,
+        stockId: d.id,
       })),
     });
   }
@@ -266,6 +275,24 @@ export function buildRecurring(input: RecurringInput): Recurring {
       manual: input.overrides?.refillPrice != null,
     });
   }
+
+  // 捐赠礼包：一个管 31 天捐赠者状态，正好是整个窗口的长度（所以「每月几个」就是「每 31 天几个」）。
+  // 用量优先日志实测（开礼包的件数），窗口内没开过按默认 1 个/31 天；不买礼包的直接关掉这一行。
+  const donatorMeasured = coverDays > 0 ? (input.donatorUsed / coverDays) * days : 0;
+  const donatorQty = input.overrides?.donatorPerMonth
+    ?? (donatorMeasured > 0 ? donatorMeasured : DEFAULT_DONATOR_PER_MONTH);
+  const donatorPrice = input.overrides?.donatorPrice ?? input.donatorPrice ?? null;
+  cost.push({
+    id: 'donator_pack', name: '捐赠者礼包', dir: 'out',
+    amount: donatorPrice != null ? donatorQty * donatorPrice : 0,
+    source: donatorMeasured > 0 ? '用量 × 单价' : '默认',
+    detail: donatorPrice == null ? '缺少礼包估值'
+      : donatorMeasured > 0
+        ? `${round2(donatorQty)} 个/31 天（窗口实测）× 当前估值`
+        : `${round2(donatorQty)} 个/31 天（窗口内没开过礼包，按默认）× 当前估值`,
+    on: on('donator_pack'), qty: round2(donatorQty), unit: donatorPrice ?? 0, unitName: '个/31天',
+    manual: input.overrides?.donatorPerMonth != null || input.overrides?.donatorPrice != null,
+  });
 
   // 合租分摊：租金与维护共用同一个比例（默认按 used_by 人数平分，夫妻 = 1/2，可手改）
   const shareOf = (users: number) => input.overrides?.rentShare ?? (users > 0 ? 1 / users : 1);

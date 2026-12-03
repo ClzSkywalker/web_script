@@ -100,16 +100,3 @@ export function mergePositions(
   }
   return out;
 }
-
-/** 硬编制岗位集合：适配器声明 ∩ 实际存在（且带对应特效）的岗位 */
-export function resolveHardPositions(
-  adapter: CompanyAdapter | null | undefined,
-  positions: Record<string, PositionDef>,
-): Set<string> {
-  const hard = new Set(adapter?.hardPositions || []);
-  const set = new Set<string>();
-  for (const [name, p] of Object.entries(positions)) {
-    if (p.special && (hard.has(name) || hard.has(p.special))) set.add(name);
-  }
-  return set;
-}

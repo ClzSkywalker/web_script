@@ -1,11 +1,10 @@
 // 员工域单测：行构建（风险分/红旗/安定期）/ 过滤排序 / CSV 映射（旧版这些逻辑困在页面里无测试，Stage 3 补齐）
 import { describe, it, expect } from 'vitest';
-import { buildRows, parseNewsTrains, filterSortRows, buildCsvRows, COLS, mining as adapter, mergePositions, resolveHardPositions, type CellCtx, type CompanyData, type EmpRow, type PosBundle, type RawEmployee } from '../lib/employees';
+import { buildRows, parseNewsTrains, filterSortRows, buildCsvRows, COLS, mining as adapter, mergePositions, type CellCtx, type CompanyData, type EmpRow, type PosBundle, type RawEmployee } from '../lib/employees';
 
 const posBundle: PosBundle = {
   map: mergePositions(adapter, {}),
   adapter,
-  hardSet: resolveHardPositions(adapter, mergePositions(adapter, {})),
 };
 
 const emptyCtx: CellCtx = { xan: new Map(), xanLoading: false, xanRed: 2, xanYellow: 1, yEmp: null, diffOn: false };
@@ -45,7 +44,7 @@ describe('parseNewsTrains', () => {
 });
 
 describe('buildRows', () => {
-  it('基础字段映射：安定期 / 风险分合计 / 硬编制 / posOrder', () => {
+  it('基础字段映射：安定期 / 风险分合计 / 特效 / posOrder', () => {
     const rows = buildRows(company([
       rawEmp({ id: 1, days_in_company: 2 }),                                     // 安定期（days < 3）
       rawEmp({ id: 2, days_in_company: 30, last_action: { timestamp: Date.now() / 1000 - 200000 },
@@ -59,7 +58,7 @@ describe('buildRows', () => {
     expect(r2.riskScore).toBe(3);    // ≥2天未活跃(+2) + 不活跃惩罚(+1)
     expect(r2.riskBits).toContain('≥2 天未活跃');
     expect(r2.riskBits).toContain('不活跃惩罚');
-    expect(r3.isHard).toBe(true);
+    expect(r3.special, '特效岗按岗位定义带出（不再有「硬编制」概念）').toBe('Manager');
     expect(r3.redFlag).toBe(false);  // 恰好双达标（ratio=1）
     expect(r3.posOrder).toBe(posBundle.map['Site Manager'].order);
   });
@@ -97,8 +96,8 @@ describe('filterSortRows', () => {
     expect(filterSortRows(rows, { q: 'mill', pos: 'all', red: false }, { key: null, dir: 0 }, COLS, emptyCtx).length).toBe(2);
   });
 
-  it('岗位过滤：__hard__ / __prod__ / 精确', () => {
-    expect(filterSortRows(rows, { q: '', pos: '__hard__', red: false }, { key: null, dir: 0 }, COLS, emptyCtx).map((r) => r.id)).toEqual([3]);
+  it('岗位过滤：__special__ / __prod__ / 精确', () => {
+    expect(filterSortRows(rows, { q: '', pos: '__special__', red: false }, { key: null, dir: 0 }, COLS, emptyCtx).map((r) => r.id)).toEqual([3]);
     expect(filterSortRows(rows, { q: '', pos: '__prod__', red: false }, { key: null, dir: 0 }, COLS, emptyCtx).map((r) => r.id).sort()).toEqual([1, 2, 4]);
     expect(filterSortRows(rows, { q: '', pos: 'Mill Operator', red: false }, { key: null, dir: 0 }, COLS, emptyCtx).length).toBe(2);
   });
@@ -112,7 +111,7 @@ describe('filterSortRows', () => {
     const asc = daysOf(1);
     expect(asc).toEqual([10, 20, 30, 40]);
     expect(daysOf(2)).toEqual([40, 30, 20, 10]);
-    // dir=0（或 key 不匹配）→ 默认排序：Site Manager（硬编制）第一
+    // dir=0（或 key 不匹配）→ 默认排序：Site Manager（特效岗）第一
     expect(daysOf(0)[0]).toBe(40);
     expect(filterSortRows(rows, { q: '', pos: 'all', red: false }, { key: 'days', dir: 0 }, COLS, emptyCtx).map((r) => r.id)[0]).toBe(3);
   });

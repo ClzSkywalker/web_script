@@ -43,7 +43,11 @@
           </div>
           <div v-if="it.breakdown?.length && !folded[it.id]" class="cov-break">
             <div v-for="b in it.breakdown" :key="b.name" class="cov-break-row">
-              <span class="cov-break-name">{{ b.name }}</span>
+              <span class="cov-break-name">
+                <img v-if="b.stockId != null && stockLogo(b.stockId)" class="cov-stock-logo" :src="stockLogo(b.stockId)"
+                  :alt="b.name" loading="lazy" :title="`${b.name} · 官方股票 logo`">
+                {{ b.name }}
+              </span>
               <span class="cov-break-detail" :title="b.detail">{{ b.detail }}</span>
               <span class="num pos">{{ signed(b.amount) }}</span>
             </div>
@@ -71,7 +75,11 @@
           </div>
           <div v-if="it.breakdown?.length && !folded[it.id]" class="cov-break">
             <div v-for="b in it.breakdown" :key="b.name" class="cov-break-row">
-              <span class="cov-break-name">{{ b.name }}</span>
+              <span class="cov-break-name">
+                <img v-if="b.stockId != null && stockLogo(b.stockId)" class="cov-stock-logo" :src="stockLogo(b.stockId)"
+                  :alt="b.name" loading="lazy" :title="`${b.name} · 官方股票 logo`">
+                {{ b.name }}
+              </span>
               <span class="cov-break-detail" :title="b.detail">{{ b.detail }}</span>
               <span class="num neg">{{ b.amount > 0 ? signed(-b.amount) : '—' }}</span>
             </div>
@@ -95,6 +103,15 @@
               <span class="num">{{ it.qty }}</span><span>点/日 ×</span>
               <input class="in num cov-in cov-in-price" type="number" min="0" step="100" :value="it.unit"
                 title="点数单价（默认点数市场均价）" @change="onQty('refillPrice', $event)">
+            </template>
+            <template v-else-if="it.id === 'donator_pack'">
+              <input class="in num cov-in" type="number" min="0" step="0.5" :value="it.qty"
+                title="每 31 天开几个（默认取近 31 天实测；窗口内没开过按 1 个，一个礼包管 31 天）"
+                @change="onQty('donatorPerMonth', $event)">
+              <span>个/31 天 ×</span>
+              <input class="in num cov-in cov-in-price" type="number" min="0" step="100000" :value="it.unit"
+                title="单价（默认当前官方估值 Value）" @change="onQty('donatorPrice', $event)">
+              <span class="faint">当前估值</span>
             </template>
             <template v-else-if="it.id === 'rent_in'">
               <span>×</span>
@@ -130,6 +147,7 @@
       收入只算「不操作也会到账」的：打工 / 公司工资、银行定存利息、离岸利息、股票现金分红、出租中的房产；
       公司利润（要盯经营）、帮派 / OC 奖励（要主动打）、赌场与赛车都不算。
       分红按 <b>现金奖励 ÷ 分红周期 × 31</b> 摊（7 天一次的股摊 4.43 次）；日志项按 <b>窗口合计 × 31 ÷ 覆盖天数</b> 折算；
+      捐赠礼包按 <b>每 31 天几个 × 当前估值</b> 算（窗口内没开过礼包就按 1 个，一个管 31 天）；
       房产按 <b>owner 是不是你</b> 分收入 / 支出，合租按分摊比例。口径全文见
       <code>docs/经济收益/经常性覆盖-方案.md</code>。
     </div>
@@ -140,7 +158,7 @@
 // 经常性覆盖卡（方案 v0.4）：独立卡片放经济页底部，不挂在结论带上。
 // 数据来自 store.recurring（lib/economy/recurring.ts 的纯函数派生），本组件只管展示与人工覆盖。
 import { computed, ref } from 'vue';
-import { coverageLevel, RECURRING_DAYS, type Recurring, type RecurringOverrides } from '../../lib/economy';
+import { coverageLevel, RECURRING_DAYS, stockLogo, type Recurring, type RecurringOverrides } from '../../lib/economy';
 import { fmtShort } from '../../lib/utils/format';
 
 const props = defineProps<{

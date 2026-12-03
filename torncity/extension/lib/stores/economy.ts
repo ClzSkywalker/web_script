@@ -4,6 +4,7 @@ import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
 import { API } from '../core/api';
 import { XAN_ITEM_ID } from '../core/prices';
+import { DONATOR_ITEM_ID } from '../economy/types';
 import { DB } from '../core/db';
 import { getPointsUnitPrice } from '../economy/items';
 import { toast } from '../../components/toast';
@@ -34,6 +35,10 @@ function pricedItemIds(report: { itemRows: { itemId: number }[]; memoRows: { ite
   for (const r of [...report.itemRows, ...report.memoRows]) {
     if (Number.isFinite(r.itemId) && r.itemId > 0) ids.add(r.itemId);
   }
+  // 经常性覆盖要按当前估值折钱的（Xanax 支 / 捐赠礼包）即使这一期没进账本也得有报价，
+  // 否则卡上只显示「缺少估值」，还得等下一次真买了才算出金额。
+  ids.add(XAN_ITEM_ID);
+  ids.add(DONATOR_ITEM_ID);
   return [...ids];
 }
 
@@ -83,12 +88,13 @@ export const useEconomyStore = defineStore('economy', () => {
   const propertyViews = ref<PropertyView[] | null>(null);
   const stockViews = ref<StockDividendView[] | null>(null);
   const cityBank = ref<{ profit: number; duration: number } | null>(null);
-  /** 31 天窗口的日志聚合（现金科目合计 / refill 点数 / Xanax 用量 / 覆盖天数） */
+  /** 31 天窗口的日志聚合（现金科目合计 / refill 点数 / Xanax 与捐赠礼包用量 / 覆盖天数） */
   const recurringAgg = ref<{
     coverDays: number;
     cashRows: { category: CashCategory | null; amount: number }[];
     refillPoints: number;
     xanaxUsed: number;
+    donatorUsed: number;
     wage: { jobPayAt: number | null; companyPayAt: number | null; leftAt: number | null };
   } | null>(null);
 
@@ -358,10 +364,12 @@ export const useEconomyStore = defineStore('economy', () => {
       cashRows: agg.cashRows,
       refillPoints: agg.refillPoints,
       xanaxUsed: agg.xanaxUsed,
+      donatorUsed: agg.donatorUsed,
       properties: propertyViews.value,
       stocks: stockViews.value,
       cityBank: cityBank.value,
       xanaxPrice: quotes.value.get(XAN_ITEM_ID)?.unitPrice ?? null,
+      donatorPrice: quotes.value.get(DONATOR_ITEM_ID)?.unitPrice ?? null,
       pointsPrice: pointsPriceUsed.value,
       manual: manual.value,
       overrides: config.value.recurring ?? {},
@@ -433,6 +441,7 @@ export const useEconomyStore = defineStore('economy', () => {
           sum + (Number(t?.shares) || 0) * (Number(t?.price) || 0), 0)
         : 0;
       return {
+        id: Number(s?.id) || 0,
         sym: info?.acronym ?? info?.name ?? `#${s?.id ?? '?'}`,
         shares: Number(s?.shares) || 0,
         need: Number(info?.bonus?.requirement) || 0,
@@ -504,6 +513,7 @@ export const useEconomyStore = defineStore('economy', () => {
     const byCat = new Map<CashCategory, number>();
     let refillPoints = 0;
     let xanaxUsed = 0;
+    let donatorUsed = 0;
     for (const e of parsed.events) {
       if (e.internal) continue;
       const cash = e.posts.filter((p) => p.kind === 'cash').reduce((sum, p) => sum + p.amount, 0);
@@ -513,6 +523,7 @@ export const useEconomyStore = defineStore('economy', () => {
         if (p.kind !== 'item' || p.dir !== 'out') continue;
         if (p.itemId === POINTS_ITEM_ID && isRefill) refillPoints += p.qty ?? 0;
         if (p.itemId === XAN_ITEM_ID && p.reason === 'consume') xanaxUsed += p.qty ?? 0;
+        if (p.itemId === DONATOR_ITEM_ID && p.reason === 'consume') donatorUsed += p.qty ?? 0;
       }
     }
     // 工资项的有效性按原始日志行判：离职 / 被辞 / 退出公司这些时刻，与两条工资线各自最后一次发薪比。
@@ -533,6 +544,7 @@ export const useEconomyStore = defineStore('economy', () => {
       cashRows: [...byCat].map(([category, amount]) => ({ category, amount })),
       refillPoints,
       xanaxUsed,
+      donatorUsed,
       wage: {
         jobPayAt: lastPayAt.job_pay ?? null,
         companyPayAt: lastPayAt.company_pay ?? null,

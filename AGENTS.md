@@ -37,3 +37,91 @@
 2. 用户执行后贴回分层报告（L1 概览 → L2 过滤 → L3 钻取）
 3. AI 分析出接口、数据结构、选择器后再写正式脚本；信息不足则继续调研，不凭空臆测
 4. 探针只读旁路（风险等同查看 DevTools）；调研结论编写的业务脚本仍需按「工作流程」单独红线评估
+
+## 临时产物目录（tmp/）（强制，所有 AI 工具必须遵守）
+
+不是交付物的中间产物（日志、抓包、截图/录屏、一次性分析脚本、中间数据、试探性构建产物、草案）只允许写在 `tmp/<YYYY-MM-DD>-<slug>/` 里，仓库其他位置一律不留。临时物混进项目会产生无关 diff、污染 grep/搜索、被误提交，也会误导下一次会话以为那是正式代码。
+
+### 开工：先建目录，再写第一个文件
+
+写任何产物之前先定好会话目录，之后每条命令的产物路径都由它拼接，不允许出现裸文件名：
+
+```bash
+S=tmp/$(date +%F)-<slug>; mkdir -p "$S"; [ -f "$S/.session" ] || cat > "$S/.session" <<'EOF'
+topic: <slug>
+purpose: <一句话说明这件事是什么>
+started: <YYYY-MM-DD>
+status: active
+EOF
+```
+
+- 目录名固定 `<YYYY-MM-DD>-<slug>`，日期取**这件事开始做的那天**
+- `<slug>` 只用小写字母、数字、连字符，2–32 字符；中文与空格写进 `.session` 的 `purpose`——中文路径在 shell 引号和 `git status` 里会被转义成八进制，最容易出事的就是它
+- `tmp/` 根下只允许匹配 `^\d{4}-\d{2}-\d{2}-[a-z0-9-]+$` 的目录，不许任何文件，也不许临时拼出的中间层级（`tmp/logs/x`、`tmp/tmp/`）
+- 禁止一切随手命名：`> x.log`、`>> x.log`、`2> x.log`、`> nul`（git-bash 下会在当前目录留下 0 字节 `nul` 文件，本仓库根目录就有一个）、`tee x`、`curl -o x`、`gh ... > x`、`python x.py > x.txt`、`Out-File x`、`Set-Content x`、`Start-Transcript`、Playwright 默认的 `test-results/`。落盘前确认路径以 `$S/` 开头，不是就改
+
+### 续聊复用，禁按新日期另建
+
+目录的身份是 `<slug>` 而不是日期。同一件事跨天继续做，仍用原目录，续聊第一步先找到它并读 `.session`：
+
+```bash
+ls -d tmp/*-<slug> 2>/dev/null | sort | tail -1
+```
+
+判定「同一件事」三条同时成立：同一工作区 + `purpose` 同一目标 + `status: active`。都成立就复用，否则才用今天的日期新建。一个目录只装一件事：同一轮对话里先后做两件不相干的事，开两个目录，不要把第二件塞进第一个。
+
+### `.session`：目录的唯一索引
+
+```yaml
+topic: stock-logo-fetch
+purpose: 抓取库存图标并核对命名规则
+started: 2026-12-03
+status: active        # active | closed
+thread: SCO-1234      # 发起它的会话，便于回溯
+files:
+  - fetch.log            抓取日志
+  - shots/               页面截图
+exceptions: []        # 不在 tmp 下的临时物，逐条写理由
+```
+
+看到一堆不知道干什么的文件时，答案在 `.session` 里，不该靠猜。`exceptions` 非空表示「违反了规则但被显式允许」，空数组才是常态。
+
+### 交付物不属于临时产物
+
+以下任一成立，就写正式位置、按正常流程提交，不许丢进 `tmp/`：
+
+1. 仓库内文件会引用它（源码、`docs/`、配置、测试夹具）——被文档引用的截图/数据也要落到项目里
+2. 它是用户要的交付物（成品脚本、说明文档、报表）
+3. 下次会话或换机器还要用——`tmp/` 已 gitignore 且只在机器本地，云机器 sleep/替换后不会留下来
+
+反过来，用户要看但需要长期留存的图/录屏，不能只留 `tmp/` 那份：进项目 `docs/` 或 Capy Drive，`tmp/` 里的只是过程副产物。
+
+### 与既有物料目录的优先级
+
+正式物料目录各有归属，一次性产物一律不进它们，默认落点只有 `tmp/`：
+
+| 目录 | 内容 | 入库 |
+|---|---|---|
+| `docs/` | 官方规范快照（如 `torn-openapi.json`） | ✅ |
+| 与消费脚本同目录的 `data/` | 构建输入快照（如 `extension/scripts/data/wiki-company.txt`） | ✅ |
+| 消费方的 `scripts/` | 可复用的生成/校对/调试脚本（如 `extension/scripts/*.mjs`） | ✅ |
+
+- 只有当已提交的文档或代码真的**运行 / 解析**它（需要随项目留存）才写进上表目录，并在 `exceptions` 记一条；「文档里提了它一嘴」不算理由
+- 「用完即弃」类不设常驻目录：一次性探针脚本、本地调试脚本、第三方解包、官方页面快照、抓包——结论落进对应需求文档后即删，需要时按登记来源重取或重写；某个调试脚本改完还要反复用，就升级成消费方的 `scripts/` 正规工具（并在文档登记）
+- `torncity/_analysis/`、`<站点>/web/` 均已退役（2026-12-03 拆除），不再写入；历史文档里提到它们是在描述过去，不是落点
+- 工具自有目录（`node_modules/`、`.git/`、`.wxt/`、`.output/`、`.perch/`、`.zcode/`、`.workbuddy-ai/`、`.screenshots/`）不受约束，但不得在其下手工新增产物；截图、录屏、构建输出这类可配置目录，能改就改指 `$S/...`
+
+### 密钥
+
+临时物里出现 API key、Cookie、session token 一律先打码；`.session` 不记录密钥值；抓包和日志用完可删，任何情况下不进 PR、不进 Capy Drive、不发给外部。
+
+### 收尾自检与清理
+
+每轮结束前跑一次，输出必须为空，有输出说明有临时物漏到 `tmp/` 外面，先搬进去再收尾：
+
+```bash
+git ls-files --others --exclude-standard | grep -Ei '\.(log|tmp|bak|csv|json|png|jpe?g|webm|mp4)$'
+git status --short | grep -E '(^|/)nul$'
+```
+
+`tmp/` 已在 `.gitignore` 里，规则守住时 `git status` 根本看不到它——这也是这条规则唯一的成功判据。一件事做完在 `.session` 里改 `status: closed` 并补一行结论；`closed` 目录保留 7 天后可清理，但 AI 不自动删：先确认无引用（`grep -rn '<slug>' --include='*.md' --include='*.ts' --include='*.js' .`）且用户明确同意。

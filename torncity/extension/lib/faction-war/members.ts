@@ -1,12 +1,16 @@
 // 成员列表获取与归一化（官方 API 只读；1000ms 串行限速由 lib/core/api.ts 保证）
 // 请求面（2 次/帮派）：v1 /faction/{id}/?selections=basic（帮派名/Tag，字段与冰蛙宝鉴同源）
 //                     + v2 /faction/{id}/members（成员明细，含 is_revivable / has_early_discharge，
-//                       字段已对照本地 _analysis/torn-openapi.json 的 FactionMember schema 确认）
+//                       字段已对照本地 docs/torn-openapi.json 的 FactionMember schema 确认）
 import { API, type TornJson } from '../core/api';
-import type { FactionMemberRow, FactionSnapshot, FfStat } from './types';
+import type { FactionMemberRow, FactionSnapshot, FfStat, Location } from './types';
 
-/** 城外状态集合（冰蛙口径：海外/飞行 = 城外；Okay/Hospital/Jail 均在城内） */
-const OUTSIDE_STATES = new Set(['Abroad', 'Traveling']);
+/** 位置归类：Traveling（在飞机上）/ Abroad（已落地海外）分开，其余都算城内（含城内医院/监狱） */
+export function locationOf(state: string): Location {
+  if (state === 'Traveling') return 'flying';
+  if (state === 'Abroad') return 'abroad';
+  return 'town';                                   // Okay/Hospital/Jail/Awoken/Dormant/Fallen/Federal…
+}
 
 /** 归一化（纯函数）：v2 FactionMember → 看板行 */
 export function normalizeMember(raw: TornJson): FactionMemberRow {
@@ -30,7 +34,7 @@ export function normalizeMember(raw: TornJson): FactionMemberRow {
     details,
     hospital,
     hospitalUntil: hospital ? until : 0,
-    location: (OUTSIDE_STATES.has(state) ? 'outside' : 'town'),
+    location: locationOf(state),
     revivable: !!raw?.is_revivable,
     earlyDischarge: !!raw?.has_early_discharge,
     noData: true,

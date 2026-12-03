@@ -35,6 +35,8 @@
     <template v-if="st.detail">
       <IndKpis :week="st.currentWeek" :prev="st.prevWeek" />
 
+      <IndustryStaffingBenchmark />
+
       <div class="ind-grid2">
         <div class="ind-card">
           <h4>星级分布 <span class="dim" style="font-weight:400">点击行展开该档前 10 家</span></h4>
@@ -86,6 +88,7 @@ import ThresholdTable from './industry/ThresholdTable.vue';
 import CostCalculator from './industry/CostCalculator.vue';
 import TrendCharts from './industry/TrendCharts.vue';
 import CompanyRefTables from './industry/CompanyRefTables.vue';
+import IndustryStaffingBenchmark from './industry/IndustryStaffingBenchmark.vue';
 import { useIndustryStore } from '../lib/stores/industry';
 import { starOf } from '../lib/industry';
 import { fmtMoney } from '../lib/utils/format';

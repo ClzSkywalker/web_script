@@ -37,7 +37,6 @@ const props = defineProps<{
   modelValue: string;
   positions: Record<string, PositionDef> | null;
   adapter: CompanyAdapter | null;
-  hardSet: Set<string>;
   /** 岗位 → 当前在岗人数 */
   counts: Record<string, number>;
   /** 岗位 → 编制目标（可缺省） */
@@ -51,18 +50,20 @@ const panelEl = ref<HTMLDivElement | null>(null);
 const panelStyle = ref<Record<string, string>>({});
 
 const selLabel = computed(() => props.modelValue === 'all' ? '全部岗位'
-  : props.modelValue === '__hard__' ? '⚑ 编制岗'
+  : props.modelValue === '__special__' ? '⚑ 特效岗'
   : props.modelValue === '__prod__' ? '生产岗'
   : props.modelValue);
 
 const items = computed<Item[]>(() => {
-  const hardNames = [...props.hardSet].join('、');
+  const specialNames = Object.values(props.positions || {})
+    .filter((p) => !!p.special)
+    .map((p) => p.name + (p.special && p.special !== p.name ? `（${p.special}）` : '')).join('、');
   const prodNames = Object.values(props.positions || {})
-    .filter((p) => !props.hardSet.has(p.name) && !p.special)
+    .filter((p) => !p.special)
     .map((p) => p.name).join('、');
   const out: Item[] = [
     { key: 'all', l1: '<b>全部岗位</b>', l2: '不做岗位过滤' },
-    { key: '__hard__', l1: '<span class="flag">⚑</span> <b>编制/特效岗</b>', l2: hardNames ? `现任者锁定不重排：${esc(hardNames)}` : '' },
+    { key: '__special__', l1: '<span class="flag">⚑</span> <b>特效岗</b>', l2: specialNames ? `自带特效：${esc(specialNames)}` : '' },
     { key: '__prod__', l1: '<b>生产岗</b>', l2: prodNames ? esc(prodNames) : '', l3: '分配算法可全局优化的岗位' },
     { key: '__sep__', sep: true },
   ];
@@ -74,7 +75,7 @@ const items = computed<Item[]>(() => {
       if (p.req) reqBits.push(`${p.primary} ≥ ${kfmt(p.req)}`);
       if (p.req2) reqBits.push(`${p.secondary} ≥ ${kfmt(p.req2)}`);
       const gainTxt = Object.entries(p.gain || {}).map(([k, v]) => `${k}+${v}`).join('/');
-      const l1 = `${props.hardSet.has(p.name) ? '<span class="flag">⚑</span> ' : ''}<b>${esc(p.name)}</b>`
+      const l1 = `${p.special ? '<span class="flag">⚑</span> ' : ''}<b>${esc(p.name)}</b>`
         + ` <span class="dim">×${props.counts[p.name] || 0}${t != null ? '/' + t : ''}</span>`
         + (p.special && p.special !== p.name ? ` <span class="badge b-purple" style="font-size:10px;padding:0 4px">${esc(p.special)}</span>` : '');
       const l2 = `${reqBits.join(' · ')}${gainTxt ? `　训练增益 ${gainTxt}` : ''}`;

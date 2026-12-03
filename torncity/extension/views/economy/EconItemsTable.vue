@@ -5,6 +5,8 @@
         <td>
           <div class="econ-item">
             <img v-if="r.itemId > 0" class="econ-icon" :src="iconUrl(r.itemId)" :alt="r.name" loading="lazy">
+            <img v-else-if="stockIcon(r.itemId)" class="econ-icon econ-icon-stock" :src="stockIcon(r.itemId)"
+              :alt="r.name" loading="lazy" :title="`${r.name} · 官方股票 logo`">
             <span v-else class="econ-icon econ-icon-pts">{{ r.itemId === -1 ? 'P' : '股' }}</span>
             <span class="econ-name">{{ r.name }}</span>
             <span v-if="!r.priced" class="badge b-yellow" title="官方回收价与市场价都没取到，金额按 0 计">无价</span>
@@ -130,7 +132,7 @@ import { fmtClockSpan, fmtPct, fmtShort } from '../../lib/utils/format';
 
 /** 件数：股数这类上千的数字加千分位，普通物品件数保持原样 */
 const fmtQty = (n: number): string | number => (n >= 10_000 ? n.toLocaleString('en-US') : n);
-import { collapseDetails, itemEventDetails, type ItemQuote, type ItemRow, type MemoRow, type RawLogEntry } from '../../lib/economy';
+import { collapseDetails, itemEventDetails, itemIconUrl, stockLogoOfItem, type ItemQuote, type ItemRow, type MemoRow, type RawLogEntry } from '../../lib/economy';
 
 const props = defineProps<{
   rows: ItemRow[];
@@ -229,8 +231,12 @@ function onBodyClick(e: MouseEvent) {
 }
 
 /** Torn 官方物品图标（www.torn.com 展示资源，非请求接口） */
-function iconUrl(id: number): string {
-  return `https://www.torn.com/images/items/${id}/medium.png`;
-}
+const iconUrl = itemIconUrl;
+
+/**
+ * 股票行（负号 id 段）的图标：官方股票 logo 已经由 scripts/fetch-stock-logos.mjs 落到包里，
+ * 查不到（不是股票 / 目录没生成 / 这只股没 logo）返回 undefined，模板里退化回「股」字徽标。
+ */
+const stockIcon = (itemId: number): string | undefined => stockLogoOfItem(itemId);
 
 </script>

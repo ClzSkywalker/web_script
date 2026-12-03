@@ -104,6 +104,8 @@
 .econ-row .q2 { font-size: 10px; line-height: 1.2; color: var(--c-faint); }
 .econ-item { min-width: 0; overflow: hidden; }
 .econ-icon { width: 26px; height: 13px; object-fit: contain; flex: 0 0 auto; }
+/* 股票行：官方股票 logo 是方形 SVG（60×60），按图表高度等比缩小，圆角同「股」字徽标 */
+.econ-icon-stock { width: 14px; height: 14px; object-fit: contain; border-radius: 3px; }
 .econ-icon-pts { display: inline-grid; place-items: center; width: 22px; height: 18px; border-radius: 3px;
   background: #2b2f36; color: var(--c-yellow); font-size: 10px; font-weight: 700; }
 .econ-detail-row > td { background: #1b1f24; }
@@ -351,6 +353,8 @@ table.emp td.econ-flow-desc { white-space: normal; overflow: visible; text-overf
 .cov-break-row { display: grid; grid-template-columns: 84px minmax(0, 1fr) auto; gap: 6px;
   align-items: baseline; font-size: 10px; color: var(--c-dim); }
 .cov-break-name { color: #cfd5dc; font-weight: 600; }
+/* 股票分红明细行：官方股票 logo（方形 SVG，本地包内），缩到文字高度前面 */
+.cov-stock-logo { width: 13px; height: 13px; border-radius: 3px; vertical-align: -2px; margin-right: 4px; }
 .cov-break-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cov-sw { margin-left: auto; width: 24px; height: 13px; border-radius: 7px; background: #333a42;
   border: 1px solid #414a54; position: relative; cursor: pointer; flex: 0 0 auto; }

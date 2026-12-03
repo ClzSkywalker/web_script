@@ -28,6 +28,7 @@
 
         <template v-else>
           <div class="page-section"><StaffingPanel @edit-staffing="editorOpen = true" /></div>
+          <div class="page-section"><StaffingBenchmarkCard /></div>
           <div class="page-section"><SuggestionsCard /></div>
           <div class="page-section"><DiffCard /></div>
           <div class="page-section"><EmployeesFilterBar /></div>
@@ -91,6 +92,7 @@ import { CONFIG } from '../lib/core/config';
 import EmployeesTable from './employees/EmployeesTable.vue';
 import Pager from '../components/Pager.vue';
 import StaffingPanel from './employees/StaffingPanel.vue';
+import StaffingBenchmarkCard from './employees/StaffingBenchmarkCard.vue';
 import SuggestionsCard from './employees/SuggestionsCard.vue';
 import DiffCard from './employees/DiffCard.vue';
 import EmployeesFilterBar from './employees/EmployeesFilterBar.vue';

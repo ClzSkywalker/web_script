@@ -1,7 +1,7 @@
 // 经常性覆盖（lib/economy/recurring.ts）的回归测试。
 // 口径依据 docs/经济收益/经常性覆盖-方案.md：31 天窗口、分红按天摊、房产三态、折算分母是覆盖天数。
 import { describe, expect, it } from 'vitest';
-import { buildRecurring, coverageLevel, fmtMul, RECURRING_DAYS } from '../lib/economy/recurring';
+import { buildRecurring, coverageLevel, fmtMul, DEFAULT_DONATOR_PER_MONTH, RECURRING_DAYS } from '../lib/economy/recurring';
 import type { RecurringInput, RecurringItem } from '../lib/economy/recurring';
 import { must } from './must';
 
@@ -10,10 +10,12 @@ const base = (over: Partial<RecurringInput> = {}): RecurringInput => ({
   cashRows: [],
   refillPoints: 0,
   xanaxUsed: 0,
+  donatorUsed: 0,
   properties: null,
   stocks: null,
   cityBank: null,
   xanaxPrice: null,
+  donatorPrice: null,
   pointsPrice: null,
   manual: [],
   overrides: {},
@@ -96,8 +98,8 @@ describe('经常性覆盖 · 股票分红按天摊', () => {
   it('每只达标股 = 现金奖励 ÷ 分红周期 × 31（7 天周期摊 4.43 次）', () => {
     const r = buildRecurring(base({
       stocks: [
-        { sym: 'IOU', shares: 3_000_000, need: 3_000_000, freq: 31, perValue: 12_000_000, kind: 'cash', note: '现金' },
-        { sym: 'FAST', shares: 1_000, need: 1_000, freq: 7, perValue: 7_000_000, kind: 'cash', note: '现金' },
+        { id: 5, sym: 'IOU', shares: 3_000_000, need: 3_000_000, freq: 31, perValue: 12_000_000, kind: 'cash', note: '现金' },
+        { id: 0, sym: 'FAST', shares: 1_000, need: 1_000, freq: 7, perValue: 7_000_000, kind: 'cash', note: '现金' },
       ],
     }));
     // 12m/31*31 + 7m/7*31
@@ -107,8 +109,8 @@ describe('经常性覆盖 · 股票分红按天摊', () => {
   it('物品类分红按当前估值折成钱（`1x Drug Pack` 这类）', () => {
     const r = buildRecurring(base({
       stocks: [
-        { sym: 'SYM', shares: 500_000, need: 500_000, freq: 7, perValue: 2_450_000, kind: 'item', note: '1x Drug Pack' },
-        { sym: 'PTS', shares: 10_000_000, need: 10_000_000, freq: 7, perValue: 335_000, kind: 'points', note: '100 点' },
+        { id: 16, sym: 'SYM', shares: 500_000, need: 500_000, freq: 7, perValue: 2_450_000, kind: 'item', note: '1x Drug Pack' },
+        { id: 0, sym: 'PTS', shares: 10_000_000, need: 10_000_000, freq: 7, perValue: 335_000, kind: 'points', note: '100 点' },
       ],
     }));
     const it = must(find(r.income, 'stock_dividend'));
@@ -120,8 +122,8 @@ describe('经常性覆盖 · 股票分红按天摊', () => {
   it('持股不达标的股不计；加成类只进建议区', () => {
     const r = buildRecurring(base({
       stocks: [
-        { sym: 'IOU', shares: 100, need: 3_000_000, freq: 31, perValue: 12_000_000, kind: 'cash', note: '现金' },
-        { sym: 'TCI', shares: 2_000_000, need: 1_500_000, freq: 7, perValue: 0, kind: 'bonus', note: '10% bank interest bonus' },
+        { id: 5, sym: 'IOU', shares: 100, need: 3_000_000, freq: 31, perValue: 12_000_000, kind: 'cash', note: '现金' },
+        { id: 2, sym: 'TCI', shares: 2_000_000, need: 1_500_000, freq: 7, perValue: 0, kind: 'bonus', note: '10% bank interest bonus' },
       ],
     }));
     expect(find(r.income, 'stock_dividend')).toBeUndefined();
@@ -193,8 +195,8 @@ describe('经常性覆盖 · 房产三态', () => {
   it('股票分红带每只股的明细与持仓成本', () => {
     const r = buildRecurring(base({
       stocks: [
-        { sym: 'IOU', shares: 3_000_000, need: 3_000_000, freq: 31, perValue: 12_000_000, kind: 'cash', note: '现金', invested: 534_000_000 },
-        { sym: 'GRN', shares: 500_000, need: 500_000, freq: 31, perValue: 4_000_000, kind: 'cash', note: '现金', invested: 155_000_000 },
+        { id: 5, sym: 'IOU', shares: 3_000_000, need: 3_000_000, freq: 31, perValue: 12_000_000, kind: 'cash', note: '现金', invested: 534_000_000 },
+        { id: 6, sym: 'GRN', shares: 500_000, need: 500_000, freq: 31, perValue: 4_000_000, kind: 'cash', note: '现金', invested: 155_000_000 },
       ],
     }));
     const it = must(find(r.income, 'stock_dividend'));
@@ -235,6 +237,44 @@ describe('经常性覆盖 · 用量与消耗', () => {
     expect(xan.detail).toContain('缺少 Xanax 估值');
   });
 
+  it('捐赠礼包：每 31 天几个 × 当前估值（一个礼包正好管满整个窗口）', () => {
+    const measured = buildRecurring(base({ donatorUsed: 2, donatorPrice: 25_000_000 }));
+    const row = must(find(measured.cost, 'donator_pack'));
+    expect(row.qty).toBe(2);
+    expect(row.amount).toBe(2 * 25_000_000);
+    expect(row.source).toBe('用量 × 单价');
+    expect(row.detail).toContain('窗口实测');
+    expect(measured.sumOut).toBe(2 * 25_000_000);
+  });
+
+  it('捐赠礼包：窗口内没开过就按默认 1 个/31 天，并在行内写明是默认', () => {
+    const r = buildRecurring(base({ donatorPrice: 25_000_000 }));
+    const row = must(find(r.cost, 'donator_pack'));
+    expect(row.qty).toBe(DEFAULT_DONATOR_PER_MONTH);
+    expect(row.amount).toBe(DEFAULT_DONATOR_PER_MONTH * 25_000_000);
+    expect(row.source).toBe('默认');
+    expect(row.detail).toContain('窗口内没开过礼包');
+  });
+
+  it('捐赠礼包：用量按覆盖天数折算（样本 15 天开了 1 个 → 每月约 2.07 个），手改后以手改为准', () => {
+    const half = buildRecurring(base({ coverDays: 15, donatorUsed: 1, donatorPrice: 25_000_000 }));
+    expect(must(find(half.cost, 'donator_pack')).amount).toBeCloseTo((31 / 15) * 25_000_000, 0);
+    const manual = buildRecurring(base({ donatorUsed: 1, donatorPrice: 25_000_000, overrides: { donatorPerMonth: 3 } }));
+    const row = must(find(manual.cost, 'donator_pack'));
+    expect(row.amount).toBe(3 * 25_000_000);
+    expect(row.manual).toBe(true);
+  });
+
+  it('捐赠礼包缺估值时金额 0 但不隐藏该项；关掉后退出分母', () => {
+    const noPrice = buildRecurring(base());
+    const row = must(find(noPrice.cost, 'donator_pack'));
+    expect(row.amount).toBe(0);
+    expect(row.detail).toContain('缺少礼包估值');
+    const off = buildRecurring(base({ donatorUsed: 1, donatorPrice: 25_000_000, overrides: { off: ['donator_pack'] } }));
+    expect(must(find(off.cost, 'donator_pack')).on).toBe(false);
+    expect(off.sumOut).toBe(0);
+  });
+
   it('Energy refill 按点数的日均 × 点数单价折算', () => {
     const r = buildRecurring(base({ refillPoints: 310, pointsPrice: 3_100 }));
     expect(must(find(r.cost, 'energy_refill')).amount).toBe(10 * 3_100 * RECURRING_DAYS);
@@ -271,7 +311,7 @@ describe('经常性覆盖 · 汇总与开关', () => {
     properties: [
       { name: 'Island', mine: true, rented: true, forRent: false, costPerDay: 500_000, daysLeft: 31, upkeepPerDay: 100_000, users: 0, occupied: true },
     ],
-    stocks: [{ sym: 'IOU', shares: 3_000_000, need: 3_000_000, freq: 31, perValue: 12_000_000, kind: 'cash', note: '现金' }],
+    stocks: [{ id: 5, sym: 'IOU', shares: 3_000_000, need: 3_000_000, freq: 31, perValue: 12_000_000, kind: 'cash', note: '现金' }],
   });
 
   it('覆盖率 / 净覆盖 / 缺口', () => {

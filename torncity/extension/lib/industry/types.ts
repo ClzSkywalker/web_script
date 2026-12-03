@@ -200,3 +200,18 @@ export interface IndustryListRow {
   fullCost: number;
   week: IndustryWeekRow | null;
 }
+
+/** 单公司岗位构成（需求 §12.4：/v2/company/{id}/employees 聚合，1 家 1 次请求） */
+export interface CompanyStaff {
+  /** `${typeId}:${companyId}` */
+  key: string;
+  typeId: number;
+  companyId: number;
+  /** 抓取时间（ms）；BENCH_TTL_MS = 7 天 */
+  ts: number;
+  capacity: number;
+  /** 实测在职人数（= 返回的员工条数） */
+  hired: number;
+  /** 岗位名 → 在职人数 */
+  positions: Record<string, number>;
+}

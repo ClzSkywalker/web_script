@@ -4,8 +4,18 @@
 /** 在线状态（v2 last_action.status 透传） */
 export type OnlineState = 'Online' | 'Idle' | 'Offline';
 
-/** 位置归类（冰蛙口径）：城内 = Okay/Hospital/Jail 等；城外 = Abroad/Traveling（含海外住院） */
-export type Location = 'town' | 'outside';
+/**
+ * 位置归类（官方 UserStatusStateEnum 口径，三态互斥）：
+ * town = Okay/Hospital/Jail 等；flying = Traveling（在飞机上，官方不给落地时间）；
+ * abroad = Abroad（已落地海外，含海外住院——住院判定仍按 details 认 hospital，不影响出院时间排序）
+ */
+export type Location = 'town' | 'flying' | 'abroad';
+
+/** 位置显示名（表格徽标 / CSV / 过滤条共用同一份文案） */
+export const LOCATION_LABEL: Record<Location, string> = { town: '城内', flying: '飞行中', abroad: '海外' };
+
+/** 过滤条上的位置勾选项（顺序即展示顺序） */
+export const LOCATION_OPTIONS: Location[] = ['town', 'flying', 'abroad'];
 
 /** ffscouter get-stats 单人结果（解析后统一时间戳为 ms） */
 export interface FfStat {
@@ -54,15 +64,15 @@ export interface FactionSnapshot {
 
 /**
  * 过滤器（需求 §4，可叠加）。
- * 住院剩余过滤语义与冰蛙宝鉴一致：hospMin>0 时仅显示「住院中」且剩余时间满足比较的成员
- *（不在院的成员被该过滤隐藏）；hospMin=0 表示不启用。
+ * 住院剩余过滤语义与冰蛙宝鉴一致：任一端非 null 即启用，仅显示「住院中」且剩余分钟落在
+ * [hospMin, hospMax] 内的成员（不在院的成员被该过滤隐藏）；两端皆 null = 不启用。
  */
 export interface TargetsFilters {
   q: string;                       // 名字 / XID 关键词
   online: OnlineState[];           // 空 = 不限
   locations: Location[];           // 空 = 不限
-  hospOp: '>' | '<';               // '>' = 还要躺很久；'<' = 即将出院
-  hospMin: number;                 // 分钟阈值；0 = 不过滤
+  hospMin: number | null;          // 住院剩余区间下界（分钟）；null = 不限
+  hospMax: number | null;          // 住院剩余区间上界（分钟）；null = 不限
   ffMin: number | null;
   ffMax: number | null;
   levelMin: number | null;
@@ -81,8 +91,8 @@ export const DEFAULT_FILTERS: TargetsFilters = {
   q: '',
   online: [],
   locations: [],
-  hospOp: '<',
-  hospMin: 0,
+  hospMin: null,
+  hospMax: null,
   ffMin: null,
   ffMax: null,
   levelMin: null,

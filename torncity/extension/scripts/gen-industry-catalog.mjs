@@ -5,7 +5,7 @@
 // 两种数据源：
 //   --api        官方 GET /torn?selections=companies（需 TORN_API_KEY；一次请求覆盖 39 类的
 //                cost / employees / positions / specials / stock，是正式来源）
-//   --from-wiki  离线兜底：解析 tornado 公司 wiki 快照（_analysis/wiki-company.txt + wiki-specials.txt）
+//   --from-wiki  离线兜底：解析 tornado 公司 wiki 快照（scripts/data/wiki-company.txt + wiki-specials.txt）
 //                只能给成本 / 默认人数 / 特殊能力，岗位表为空 → 运行时 F7 显示"待补全"
 //
 // 用法：
@@ -20,8 +20,8 @@ import { fileURLToPath } from 'node:url';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..');
 const OUT = join(ROOT, 'public/data/catalog/company-types.json');
-const WIKI_COMPANY = join(ROOT, '../_analysis/wiki-company.txt');
-const WIKI_SPECIALS = join(ROOT, '../_analysis/wiki-specials.txt');
+const WIKI_COMPANY = join(HERE, 'data/wiki-company.txt');
+const WIKI_SPECIALS = join(HERE, 'data/wiki-specials.txt');
 const I18N = join(HERE, 'company-i18n.json');          // 英文原文 → 中文（人工维护，可选但强烈建议）
 
 /** 官方公司类型：id ↔ 英文名（typeId 17 不存在，官方共 39 类） */
@@ -233,7 +233,7 @@ if (i18n && mode === 'api') validateI18n(types);
 const doc = {
   schema: 1,
   generatedAt: new Date().toISOString(),
-  source: mode === 'api' ? 'GET /torn?selections=companies (v1, globally cached)' : 'wiki snapshots (torncity/_analysis)',
+  source: mode === 'api' ? 'GET /torn?selections=companies (v1, globally cached)' : 'wiki snapshots (scripts/data)',
   types: Object.fromEntries(types.map((t) => [String(t.id), t])),
   meta: {
     count: types.length,

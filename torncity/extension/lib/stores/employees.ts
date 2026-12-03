@@ -12,7 +12,8 @@ import { toast } from '../../components/toast';
 import { useAppStore } from './app';
 import { useTriSort } from '../ui/triSort';
 import { logger } from '../core/log';
-import { Xan, type XanRec, pickYesterday, diffEmployees, planAllocation, type PlanResult, cachedCompanyData, getPositionsData, loadStaffing, saveSnapshot, buildRows, filterSortRows, COLS, COL_TIPS, PAGE_SIZE, DELTA_KEYS, RED_FLAG_TIP, buildCsvRows, type CellCtx, type CompanyData, type EmpRow, type PosBundle, type RawEmployee, type StaffingInfo, type YesterdayDiff } from '../employees';
+import { Xan, type XanRec, pickYesterday, diffEmployees, planAllocation, type PlanResult, cachedCompanyData, getPositionsData, loadStaffing, saveSnapshot, buildRows, filterSortRows, COLS, COL_TIPS, PAGE_SIZE, DELTA_KEYS, RED_FLAG_TIP, buildCsvRows, diffTargets, BENCH_SAMPLE, type BenchDiff, type CellCtx, type CompanyData, type EmpRow, type PosBundle, type RawEmployee, type StaffingInfo, type YesterdayDiff } from '../employees';
+import { ensureGenericAdapters, surveyStaffing, type StaffingSurvey } from '../app/staffing';
 
 const log = logger('employees');
 
@@ -29,6 +30,12 @@ export const useEmployeesStore = defineStore('employees', () => {
   const data = ref<CompanyData | null>(null);
   const pos = ref<PosBundle | null>(null);
   const staffing = ref<StaffingInfo | null>(null);
+  // 同行岗位基准（需求 §12）：采样结果 + 进度 + 错误；benchDiff = 共识编制 − 我司现值
+  const bench = ref<StaffingSurvey | null>(null);
+  const benchLoading = ref<{ done: number; total: number } | null>(null);
+  const benchError = ref<string | null>(null);
+  const benchOpen = ref(false);          // 证据区（样本公司）展开态
+  let benchController: AbortController | null = null;
   const sugOpen = ref(false);          // 建议卡展开态（旧默认折叠）
   const xan = ref(new Map<number, XanRec>());
   const xanLoading = ref(false);
@@ -57,13 +64,21 @@ export const useEmployeesStore = defineStore('employees', () => {
         rows: rows.value,
         posMap: pos.value.map,
         staffing: staffing.value.targets,
-        hardPositions: pos.value.adapter.hardPositions || [],
       });
     } catch (e) {
       log.error('分配建议计算失败', e);
       return null;
     }
   });
+
+  /** 共识编制 − 我司现值（逐岗；list 取统计表的 catalog 顺序） */
+  const benchDiff = computed<BenchDiff[]>(() => {
+    const b = bench.value;
+    if (!b || !Object.keys(b.targets).length) return [];
+    return diffTargets(b.targets, staffing.value?.targets ?? null, b.stats.map((s) => s.name));
+  });
+  /** 需要写入的变更条数（= 有多少岗和我司现值不同） */
+  const benchChanges = computed(() => benchDiff.value.filter((d) => d.delta !== 0).length);
 
   const cellCtx = computed<CellCtx>(() => {
     // 公司均值效薪比（效薪比列的性价比参照线；仅统计有薪水的员工）
@@ -96,6 +111,7 @@ export const useEmployeesStore = defineStore('employees', () => {
     try {
       const d = await cachedCompanyData(force);
       data.value = d;
+      await ensureGenericAdapters();      // 需求 §12.9：catalog 39 类通用适配器（幂等，0 请求）
       updatedTs.value = Date.now();
       log.info(`公司数据 OK，耗时 ${Math.round(performance.now() - t0)}ms，员工 ${d.employees.length} 人`);
 
@@ -105,6 +121,7 @@ export const useEmployeesStore = defineStore('employees', () => {
       await saveSnapshot(d);
       error.value = null;
       void prepareAuxData();   // 异步：阈值 + 昨日对比 + Xan 后台补拉（不阻塞主渲染）
+      void surveyBench({ cacheOnly: true });   // 进页只读 7 天缓存、零请求；没有缓存就等用户点「调研」
 
       // 顶栏公司行（旧 updateHeader）
       const app = useAppStore();
@@ -191,6 +208,57 @@ export const useEmployeesStore = defineStore('employees', () => {
     return true;
   }
 
+  /**
+   * 同行岗位基准调研（需求 §12.4）：同行业 + 同容量的周收入 Top 10，逐家拉岗位构成。
+   * cacheOnly=true 时不发请求（进页先出上次的基准）；force=true 时无视缓存重采。
+   */
+  async function surveyBench(opts: { cacheOnly?: boolean; force?: boolean } = {}): Promise<void> {
+    const d = data.value;
+    const capacity = Number(d?.profile?.employees?.capacity) || null;
+    const typeId = Number(d?.typeId ?? pos.value?.adapter?.typeId) || 0;
+    if (!d || !capacity || !typeId) return;
+    if (benchLoading.value) return;
+    if (opts.cacheOnly && bench.value && bench.value.typeId === typeId && bench.value.capacity === capacity) return;
+    benchError.value = null;
+    benchLoading.value = { done: 0, total: BENCH_SAMPLE };
+    benchController = new AbortController();
+    try {
+      const res = await surveyStaffing({
+        typeId,
+        capacity,
+        force: !!opts.force,
+        cacheOnly: !!opts.cacheOnly,
+        signal: benchController.signal,
+        onProgress: (p) => { benchLoading.value = p; },
+      });
+      bench.value = res;
+      if (!opts.cacheOnly) {
+        if (res.needSync) benchError.value = '本行业名录尚未同步：先到「行业分析」同步该行业，再回来调研';
+        else if (!res.sample.length) benchError.value = '同容量队列里没有可采样的公司（该容量档可能只有你自己）';
+        else log.info(`同行基准 OK：样本 ${res.sample.length} 家，队列 ${res.cohortSize} 家，失败 ${res.failed}`);
+      }
+    } catch (e) {
+      benchError.value = e instanceof Error ? e.message : String(e);
+      log.warn('同行基准调研失败', e);
+    } finally {
+      benchLoading.value = null;
+      benchController = null;
+    }
+  }
+
+  /** 中断调研（已采样本保留，可先用已有样本出低可信结果） */
+  function benchAbort(): void {
+    benchController?.abort();
+  }
+
+  /** 把共识编制写入本机编制目标（随后 §6 建议卡自动重算） */
+  async function applyBench(): Promise<boolean> {
+    const b = bench.value;
+    const capacity = Number(data.value?.profile?.employees?.capacity) || null;
+    if (!b || !capacity || !Object.keys(b.targets).length) return false;
+    return saveStaffing(capacity, b.targets);
+  }
+
   /** CSV 导出（当前筛选全集，非当前页） */
   function exportCsv() {
     const { headers, data: csvData } = buildCsvRows(filtered.value, cellCtx.value);
@@ -207,10 +275,12 @@ export const useEmployeesStore = defineStore('employees', () => {
     loading, stage, error, data, pos, staffing, sugOpen,
     xan, xanLoading, xanProgress, xanRed, xanYellow,
     diff, diffOpen, diffOn, yEmp, page, updatedTs,
+    bench, benchLoading, benchError, benchOpen,
     filters, sort, open, notes,
     // computed
-    rows, plan, cellCtx, filtered, pages,
+    rows, plan, cellCtx, filtered, pages, benchDiff, benchChanges,
     // actions
     load, refresh, backfillXan, toggleRow, saveNote, saveStaffing, exportCsv, toggleSort, setFilterPos,
+    surveyBench, benchAbort, applyBench,
   };
 });

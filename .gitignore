@@ -1,12 +1,17 @@
+# AI 会话临时产物（规则见 AGENTS.md「临时产物目录」）
+tmp/
+
+# AI 工具自有目录
 .screenshots
 .zcode
 .perch
-# 探针/抓包/壁纸等本地分析物料（不入库）
-torncity/_analysis/*
-torncity/web
-# 本地调试脚本（临时，不入库）
-torncity/script/_debug/
-# AI 工具本地记忆（临时，不入库）
 .workbuddy-ai/
+
+# 已退役：旧调研物料目录，保留忽略规则兜底，防止误提交
+torncity/_analysis/*
+
+# 本地预览构建产物（不入库）
+torncity/extension/.preview*/
+
 # 文档批量改写临时脚本
 *.tmp_*.py

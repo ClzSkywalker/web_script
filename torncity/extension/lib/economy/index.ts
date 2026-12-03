@@ -7,6 +7,7 @@ export * from './aggregate';
 export * from './flows';
 export * from './recurring';
 export * from './items';
+export * from './icons';
 export * from './collect';
 export * from './coverage';
 export * from './accounts';

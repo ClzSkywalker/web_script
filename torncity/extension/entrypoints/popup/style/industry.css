@@ -66,3 +66,21 @@ table.emp td.desc { white-space: normal; max-width: 520px; color: var(--c-dim); 
   .ind-trends { grid-template-columns: 1fr; }
   .cost-blocks { grid-template-columns: 1fr; }
 }
+
+/* 岗位分布基准 · 容量档选择（需求 §12.10）：行业页没有「我司容量」这一个隐含档，档位显式选 */
+.bench-cap-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+.bench-cap-row .lbl { font-size: 11px; color: var(--c-dim); flex: none; }
+.cap-chip { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 1px; line-height: 1.25;
+  background: #2a2f36; border: 1px solid #3d444d; border-radius: 6px; color: var(--c-text);
+  padding: 4px 8px; font-size: 12px; cursor: pointer; font-family: inherit; }
+.cap-chip b { font-variant-numeric: tabular-nums; font-size: 13px; }
+.cap-chip .n { font-size: 10px; color: var(--c-dim); font-variant-numeric: tabular-nums; }
+.cap-chip:hover { border-color: #566070; }
+.cap-chip.on { border-color: var(--c-accent); background: #2a1a1e; color: #fff; }
+.cap-chip.on .n { color: #e6a0aa; }
+.cap-chip.dead { opacity: .5; }
+.cap-chip.dead.on { opacity: .8; }
+@media (max-width: 719px) {
+  .bench-cap-row .lbl { width: 100%; }
+  .cap-chip { flex: 1 1 auto; }
+}

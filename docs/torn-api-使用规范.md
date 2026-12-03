@@ -23,8 +23,13 @@
 
 ## 4. 本地参考资料
 
-- `torncity/_analysis/torn-openapi.json`：官方 OpenAPI 规范快照
-- `torncity/_analysis/torn-api.js`、`torn-api-docs*`：接口文档与示例
-- 公司相关：`wiki-company*.txt`、`show_company_schemas.py` 等调研产物
+官方资料只有两种身份：**被仓库文件真的运行/解析的**（入库），和**用完即弃的**（走根 [AGENTS.md](../AGENTS.md) 的 `tmp/` 规则）。`torncity/_analysis/`、`torncity/web/` 均已退役（2026-12-03 拆除）：
+
+| 资料 | 位置 | 入库 | 用途 |
+|---|---|---|---|
+| `torn-openapi.json` | `docs/` | ✅ | 官方 OpenAPI 规范快照，多个需求/技术文档的字段依据 |
+| `wiki-company.txt`、`wiki-specials.txt` | `torncity/extension/scripts/data/` | ✅ | 公司 wiki 快照，`gen-industry-catalog.mjs` 的离线兜底输入（构建输入，与消费脚本同住） |
+
+一次性探针脚本、官方文档页快照（`torn-api-docs*`、`torn-api.js`）、第三方解包（`tcm-ext/`）一律**用完即弃**：结论已落进对应需求文档，页面随时能在 [www.torn.com/api.html](https://www.torn.com/api.html) 重取，脚本要真实 key + 手动操作才能复现。留着只增加维护面，不为它们设目录、也不为引用而提交。
 
 > 新增 selections / 端点前，先对照本地快照确认字段；运行时以 API 实际返回为准（离线表仅兜底）。

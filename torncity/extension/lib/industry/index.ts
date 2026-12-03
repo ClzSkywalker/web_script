@@ -1,6 +1,6 @@
 // 行业分析域 · 已发布接口（DDD Published Language）
 // 域外一律从 '<path>/lib/industry' 导入（eslint 禁域外深路径）；域内文件怎么拆、怎么改名都不影响调用方。
-export { fetchStockPrices, normalizeCompany } from './api';
+export { fetchCompanyStaff, fetchStockPrices, normalizeCompany, normalizeStaff } from './api';
 export { industryCatalog, industryType, industryTypes, loadIndustryCatalog } from './catalog';
 export type { IndustryCatalog } from './catalog';
 export {
@@ -11,14 +11,14 @@ export {
 } from './model';
 export type { AggregateInput } from './model';
 export {
-  clearIndustryData, commitType, latestWeekPerType, loadAllMetas, loadCompanies, loadMeta,
-  loadPrevCompanies, loadWeeks, refreshMetaCounts,
+  clearIndustryData, commitType, isStaffFresh, latestWeekPerType, loadAllMetas, loadCompanies, loadMeta,
+  loadPrevCompanies, loadStaff, loadWeeks, refreshMetaCounts, saveStaff,
 } from './store';
 export type { CommitInput } from './store';
 export { estimateRequests, isSyncing, isWeekSnapshotDue, lastSettlement, needsSync, syncAllTypes, syncType } from './sync';
 export type { SyncAllResult, SyncOptions, SyncProgress, TypeSyncResult } from './sync';
 export type {
-  CostBreakdown, CostConfig, Credibility, IndustryAnalysis, IndustryCompany, IndustryListRow, IndustryMeta,
+  CompanyStaff, CostBreakdown, CostConfig, Credibility, IndustryAnalysis, IndustryCompany, IndustryListRow, IndustryMeta,
   IndustryType, IndustryWeekRow, PositionRow, SnapshotDiff, SpecialRow, StarBucket, StatTriple, StockPrices,
   ThresholdRow,
 } from './types';

@@ -12,6 +12,12 @@ import {
   type StockPrices, type SyncProgress, type IndustryType,
 } from '../industry';
 import { useTriSort } from '../ui/triSort';
+import { toast } from '../../components/toast';
+import {
+  applyStaffingTargets, benchCapacityOptionsOf, ensureGenericAdapters, myStaffingTargets, pickBenchCapacity, surveyStaffing,
+  type BenchCapacityOption, type StaffingSurvey,
+} from '../app/staffing';
+import { BENCH_SAMPLE, capacityLadderOf } from '../employees';
 
 const log = logger('industry');
 
@@ -52,6 +58,17 @@ export const useIndustryStore = defineStore('industry', () => {
   const stockPrices = ref<StockPrices | null>(null);
   const calc = reactive<CostConfig>(defaultCostConfig());
   const { sort, toggleSort } = useTriSort({ key: 'incomeTotal', dir: 2 });
+
+  // 岗位分布基准（需求 §12.10）：行业详情没有「我司容量」这一个隐式档，容量档由用户显式选。
+  // 每档结果按容量档缓存在内存（切回 0 请求）；逐公司构成另有 7 天 DB 缓存（§12.4）。
+  const benchCapacity = ref<number | null>(null);
+  const benchByCap = ref<Map<number, StaffingSurvey>>(new Map());
+  const benchLoading = ref<{ done: number; total: number } | null>(null);
+  const benchError = ref<string | null>(null);
+  const benchOpen = ref(false);
+  /** 我司在该档的编制目标（仅本行业 + 我司档有值）：0 请求，只读本机设置 */
+  const myTargets = ref<Record<string, number> | null>(null);
+  let benchController: AbortController | null = null;
 
   let controller: AbortController | null = null;
 
@@ -112,6 +129,26 @@ export const useIndustryStore = defineStore('industry', () => {
     const idx = sorted.findIndex((c) => c.id === me.id);
     return idx >= 0 ? idx + 1 : null;
   });
+
+  /** 本行业是不是我司所在行业（只有这里「我司 / Δ」才有定义） */
+  const isMyIndustry = computed(() => myTypeId.value != null && myTypeId.value === detailTypeId.value);
+  /** 我司容量档（本行业时才有） */
+  const myCapacity = computed<number | null>(() => Number(myCompany.value?.capacity) || null);
+
+  /**
+   * 容量档选项（0 请求）：阶梯 ∪ 名录里实际出现的档，逐档给同容量 / 合格池 / 未满编 / 0 收入。
+   * 池数直接显示在档位按钮上——用户先看清哪一档值得调研，再决定花那 ≈10 次请求。
+   */
+  const benchCapacityOptions = computed<BenchCapacityOption[]>(() => {
+    const t = currentType.value;
+    if (!t || !companies.value.length) return [];
+    const ladder = capacityLadderOf(t.employees, t.cost).map((l) => l.employees);
+    return benchCapacityOptionsOf({ companies: companies.value, ladder, myCapacity: isMyIndustry.value ? myCapacity.value : null });
+  });
+  const benchOption = computed<BenchCapacityOption | null>(
+    () => benchCapacityOptions.value.find((o) => o.capacity === benchCapacity.value) ?? null,
+  );
+  const bench = computed<StaffingSurvey | null>(() => (benchCapacity.value ? benchByCap.value.get(benchCapacity.value) ?? null : null));
 
   // ── actions ──
   async function ensureCatalog(): Promise<void> {
@@ -186,6 +223,7 @@ export const useIndustryStore = defineStore('industry', () => {
   async function initDetail(typeId: number): Promise<void> {
     await ensureCatalog();
     await detectMyType();
+    if (detailTypeId.value !== typeId) resetBench();
     detailTypeId.value = typeId;
     loading.value = true;
     error.value = null;
@@ -196,6 +234,10 @@ export const useIndustryStore = defineStore('industry', () => {
       if (meta) metas.value.set(typeId, meta);
       if (needsSync(meta) && !syncing.value) await syncOne(typeId, true);
       void loadPrices();
+      // 默认档：我司档（有合格样本时）→ 池最大档；切行业后重选，并 0 请求预热上次的基准
+      benchCapacity.value = pickBenchCapacity(benchCapacityOptions.value) || null;
+      void hydrateBench(benchCapacity.value ?? 0);
+      void loadMyTargets();
     } catch (e) {
       error.value = e instanceof Error ? e.message : String(e);
       log.warn('行业详情加载失败', e);
@@ -256,6 +298,93 @@ export const useIndustryStore = defineStore('industry', () => {
     }
   }
 
+  /** 切容量档：计数全来自本地名录；该档调研过就内存命中，0 请求。 */
+  function setBenchCapacity(capacity: number): void {
+    if (!capacity || capacity === benchCapacity.value) return;
+    benchCapacity.value = capacity;
+    benchError.value = null;
+    if (!benchByCap.value.has(capacity)) void hydrateBench(capacity);
+    void loadMyTargets();
+  }
+
+  function resetBench(): void {
+    benchController?.abort();
+    benchController = null;
+    benchByCap.value = new Map();
+    benchCapacity.value = null;
+    benchLoading.value = null;
+    benchError.value = null;
+    benchOpen.value = false;
+    myTargets.value = null;
+  }
+
+  /** 0 请求预热：只看 7 天内的已采样本；池 0 / 名录未同步也记下来，卡片才能说清为什么点不动。 */
+  async function hydrateBench(capacity: number): Promise<void> {
+    const typeId = detailTypeId.value;
+    if (!typeId || !capacity) return;
+    const res = await surveyStaffing({ typeId, capacity, cacheOnly: true }).catch(() => null);
+    if (!res || detailTypeId.value !== typeId) return;
+    if (res.sample.length || !res.pool || res.needSync) {
+      benchByCap.value = new Map(benchByCap.value).set(capacity, res);
+    }
+  }
+
+  /** 选中档的调研：同行业 + 同容量 + 满编 + 正收入 → 周收入 Top 10 → 逐岗共识（口径与员工页同一份） */
+  async function surveyIndustryBench(opts: { force?: boolean } = {}): Promise<void> {
+    const typeId = detailTypeId.value;
+    const capacity = benchCapacity.value;
+    if (!typeId || !capacity || benchLoading.value) return;
+    benchError.value = null;
+    benchLoading.value = { done: 0, total: BENCH_SAMPLE };
+    benchController = new AbortController();
+    try {
+      const res = await surveyStaffing({
+        typeId,
+        capacity,
+        force: !!opts.force,
+        signal: benchController.signal,
+        onProgress: (p) => { benchLoading.value = p; },
+      });
+      if (detailTypeId.value === typeId) benchByCap.value = new Map(benchByCap.value).set(capacity, res);
+      if (!res.needSync && res.sample.length) {
+        log.info(`行业 ${typeId} 档 ${capacity} 基准 OK：样本 ${res.sample.length}/${res.pool} 家，失败 ${res.failed}`);
+      }
+    } catch (e) {
+      benchError.value = e instanceof Error ? e.message : String(e);
+      log.warn('行业详情基准调研失败', e);
+    } finally {
+      benchLoading.value = null;
+      benchController = null;
+    }
+  }
+
+  function abortIndustryBench(): void {
+    benchController?.abort();
+  }
+
+  /** 把该档共识编制写入我司编制目标（只有本行业 + 我司档才有意义；只写本机） */
+  async function applyIndustryBench(): Promise<boolean> {
+    const t = currentType.value;
+    const capacity = benchCapacity.value;
+    const b = bench.value;
+    if (!t || !capacity || !b || !Object.keys(b.targets).length) return false;
+    const ok = await applyStaffingTargets(t.id, capacity, b.targets);
+    if (ok) {
+      myTargets.value = { ...b.targets };
+      toast('编制目标已写入本机（回员工管理按新目标重排）', 'success');
+    }
+    return ok;
+  }
+
+  /** 我司该档编制目标：只在本行业 + 我司档时读（纯本地，0 请求），其余档隐藏「我司 / Δ」 */
+  async function loadMyTargets(): Promise<void> {
+    const t = currentType.value;
+    const capacity = benchCapacity.value;
+    if (!t || !capacity || !isMyIndustry.value || capacity !== myCapacity.value) { myTargets.value = null; return; }
+    await ensureGenericAdapters();
+    myTargets.value = await myStaffingTargets(t.id, capacity).catch(() => null);
+  }
+
   function abort(): void {
     controller?.abort();
   }
@@ -272,10 +401,12 @@ export const useIndustryStore = defineStore('industry', () => {
     // state
     listRows, metas, companies, weeks, catalogTypes, detailTypeId, loading, syncing, bulk, error, filter, myTypeId, myCompanyId,
     stockPrices, calc, catalogReady, catalogNote, withPositions, showPositions,
+    benchCapacity, benchByCap, benchLoading, benchError, benchOpen, myTargets,
     // computed
     types, currentType, detail, currentWeek, prevWeek, currentMeta, listView, filteredList, sortedList, totals, myCompany, myRank,
-    sort,
+    sort, isMyIndustry, myCapacity, benchCapacityOptions, benchOption, bench,
     // actions
     initList, initDetail, syncOne, syncEverything, abort, clearAll, loadPrices, toggleSort, ensureCatalog, detectMyType,
+    setBenchCapacity, surveyIndustryBench, abortIndustryBench, applyIndustryBench, loadMyTargets, hydrateBench,
   };
 });

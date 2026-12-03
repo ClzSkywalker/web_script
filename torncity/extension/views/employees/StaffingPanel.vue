@@ -2,14 +2,14 @@
   <div class="card">
     <div class="panel-title">
       编制面板
-      <span v-if="!isMining" class="c-yellow" style="font-size:12px;font-weight:normal">（未注册公司类型：通用展示，编制功能仅支持矿业公司）</span>
+      <span v-if="!isMining" class="dim" style="font-size:11px;font-weight:400">（catalog 通用适配器：岗位表与编制按该行业配置；训练产能口径仅矿业适用）</span>
     </div>
     <div class="pos-grid">
       <template v-if="st.plan">
         <span v-for="c in st.plan.staffingCheck" :key="c.name"
           class="pos-cell" :class="c.diff === 0 ? '' : c.diff < 0 ? 'short' : ''"
           :title="notes(c.name)">
-          <span v-if="c.hard" class="flag">⚑</span> <span v-if="c.special && c.special !== c.name"
+          <span v-if="c.special" class="flag">⚑</span> <span v-if="c.special && c.special !== c.name"
             class="badge b-purple" style="font-size:10px;padding:0 5px" :title="'特效岗位：' + c.special">{{ c.special }}</span>
           {{ c.name }} <b>×{{ c.current }}</b><span class="dim">/{{ c.target }}</span><span v-if="c.diff > 0"
             class="c-purple" :title="`超出编制目标 ${c.diff} 人`">+{{ c.diff }}</span><span v-else-if="c.diff < 0"
@@ -19,7 +19,7 @@
       </template>
       <template v-else>
         <span v-for="[name, n] in rawCountsSorted" :key="name" class="pos-cell">
-          <span v-if="st.pos?.hardSet?.has(name)" class="flag">⚑</span> {{ name }} <b>×{{ n }}</b>
+          <span v-if="st.pos?.map?.[name]?.special" class="flag">⚑</span> {{ name }} <b>×{{ n }}</b>
         </span>
       </template>
       <span v-if="!rawCountsSorted.length" class="dim">无员工</span>
@@ -60,7 +60,7 @@ const capacity = computed<number | null>(() => d.value.profile?.employees?.capac
 const rating = computed(() => d.value.profile?.rating ?? '?');
 const trainsAvail = computed(() => d.value.detailed?.trains_available);
 const trainsDaily = computed(() => Math.min(20, typeof rating.value === 'number' ? rating.value : 0));
-const isMining = computed(() => !!st.pos?.adapter);
+const isMining = computed(() => Number(st.pos?.adapter?.typeId) === 38);   // 训练产能口径只对矿业成立（v0.10.0 通用适配器后其他行业 adapter 也存在）
 const verified = computed(() => st.pos?.adapter?.presetVerified?.includes(st.staffing?.capacity as number) ?? false);
 
 const notes = (n: string) => st.pos?.adapter?.positionNotes?.[n] || '';

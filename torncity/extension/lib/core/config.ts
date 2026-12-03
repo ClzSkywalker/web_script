@@ -16,6 +16,10 @@ export const CONFIG = {
   // 缓存 TTL
   TTL_COMPANY_MS: 24 * 3600 * 1000,   // companyData
   TTL_POSITIONS_MS: 24 * 3600 * 1000, // torn/companies 岗位定义
+  // 需求 §12（v0.10.0）：同行岗位基准的单公司构成缓存 7 天——岗位构成变动慢，重采样只补过期项
+  TTL_STAFF_MS: 7 * 24 * 3600 * 1000,
+  BENCH_SAMPLE: 10,                   // 基准采样量（同容量队列按周收入 Top 10，固定值）
+  BENCH_MIN_SAMPLE: 5,                // 少于此家数标「低可信」
 
   // 页面驻留超时后回前台自动刷新（需求 §8.7）
   AUTO_REFRESH_ON_SHOW_MS: 30 * 60 * 1000,

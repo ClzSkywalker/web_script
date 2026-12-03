@@ -31,11 +31,10 @@ export interface CompanyData {
   fetchedAt: number;
 }
 
-/** 岗位定义包：归一化 map + 适配器 + 硬编制集合 */
+/** 岗位定义包：归一化 map + 适配器（岗位一律平等，不含任何「谁不许动」的集合） */
 export interface PosBundle {
   map: Record<string, PositionDef>;
   adapter: CompanyAdapter | null;
-  hardSet: Set<string>;
 }
 
 export interface StaffingInfo {
@@ -50,7 +49,6 @@ export interface EmpRow {
   id: number;
   name: string;
   position: string;
-  isHard: boolean;
   posOrder: number;
   posNote: string;
   special: string | null;

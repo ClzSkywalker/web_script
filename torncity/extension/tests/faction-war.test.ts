@@ -125,22 +125,22 @@ describe('members: normalizeMember', () => {
     expect(r.location).toBe('town');                      // 城内医院
   });
 
-  it('海外住院：Abroad + details 含 hospital → 城外但在院（出院时间仍可排序）', () => {
+  it('海外住院：Abroad + details 含 hospital → 标记海外但在院（出院时间仍可排序）', () => {
     const until = NOW_S + 3600;
     const r = normalizeMember(rawMember({
       status: { description: 'In hospital', details: 'In hospital in Dubai for another 1h', state: 'Abroad', until },
     }));
     expect(r.hospital).toBe(true);
     expect(r.hospitalUntil).toBe(until);
-    expect(r.location).toBe('outside');
+    expect(r.location).toBe('abroad');
   });
 
-  it('海外/飞行 → 城外；可复活/早期出院布尔透传', () => {
+  it('飞行中：Traveling → 位置 flying（不并进海外）；可复活/早期出院布尔透传', () => {
     const r = normalizeMember(rawMember({
       status: { description: 'Traveling', details: 'Traveling to Mexico', state: 'Traveling', until: 0 },
       is_revivable: true, has_early_discharge: true,
     }));
-    expect(r.location).toBe('outside');
+    expect(r.location).toBe('flying');
     expect(r.hospital).toBe(false);
     expect(r.revivable).toBe(true);
     expect(r.earlyDischarge).toBe(true);
@@ -200,7 +200,7 @@ describe('rows: filterMembers', () => {
   // 夹具：1/2 住院（有数据）；3 OK 可复活（有数据）；4 未收录（noData）；5 弱目标（有数据）
   const rows = [
     makeRow({ xid: 1, name: 'Alpha', online: 'Online', location: 'town', hospital: true, hospitalUntil: NOW_S + 120, state: 'Hospital', noData: false, bs: 2_000_000, ff: 3 }),  // 住院剩 2m · 满 FF
-    makeRow({ xid: 2, name: 'Beta', online: 'Idle', location: 'outside', hospital: true, hospitalUntil: NOW_S + 600, state: 'Hospital', noData: false, bs: 1_000_000, ff: 2 }),  // 住院剩 10m
+    makeRow({ xid: 2, name: 'Beta', online: 'Idle', location: 'abroad', hospital: true, hospitalUntil: NOW_S + 600, state: 'Abroad', details: 'In hospital in Dubai for another 10m', noData: false, bs: 1_000_000, ff: 2 }),  // 海外住院剩 10m
     makeRow({ xid: 3, name: 'Gamma', online: 'Offline', location: 'town', revivable: true, noData: false, bs: 3_000_000, ff: 2.5 }),                                             // OK 可复活
     makeRow({ xid: 4, name: 'Delta', online: 'Online', location: 'town', level: 80 }),                                                                                           // 未收录
     makeRow({ xid: 5, name: 'Echo', online: 'Offline', location: 'town', noData: false, bs: 500_000, ff: 1.5, level: 20 }),                                                      // 弱目标
@@ -224,8 +224,12 @@ describe('rows: filterMembers', () => {
     expect(filterMembers(rows, flt({ online: ['Online', 'Idle'], showNoData: true }), NOW_MS).map((r) => r.xid)).toEqual([1, 2, 4]);
   });
 
-  it('城内/城外', () => {
-    expect(filterMembers(rows, flt({ locations: ['outside'], showNoData: true }), NOW_MS).map((r) => r.xid)).toEqual([2]);
+  it('位置三态：城内 / 飞行中 / 海外', () => {
+    expect(filterMembers(rows, flt({ locations: ['abroad'], showNoData: true }), NOW_MS).map((r) => r.xid)).toEqual([2]);
+    expect(filterMembers(rows, flt({ locations: ['flying'], showNoData: true }), NOW_MS)).toHaveLength(0);
+    expect(filterMembers(rows, flt({ locations: ['town'], showNoData: true }), NOW_MS).map((r) => r.xid)).toEqual([1, 3, 4, 5]);
+    const flyingRow = makeRow({ xid: 6, name: 'Foxtrot', location: 'flying', state: 'Traveling', noData: false, bs: 1_000_000, ff: 1 });
+    expect(filterMembers([flyingRow], flt({ locations: ['flying'] }), NOW_MS).map((r) => r.xid)).toEqual([6]);
   });
 
   it('可复活 + 等级区间', () => {
@@ -244,18 +248,18 @@ describe('rows: filterMembers', () => {
     expect(filterMembers(rows, flt({ bsMin: 400_000, bsMax: 800_000, showNoData: true }), NOW_MS).map((r) => r.xid)).toEqual([5]);
   });
 
-  it('住院剩余 < 5m（冰蛙语义）：仅住院中且剩余<300s 的命中', () => {
-    const out = filterMembers(rows, flt({ hospOp: '<', hospMin: 5 }), NOW_MS);
+  it('住院剩余 0 至 5 分钟（冰蛙语义）：仅住院中且剩余落在区间内的命中', () => {
+    const out = filterMembers(rows, flt({ hospMin: 0, hospMax: 5 }), NOW_MS);
     expect(out.map((r) => r.xid)).toEqual([1]);           // 剩 2m 命中；剩 10m/不在院被隐藏
   });
 
-  it('住院剩余 > 5m：仅住院中且剩余>300s 的命中', () => {
-    const out = filterMembers(rows, flt({ hospOp: '>', hospMin: 5 }), NOW_MS);
+  it('住院剩余只填下界（5 至 留空）等价于「还要躺 ≥5 分钟」', () => {
+    const out = filterMembers(rows, flt({ hospMin: 5 }), NOW_MS);
     expect(out.map((r) => r.xid)).toEqual([2]);
   });
 
-  it('hospMin=0 不启用住院过滤', () => {
-    expect(filterMembers(rows, flt({ hospMin: 0 })).map((r) => r.xid)).toEqual([1, 2, 3, 5]);
+  it('住院剩余两端都空 → 不启用住院过滤', () => {
+    expect(filterMembers(rows, flt({ hospMin: null, hospMax: null })).map((r) => r.xid)).toEqual([1, 2, 3, 5]);
   });
 
   it('hospRemainingSec：不在院 null / 已过期 0', () => {

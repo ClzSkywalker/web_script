@@ -6,6 +6,7 @@
 // v5 表：econ_log / econ_snapshot / econ_manual / econ_config（经济收益模块；需求 docs/经济收益/需求文档.md §11）
 // v6：econ_log 增加 ts 索引（区间报表按时间扫，跨年 10 万行时不必全表读）
 // v7：新增 cache 表（公共缓存 L2，规范 docs/common/公共缓存模块.md）；同时清掉旧版塞在 settings 里的缓存键
+// v11：新增 industry_company_staff（岗位分布规划的逐公司岗位构成；7 天 TTL、可重建、不进备份）
 // v10：新增监视两表（watch_target = 目标+快照+规则，keyPath xid；watch_event = 事件流，自增 id + by_xid/by_at）
 //    需求 docs/监视/需求文档.md §5
 // v9：新增挖人两表（headhunt_player = 按人存事实的池子，带 by_company/by_ws 索引；
@@ -15,14 +16,14 @@
 // （旧版还建过 employee_history，从未被读写——新装库不再创建；已有库中的残留 store 由 clearAll 动态遍历清理）
 
 export type StoreName = 'settings' | 'snapshots' | 'xan_cache' | 'positions_cache' | 'employee_notes' | 'finance_daily' | 'faction_targets' | 'training_daily' | 'econ_log' | 'econ_snapshot' | 'econ_manual' | 'econ_config' | 'cache'
-  | 'industry_company' | 'industry_prev' | 'industry_week' | 'industry_meta'
+  | 'industry_company' | 'industry_prev' | 'industry_week' | 'industry_meta' | 'industry_company_staff'
   | 'headhunt_player' | 'headhunt_run'
   | 'watch_target' | 'watch_event';
 
 export const DB = {
   db: null as IDBDatabase | null,
   NAME: 'torn-company-helper',
-  VERSION: 10,
+  VERSION: 11,
 
   init(): Promise<IDBDatabase> {
     if (this.db) return Promise.resolve(this.db);
@@ -90,6 +91,11 @@ export const DB = {
         }
         if (!db.objectStoreNames.contains('industry_meta')) {
           db.createObjectStore('industry_meta', { keyPath: 'typeId' });
+        }
+        // v11：需求 §12 岗位分布规划——逐公司岗位构成（7 天 TTL，可重建，不进备份）
+        if (!db.objectStoreNames.contains('industry_company_staff')) {
+          const s = db.createObjectStore('industry_company_staff', { keyPath: 'key' });   // key = `${typeId}:${companyId}`
+          s.createIndex('by_type', 'typeId');
         }
         if (!db.objectStoreNames.contains('headhunt_player')) {
           const s = db.createObjectStore('headhunt_player', { keyPath: 'playerId' });

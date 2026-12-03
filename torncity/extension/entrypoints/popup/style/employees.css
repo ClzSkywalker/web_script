@@ -71,3 +71,45 @@ textarea.note-in { width: 100%; min-height: 52px; background: #0e1013; color: va
 .skel { padding: 2px 0; }
 .skel span { display: inline-block; height: 12px; border-radius: 4px; background: linear-gradient(90deg, #23272d, #2e3339, #23272d); background-size: 200% 100%; animation: shimmer 1.2s infinite; }
 @keyframes shimmer { to { background-position: -200% 0; } }
+
+/* ── 同行岗位基准卡（需求 §12.7：结论条 → 分布表 → 证据区） ── */
+.bench-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.bench-verdict { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap;
+  border: 1px solid var(--c-border); border-radius: 8px; padding: 8px 10px; background: #1b2026; }
+.bench-verdict.ok { border-color: #2c4536; background: #182219; }
+.bench-verdict.warn { border-color: #4a4020; background: #211d13; }
+.bench-names { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.bench-big { font-size: 16px; font-weight: 800; color: #fff; white-space: nowrap; }
+.bench-comp { font-size: 12px; margin-top: 2px; }
+.bench-meta { font-size: 11px; color: var(--c-dim); margin-top: 4px; }
+.bench-side { text-align: right; min-width: 0; flex: 0 0 auto; }
+.bench-delta { font-size: 19px; font-weight: 800; white-space: nowrap; }
+.bench-acts { display: flex; gap: 6px; justify-content: flex-end; margin-top: 6px; flex-wrap: wrap; }
+.bench-empty { padding: 6px 2px; font-size: 12px; }
+.bench-dots { display: inline-flex; gap: 2px; align-items: center; }
+.bench-dots i { display: block; width: 9px; height: 14px; border-radius: 2px; background: #2b3138; }
+.bench-dots i.on { background: var(--c-blue); }
+.bench-dots i.off { background: #1a1f26; box-shadow: inset 0 0 0 1px #333b45; }
+.bench-note { font-size: 11px; margin-top: 8px; line-height: 1.6; }
+.bench-tbl { margin-top: 8px; }
+.bench-rows { display: none; margin-top: 8px; }
+.bench-row { border-bottom: 1px solid #22282e; padding: 6px 2px; }
+.bench-row:last-child { border-bottom: none; }
+.bench-line { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; }
+
+@media (max-width: 719px) {
+  .bench-tbl { display: none; }
+  .bench-rows { display: block; }
+  .bench-side { text-align: left; width: 100%; }
+  .bench-acts { justify-content: flex-start; }
+  .bench-big { font-size: 15px; }
+  .bench-delta { font-size: 17px; }
+}
+
+/* 基准分布表：定宽列 + 尾部占位列。
+   table-layout 默认 auto 时 4 列表在宽卡里会被按比例拉宽，表头居中而数字右对齐 → 看起来「对不齐」。
+   现在 fixed + 每列声明宽度，多余宽度全给尾部 .sp 占位列，表头与数据同向（al-l / al-r 对齐 = 数据对齐） */
+.bench-emp { table-layout: fixed; }
+.bench-emp th.al-l { text-align: left; }
+.bench-emp th.al-r { text-align: right; }
+.bench-emp th.sp, .bench-emp td.sp { width: auto; padding: 0; }

@@ -7,10 +7,19 @@ export { default as mining } from './company/38-mining';
 
 // hungarian/calibratedPred/resolveStaffing 为算法原语，发布给单测逐条断言
 export { calibrateRow, calibratedPred, hungarian, hungarianMax, planAllocation, positionPredictions, resolveStaffing } from './allocation';
+// 需求 §12：同行岗位基准（纯函数）
+export {
+  BENCH_COVERAGE_WARN, BENCH_MIN_SAMPLE, BENCH_SAMPLE, BENCH_TTL_MS, aggregateStaff, benchConfidence, buildTargets,
+  countUnfilled, countZeroIncome, coverageOf, diffTargets, qualifiedPool, round1, selectCohort,
+} from './benchmark';
+export type { BenchConfidence, BenchDiff, BenchSample, BenchStat, CohortCandidate } from './benchmark';
 export type { PlanResult } from './allocation';
 export { COLS, COL_TIPS, DELTA_KEYS, PAGE_SIZE, RED_FLAG_TIP, renderDelta, statCell, renderXanCell } from './columns';
 export type { CompanyAdapter, PositionDef } from './company/adapter';
-export { Registry, matchSpecial, mergePositions, normalizePositions, resolveHardPositions } from './company/registry';
+export { Registry, matchSpecial, mergePositions, normalizePositions } from './company/registry';
+// 需求 §12.9：通用适配器（39 类由 catalog 生成）
+export { SIZE_COST_STEP, SIZE_RATIOS, adapterPositionNames, capacityLadderOf, genericAdapter, toPositionDef } from './company/generic';
+export type { CatalogPositionLike, CatalogTypeLike } from './company/generic';
 export { cachedCompanyData, getPositionsData, loadStaffing, saveSnapshot } from './companyData';
 export { DEBUFF_THRESHOLD, MAX_DAILY_TRAINS, buildInfo, buildKpis, buildStats, debuffEmployees, resolveStorageSpace, trainsWarning } from './companyMetrics';
 export type { DashInfo, DashKpis, DashStats, DebuffEmp, TrainsWarn } from './companyMetrics';

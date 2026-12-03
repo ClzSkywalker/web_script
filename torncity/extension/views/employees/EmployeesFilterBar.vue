@@ -2,7 +2,7 @@
   <div class="toolbar">
     <input class="in" :value="st.filters.q" placeholder="搜索名字/岗位" style="width:160px" @input="onSearch">
     <PosDropdown v-model="posModel" :positions="st.pos?.map ?? null" :adapter="st.pos?.adapter ?? null"
-      :hard-set="st.pos?.hardSet ?? new Set()" :counts="counts" :targets="st.staffing?.targets ?? null" />
+      :counts="counts" :targets="st.staffing?.targets ?? null" />
     <span class="flt-pos-info" v-html="posInfoHtml" :title="posInfoTitle"></span>
     <label style="cursor:pointer" :title="RED_FLAG_TIP">
       <input v-model="st.filters.red" type="checkbox"> 只看红旗
@@ -69,15 +69,16 @@ function posInfoBody(sel: string): { html: string; title: string } {
   const pos = st.pos;
   if (!pos) return { html: '', title: '' };
   const note = (n: string) => pos.adapter?.positionNotes?.[n] || '';
-  if (sel === '__hard__') {
-    const hardNames = [...pos.hardSet].map((n) => n).join('、');
+  if (sel === '__special__') {
+    const specialNames = Object.values(pos.map).filter((p) => !!p.special)
+      .map((p) => p.name + (p.special && p.special !== p.name ? `（${p.special}）` : '')).join('、');
     return {
-      html: `<span class="dim">⚑ 编制/特效岗（现任者锁定）：${esc(hardNames) || '—'}</span>`,
-      title: '硬编制岗现任者不会被分配算法移动',
+      html: `<span class="dim">⚑ 特效岗（自带特殊效果）：${esc(specialNames) || '—'}</span>`,
+      title: '岗位自带管理 / 清洁 / 秘书 / 市场 / 教练等特效；没有哪类岗位被锁定',
     };
   }
   if (sel === '__prod__') {
-    const prod = Object.values(pos.map).filter((p) => !pos.hardSet.has(p.name) && !p.special).map((p) => p.name).join('、');
+    const prod = Object.values(pos.map).filter((p) => !p.special).map((p) => p.name).join('、');
     return { html: `<span class="dim">生产岗（分配算法全局优化）：${esc(prod)}</span>`, title: '' };
   }
   const p = pos.map[sel];

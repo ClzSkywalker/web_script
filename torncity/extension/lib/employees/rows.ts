@@ -30,8 +30,7 @@ export function buildRows(data: CompanyData, pos: PosBundle | null): EmpRow[] {
   const adapterOrder = pos?.map
     ? new Map(Object.entries(pos.map).map(([n, p]) => [n, p.order ?? 999]))
     : new Map<string, number>();
-  const hardSet = pos?.hardSet || new Set<string>();
-  return data.employees.map((e) => makeRow(e, pos, trainSeen, adapterOrder, hardSet));
+  return data.employees.map((e) => makeRow(e, pos, trainSeen, adapterOrder));
 }
 
 function makeRow(
@@ -39,7 +38,6 @@ function makeRow(
   pos: PosBundle | null,
   trainSeen: Record<string, number>,
   adapterOrder: Map<string, number>,
-  hardSet: Set<string>,
 ): EmpRow {
   const stats: Record<Stat, number> = {
     MAN: Number(e.manual_labor) || 0,
@@ -50,8 +48,6 @@ function makeRow(
   const position = String(e.position ?? '—');
   const adapter = pos?.adapter ?? null;
   const p = pos?.map?.[position] || null;
-  const isHard = hardSet.has(position);
-
   const ratio = p ? Eff.fitRatio(stats, p) : null;
   const pred = p ? Eff.predict(stats, p) : null;
   const cf = p ? Eff.compositeFit(stats, p) : null;
@@ -77,7 +73,6 @@ function makeRow(
     id: e.id,
     name: e.name || `ID:${e.id}`,
     position,
-    isHard,
     posOrder: p?.order ?? (adapterOrder.get(position) ?? 998),
     posNote: p ? (adapter?.positionNotes?.[position] || '') : '',
     special: p?.special || null,
@@ -125,8 +120,8 @@ export function filterSortRows(
     out = out.filter((r) => r.name.toLowerCase().includes(q) || r.position.toLowerCase().includes(q));
   }
   if (f.pos !== 'all') {
-    if (f.pos === '__hard__') out = out.filter((r) => r.isHard);
-    else if (f.pos === '__prod__') out = out.filter((r) => !r.isHard && !r.special);
+    if (f.pos === '__special__') out = out.filter((r) => !!r.special);
+    else if (f.pos === '__prod__') out = out.filter((r) => !r.special);
     else out = out.filter((r) => r.position === f.pos);
   }
   if (f.red) out = out.filter((r) => r.redFlag);
@@ -140,7 +135,7 @@ export function filterSortRows(
       return sort.dir === 1 ? cmp : -cmp;
     });
   } else {
-    out = [...out].sort((a, b) => (a.isHard ? 0 : 1) - (b.isHard ? 0 : 1)
+    out = [...out].sort((a, b) => (a.special ? 0 : 1) - (b.special ? 0 : 1)
       || (a.posOrder - b.posOrder)
       || ((b.cf ?? -1) - (a.cf ?? -1)));
   }

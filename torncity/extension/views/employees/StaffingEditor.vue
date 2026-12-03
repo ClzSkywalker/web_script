@@ -15,7 +15,7 @@
     <div style="max-height:46vh;overflow-y:auto;margin:6px 0">
       <div v-for="p in posList" :key="p.name" class="form-row" :title="p.note">
         <label>
-          <span v-if="p.hard" class="flag">⚑</span> {{ p.name }}
+          {{ p.name }}
           <span v-if="p.special && p.special !== p.name" class="badge b-purple" style="font-size:10px;padding:0 5px">{{ p.special }}</span>
         </label>
         <input v-model.number="values[p.name]" class="in" type="number" min="0" max="20" step="1" style="width:64px">
@@ -25,10 +25,11 @@
 
     <div class="kv"><span class="k">目标合计</span><span v-html="sumHtml"></span></div>
     <div class="dim" style="font-size:11px;margin:6px 0">
-      ⚑ 硬编制岗（Site Manager / Safety Inspector）现任者不会被算法移动；目标人数仅用于编制检查与招聘提示。<br>
+      目标人数就是编制本身：没有哪类岗位被锁定，名额一律按同行头部共识或你手填的值。<br>
       编制保存在本机（staffing.{{ typeId }}.{{ cap }}），不会向游戏提交任何操作。
     </div>
     <div style="display:flex;gap:8px;justify-content:flex-end">
+      <button class="btn" :disabled="!benchReady" :title="benchTitle" @click="loadBench">从同行基准生成</button>
       <button class="btn" @click="loadPreset">恢复该档默认模板</button>
       <button class="btn" @click="emit('update:open', false)">取消</button>
       <button class="btn btn-pri" @click="save">保存编制</button>
@@ -41,6 +42,7 @@
 import { computed, reactive, ref, watch } from 'vue';
 import { useEmployeesStore } from '../../lib/stores/employees';
 import { fmtInt } from '../../lib/utils/format';
+import { toast } from '../../components/toast';
 import AppModal from '../../components/AppModal.vue';
 
 const props = defineProps<{ open: boolean }>();
@@ -61,7 +63,6 @@ const posList = computed(() => {
     .sort((a, b) => (a.order ?? 999) - (b.order ?? 999))
     .map((p) => ({
       name: p.name,
-      hard: pos?.hardSet.has(p.name) ?? false,
       special: p.special,
       note: pos?.adapter?.positionNotes?.[p.name] || '',
     }));
@@ -75,6 +76,21 @@ const sumHtml = computed(() => {
   if (sum.value > c) html += ' <span class="c-red">（超出容量！）</span>';
   return html;
 });
+
+/** 同行基准是否可用（采样的容量档必须与当前选中的容量档一致） */
+const benchReady = computed(() => !!st.bench && Object.keys(st.bench.targets).length > 0 && st.bench.capacity === cap.value);
+const benchTitle = computed(() => {
+  if (!st.bench || !Object.keys(st.bench.targets).length) return '还没有同行基准：先在员工页「调研同行」';
+  if (st.bench.capacity !== cap.value) return '同行基准的容量档与当前选中的档位不一致，先切回该档';
+  return '载入头部公司的中位编制（仍可逐岗改）';
+});
+
+/** 从同行基准生成：只填表单，不落库（保存仍走「保存编制」） */
+function loadBench() {
+  if (!benchReady.value || !st.bench) return;
+  for (const el of posList.value) values[el.name] = st.bench.targets[el.name] ?? 0;
+  toast('已载入同行共识编制，确认后保存', 'success');
+}
 
 function loadPreset() {
   const preset = st.pos?.adapter?.staffingPresets?.[cap.value as number];

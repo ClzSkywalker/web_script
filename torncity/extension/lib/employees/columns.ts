@@ -93,8 +93,8 @@ export const COL_TIPS: Record<string, string> = {
    超宽内容由 td 的 ellipsis 兜底）。新增列时同步给出 w。 */
 export const COLS: EmpColumn[] = [
   { key: 'position', label: '岗位', w: 140, group: 'basic', sort: (r) => r.posOrder, render: (r) => {
-    const flagTitle = '⚑ 编制/特效岗：① 岗位自带特殊效果（如 Site Manager 的 Manager 特效为全员补效）② 现任者被编制锁定——分配算法不会重排该岗位';
-    const flag = (r.isHard || r.special) ? `<span class="flag" title="${flagTitle}">⚑</span> ` : '';
+    const flagTitle = '⚑ 特效岗：该岗位自带特殊效果（如 Site Manager 的 Manager 特效为全员补效、Secretary 的 Secretary 特效）；没有哪一类岗位被锁定，名额一律按头部共识分';
+    const flag = r.special ? `<span class="flag" title="${flagTitle}">⚑</span> ` : '';
     const title = [r.posNote, r.special ? `特效: ${r.special}` : ''].filter(Boolean).join('\n');
     return `${flag}<span title="${esc(title)}">${esc(r.position)}</span>`;
   } },

@@ -1,6 +1,6 @@
 // 过滤 / 排序 / CSV（纯函数，Node 可测）
 // 排序默认序 = 出院时间升序（在院在前按出院时间、不在院在后）；无数据行在 bs/ff 排序时恒排最后。
-import type { FactionMemberRow, SortDir, SortKey, TargetsFilters } from './types';
+import { LOCATION_LABEL, type FactionMemberRow, type SortDir, type SortKey, type TargetsFilters } from './types';
 
 const ONLINE_ORDER = ['Online', 'Idle', 'Offline'];
 
@@ -14,7 +14,8 @@ export function hospRemainingSec(r: FactionMemberRow, nowMs = Date.now()): numbe
  * 过滤（需求 §4，全部可叠加）：
  * - 未收录成员默认隐藏（showNoData=true 才显示）；但仅在已阅兵（scanned=true）时生效——
  *   阅兵前全员都标记 noData，此时不做未收录隐藏，避免表格全空
- * - 住院剩余过滤（hospMin>0 启用）语义与冰蛙宝鉴一致：仅显示「住院中」且剩余时间满足比较的成员
+ * - 住院剩余过滤（hospMin/hospMax 任一端非 null 启用）语义与冰蛙宝鉴一致：仅显示「住院中」
+ *   且剩余分钟落在区间内的成员（含两端；只填一端 = 单边阈值）
  */
 export function filterMembers(rows: FactionMemberRow[], f: TargetsFilters, nowMs = Date.now(), scanned = true): FactionMemberRow[] {
   const q = f.q.trim().toLowerCase();
@@ -31,12 +32,11 @@ export function filterMembers(rows: FactionMemberRow[], f: TargetsFilters, nowMs
     if (f.bsMax != null && (r.bs == null || r.bs > f.bsMax)) return false;
     if (f.ffMin != null && (r.ff == null || r.ff < f.ffMin)) return false;
     if (f.ffMax != null && (r.ff == null || r.ff > f.ffMax)) return false;
-    if (f.hospMin > 0) {
+    if (f.hospMin != null || f.hospMax != null) {
       const rem = hospRemainingSec(r, nowMs);
       if (rem == null) return false;                      // 不在院 → 被住院过滤隐藏（冰蛙同款）
-      const th = f.hospMin * 60;
-      if (f.hospOp === '<' && !(rem < th)) return false;  // 即将出院
-      if (f.hospOp === '>' && !(rem > th)) return false;  // 还要躺很久
+      if (rem < (f.hospMin ?? 0) * 60) return false;
+      if (f.hospMax != null && rem > f.hospMax * 60) return false;
     }
     return true;
   });
@@ -91,7 +91,7 @@ export function buildCsvRows(rows: FactionMemberRow[], nowMs = Date.now()): { he
   const headers = ['名字', 'XID', '等级', '职位', '在线', '状态', '位置', '住院剩余(s)', 'BS估算', 'FF', '最后行动(s)', '可复活', 'BS更新时间'];
   const data = rows.map((r) => [
     r.name, r.xid, r.level, r.position, r.online, r.state || r.statusDesc,
-    r.location === 'town' ? '城内' : '城外',
+    LOCATION_LABEL[r.location] ?? '',
     hospRemainingSec(r, nowMs) ?? '',
     r.bs ?? '', r.ff ?? '', r.lastActionTs,
     r.revivable ? '是' : '否',

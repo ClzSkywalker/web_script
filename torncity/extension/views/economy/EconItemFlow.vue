@@ -31,6 +31,8 @@
           </td>
           <td>
             <img v-if="g.row.itemId > 0" class="econ-flow-icon" :src="iconUrl(g.row.itemId)" :alt="g.row.name" loading="lazy">
+            <img v-else-if="stockIcon(g.row.itemId)" class="econ-flow-icon econ-icon-stock" :src="stockIcon(g.row.itemId)"
+              :alt="g.row.name" loading="lazy" :title="`${g.row.name} · 官方股票 logo`">
             <span v-else class="econ-icon-pts">{{ g.row.itemId === -1 ? 'P' : '股' }}</span>
             {{ g.row.name }}
           </td>
@@ -97,7 +99,7 @@
 import { computed, ref, watch } from 'vue';
 import Pager from '../../components/Pager.vue';
 import ShellTable from '../../components/ShellTable.vue';
-import { groupDuplicates, itemFlowKey, type FlowGroup, type ItemFlowRow } from '../../lib/economy';
+import { groupDuplicates, itemFlowKey, itemIconUrl, stockLogoOfItem, type FlowGroup, type ItemFlowRow } from '../../lib/economy';
 import { tableShell, type TableCol } from '../../lib/ui/tableShell';
 import { fmtClock, fmtShort } from '../../lib/utils/format';
 
@@ -222,7 +224,9 @@ function collapseAll() {
   expanded.value = new Set();
 }
 
-const iconUrl = (id: number) => `https://www.torn.com/images/items/${id}/medium.png`;
+const iconUrl = itemIconUrl;
+/** 股票行的本地 logo（`public/data/catalog/stock-logos/`）；不是股票 / 没图返回 undefined → 退化为「股」字 */
+const stockIcon = (itemId: number): string | undefined => stockLogoOfItem(itemId);
 
 watch([filtered, per, collapse], () => { page.value = 1; });
 watch(pages, (n) => { if (page.value > n) page.value = n; });

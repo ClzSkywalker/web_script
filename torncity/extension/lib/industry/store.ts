@@ -1,14 +1,16 @@
 // 行业分析域 · I/O：四张表的读写与事务
 // 事务边界（技术文档 §2.3）：prev → company → week/meta 三阶段提交；中断最多留一步差，下次同步自然修正。
+import { CONFIG } from '../core/config';
 import { DB, type StoreName } from '../core/db';
 import { aggregateWeek, diffSnapshots, weekKeyUTC } from './model';
-import type { IndustryCompany, IndustryMeta, IndustryWeekRow } from './types';
+import type { CompanyStaff, IndustryCompany, IndustryMeta, IndustryWeekRow } from './types';
 
 const STORES = {
   company: 'industry_company',
   prev: 'industry_prev',
   week: 'industry_week',
   meta: 'industry_meta',
+  staff: 'industry_company_staff',
 } as const satisfies Record<string, StoreName>;
 
 /** 单事务批量写（多行 put + 可选前置操作）；任一步失败整体回滚 */
@@ -124,7 +126,25 @@ export async function refreshMetaCounts(typeId: number): Promise<void> {
 
 /** 清空四张表（设置页「清除行业数据」） */
 export async function clearIndustryData(): Promise<void> {
-  await writeTx([STORES.company, STORES.prev, STORES.week, STORES.meta], (tx) => {
+  await writeTx([STORES.company, STORES.prev, STORES.week, STORES.meta, STORES.staff], (tx) => {
     for (const s of Object.values(STORES)) tx.objectStore(s).clear();
   });
+}
+
+// ── 岗位基准采样（需求 §12.4；DB v11） ──
+
+/** 某类型全部已采样本（7 天 TTL 由调用方判断） */
+export async function loadStaff(typeId: number): Promise<CompanyStaff[]> {
+  return DB.getAllByIndex<CompanyStaff>(STORES.staff, 'by_type', Number(typeId));
+}
+
+/** 批量写入样本（单事务；同键覆盖 = 最新一次采样） */
+export async function saveStaff(rows: CompanyStaff[]): Promise<void> {
+  if (!rows.length) return;
+  await DB.putMany(STORES.staff, rows);
+}
+
+/** 样本是否仍新鲜（CONFIG.TTL_STAFF_MS = 7 天） */
+export function isStaffFresh(row: CompanyStaff | null | undefined, now = Date.now()): boolean {
+  return !!row && now - Number(row.ts) < CONFIG.TTL_STAFF_MS;
 }

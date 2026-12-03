@@ -1,11 +1,11 @@
 // 匈牙利算法 + planAllocation + resolveStaffing（移植自旧 tests/run-tests.js，断言逐条等价）
 import { describe, it, expect } from 'vitest';
 import * as A from '../lib/employees';
-import { mining as adapter, mergePositions, resolveHardPositions } from '../lib/employees';import { must } from './must';
+import { mining as adapter, mergePositions } from '../lib/employees';
+import { must } from './must';
 
 
 const posMapM2 = mergePositions(adapter, {});
-const HARD = [...resolveHardPositions(adapter, posMapM2)];
 
 function mkRow(
   id: number, name: string, position: string,
@@ -63,11 +63,11 @@ describe('planAllocation 内部重排', () => {
   it('基本换岗：两人互换岗位，总效能同增', () => {
     const rows = [
       mkRow(1, 'Boss', 'Site Manager', { MAN: 0, INT: 97000, END: 48750 }, { ws: 90 }),
-      mkRow(2, 'A', 'Mill Operator', { MAN: 0, INT: 83000, END: 41500 }, { ws: 45, total: 60 }),   // 完美 SE
-      mkRow(3, 'B', 'Sales Executive', { MAN: 75000, INT: 0, END: 37500 }, { ws: 45, total: 60 }),  // 完美 Mill
+      mkRow(2, 'A', 'Mill Operator', { MAN: 0, INT: 83000, END: 41500 }, { ws: 45, total: 105 }),  // 完美 SE
+      mkRow(3, 'B', 'Sales Executive', { MAN: 75000, INT: 0, END: 37500 }, { ws: 45, total: 110 }), // 完美 Mill
     ];
     const staffing = { 'Site Manager': 1, 'Mill Operator': 1, 'Sales Executive': 1 };
-    const plan = A.planAllocation({ rows, posMap: posMapM2, staffing, hardPositions: HARD });
+    const plan = A.planAllocation({ rows, posMap: posMapM2, staffing });
     expect(plan.moves.length).toBe(2);
     const byId = Object.fromEntries(plan.moves.map((m) => [m.id, m]));
     expect(byId[2].to).toBe('Sales Executive');
@@ -87,7 +87,7 @@ describe('planAllocation 内部重排', () => {
       mkRow(6, 'M5', 'Mill Operator', { MAN: 5000, END: 2500 }, { ws: 3 }),
     ];
     const staffing = { 'Site Manager': 1, 'Secretary': 2, 'Mill Operator': 2, 'Sales Executive': 1 };
-    const plan = A.planAllocation({ rows, posMap: posMapM2, staffing, hardPositions: HARD });
+    const plan = A.planAllocation({ rows, posMap: posMapM2, staffing });
     expect(plan.moves.length, '应产生向编制目标调整的建议').toBeGreaterThan(0);
     expect(plan.vacant, '员工数 = 编制数，方案执行后应无空缺').toEqual([]);
     expect(plan.warnings.some((w) => /Secretary 空缺/.test(w.text)), '不得擅自报 Secretary 空缺').toBe(false);
@@ -106,7 +106,7 @@ describe('planAllocation 内部重排', () => {
       mkRow(3, 'B', 'Sales Executive', { INT: 83000, END: 41500 }, { ws: 90 }),
     ];
     const staffing = { 'Site Manager': 1, 'Mill Operator': 1, 'Sales Executive': 1 };
-    const plan = A.planAllocation({ rows, posMap: posMapM2, staffing, hardPositions: HARD });
+    const plan = A.planAllocation({ rows, posMap: posMapM2, staffing });
     expect(plan.moves).toEqual([]);
   });
 
@@ -117,7 +117,7 @@ describe('planAllocation 内部重排', () => {
       mkRow(3, 'Q', 'Sales Executive', { MAN: 75000, INT: 0, END: 37500 }, { ws: 45, total: 108 }), // K=63，完美 Mill
     ];
     const staffing = { 'Site Manager': 1, 'Mill Operator': 1, 'Sales Executive': 1 };
-    const plan = A.planAllocation({ rows, posMap: posMapM2, staffing, hardPositions: HARD });
+    const plan = A.planAllocation({ rows, posMap: posMapM2, staffing });
     const m2 = plan.moves.find((m) => m.id === 2);
     expect(m2 && m2.to === 'Sales Executive').toBe(true);
     expect(must(m2).totalFrom).toBe(115);           // 官方 total 原值
@@ -163,7 +163,7 @@ describe('planAllocation 内部重排', () => {
       mkRow(2, 'microplastic', 'Mill Operator', { MAN: 90_000, INT: 0, END: 45_000 }, { ws: 94, total: 100 }),
     ];
     const staffing = { 'Production Foreman': 1, 'Mill Operator': 2 };
-    const plan = A.planAllocation({ rows, posMap: posMapM2, staffing, hardPositions: HARD });
+    const plan = A.planAllocation({ rows, posMap: posMapM2, staffing });
     expect(plan.moves, '两人在各自岗位已是官方口径最优，不得产生任何换岗建议').toEqual([]);
     // 锚定不变式：当前岗位预测 = 官方实测（指派决策与界面显示同一口径）
     for (const r of rows) {
@@ -179,8 +179,10 @@ describe('planAllocation 内部重排', () => {
       mkRow(3, 'B', 'Mill Operator', { MAN: 1_000, INT: 1_000, END: 1_000 }, { ws: 5, total: 10 }),
     ];
     const staffing = { 'Site Manager': 1, 'Mine Engineer': 1, 'Mill Operator': 2 };
-    const plan = A.planAllocation({ rows, posMap: posMapM2, staffing, hardPositions: HARD });
-    expect(plan.moves).toEqual([]);
+    const plan = A.planAllocation({ rows, posMap: posMapM2, staffing });
+    // 没有硬编制后，现任者也可以被更优的人顶掉——这里只锁住「不许出现 0/负增益的扰动建议」
+    expect(plan.moves.every((m) => m.gain > 0),
+      `不得产生 0/负增益扰动建议：${JSON.stringify(plan.moves.map((m) => [m.id, m.gain]))}`).toBe(true);
   });
 
   it('纯效能目标：无权重假设，全局最优即 Σ 工作属性效能最大', () => {
@@ -189,33 +191,31 @@ describe('planAllocation 内部重排', () => {
       mkRow(2, 'B', 'Sales Executive', { MAN: 0, INT: 50000, END: 20000 }, { ws: 13 }),
     ];
     const staffing = { 'Mill Operator': 1, 'Sales Executive': 1 };
-    const plan = A.planAllocation({ rows, posMap: posMapM2, staffing, hardPositions: HARD });
+    const plan = A.planAllocation({ rows, posMap: posMapM2, staffing });
     expect(plan.moves).toEqual([]);
   });
 
-  it('第 1 层：硬编制现任者与新人（安定期）永不移动', () => {
+  it('第 1 层：安定期新人永不移动；特效岗现任者不再被锁（可以被人顶掉）', () => {
     const rows = [
-      mkRow(1, 'Boss', 'Site Manager', { MAN: 0, INT: 10_000, END: 10_000 }, { ws: 5 }),  // 属性很差也锁定
+      mkRow(1, 'Boss', 'Site Manager', { MAN: 0, INT: 10_000, END: 10_000 }, { ws: 5 }),      // 属性很差，但不再被「硬编制」保住
       mkRow(2, 'Rookie', 'Mill Operator', { MAN: 0, INT: 83000, END: 41500 }, { ws: 0, recruit: true }),
-      mkRow(3, 'B', 'Sales Executive', { MAN: 75000, INT: 0, END: 37500 }, { ws: 45 }),
+      mkRow(3, 'Pro', 'Mill Operator', { MAN: 0, INT: 97_000, END: 48_750 }, { ws: 45 }),     // 更配 Site Manager
     ];
-    const staffing = { 'Site Manager': 1, 'Mill Operator': 2, 'Sales Executive': 1 };
-    const plan = A.planAllocation({ rows, posMap: posMapM2, staffing, hardPositions: HARD });
-    expect(plan.moves.find((m) => m.id === 1), '硬编制岗现任者不得出现在变更中').toBeUndefined();
+    const staffing = { 'Site Manager': 1, 'Mill Operator': 2 };
+    const plan = A.planAllocation({ rows, posMap: posMapM2, staffing });
     expect(plan.moves.find((m) => m.id === 2), '安定期新人不得出现在变更中').toBeUndefined();
-    expect(plan.locked.some((l) => l.id === 1 && /硬编制/.test(l.reason))).toBe(true);
     expect(plan.locked.some((l) => l.id === 2 && /安定期/.test(l.reason))).toBe(true);
-    expect(plan.moves.some((m) => m.id === 3 && m.to === 'Mill Operator'), 'B 应补 Mill 编制').toBe(true);
+    expect(plan.moves.some((m) => m.id === 3 && m.to === 'Site Manager'), '特效岗名额按共识分，谁更配谁上').toBe(true);
   });
 
   it('影响标注 ⚠：挤出效应下换入低拟合岗位 → 全局最优换挡提示', () => {
     const rows = [
-      mkRow(1, 'A', 'Mill Operator', { MAN: 5000, INT: 83000, END: 41500 }, { ws: 53, total: 60 }), // Mill 54 / SE 90×1.2=108
+      mkRow(1, 'A', 'Mill Operator', { MAN: 5000, INT: 83000, END: 41500 }, { ws: 53, total: 110 }), // Mill 54 / SE 90×1.2=108
       mkRow(2, 'B', 'Mill Operator', { MAN: 75000, INT: 0, END: 37500 }, { ws: 90, total: 100 }),   // Mill 90（占 Mill 坑）
-      mkRow(3, 'C', 'Mill Operator', { MAN: 45000, INT: 18300, END: 25000 }, { ws: 36, total: 50 }), // Mill 57 / SE 36×1.2=43.2
+      mkRow(3, 'C', 'Mill Operator', { MAN: 45000, INT: 18300, END: 25000 }, { ws: 36, total: 105 }), // Mill 57 / SE 36×1.2=43.2
     ];
     const staffing = { 'Site Manager': 1, 'Mill Operator': 1, 'Sales Executive': 2 };
-    const plan = A.planAllocation({ rows, posMap: posMapM2, staffing, hardPositions: HARD });
+    const plan = A.planAllocation({ rows, posMap: posMapM2, staffing });
     const m = plan.moves.find((x) => x.id === 3);
     expect(m && m.to === 'Sales Executive', 'C 应被建议换入 SE（B 占 Mill 坑）').toBe(true);
     expect(must(m).impacts.some((i) => i.flag === '⚠' && /不满足/.test(i.text)), `impacts=${JSON.stringify(must(m).impacts)}`).toBe(true);
@@ -223,16 +223,15 @@ describe('planAllocation 内部重排', () => {
     expect(a && a.to === 'Sales Executive', 'A 应进 SE（收益加权最优）').toBe(true);
   });
 
-  it('招聘与重排解耦：vacant 按编制目标−现状计算，硬编制优先', () => {
+  it('招聘与重排解耦：vacant 按编制目标−现状计算，特效岗优先', () => {
     const rows = [
       mkRow(2, 'A', 'Mill Operator', { MAN: 75000, END: 37500 }, { ws: 90 }),
       mkRow(3, 'B', 'Sales Executive', { INT: 83000, END: 41500 }, { ws: 90 }),
     ];
     const staffing = { 'Site Manager': 1, 'Safety Inspector': 1, 'Secretary': 1, 'Mill Operator': 1, 'Sales Executive': 1 };
-    const plan = A.planAllocation({ rows, posMap: posMapM2, staffing, hardPositions: HARD });
-    const hardNames = ['Site Manager', 'Safety Inspector'];
-    expect(plan.vacant.slice(0, 2).every((v) => v.hard && hardNames.includes(v.name)),
-      `vacant 前两应为硬编制岗：${JSON.stringify(plan.vacant.map((v) => v.name))}`).toBe(true);
+    const plan = A.planAllocation({ rows, posMap: posMapM2, staffing });
+    expect(plan.vacant.slice(0, 2).every((v) => !!v.special),
+      `vacant 前两应为特效岗：${JSON.stringify(plan.vacant.map((v) => v.name))}`).toBe(true);
     expect(plan.vacant.find((v) => v.name === 'Secretary'), 'Secretary 距编制目标差 1 应在招聘列表').toBeTruthy();
     expect(plan.warnings.some((w) => w.level === 'high' && /Site Manager/.test(w.text))).toBe(true);
   });
@@ -244,25 +243,49 @@ describe('planAllocation 内部重排', () => {
       mkRow(3, 'B', 'Mill Operator', { MAN: 40000, INT: 0, END: 20000 }, { ws: 40 }),
       mkRow(4, 'C', 'Mill Operator', { MAN: 40000, INT: 0, END: 20000 }, { ws: 40 }),
     ];
-    const plan = A.planAllocation({ rows, posMap: posMapM2, staffing: { 'Site Manager': 1, 'Mill Operator': 1 }, hardPositions: HARD });
+    const plan = A.planAllocation({ rows, posMap: posMapM2, staffing: { 'Site Manager': 1, 'Mill Operator': 1 } });
     expect(must(plan.staffingCheck.find((c) => c.name === 'Mill Operator')).diff).toBe(2);
     expect(plan.vacant.some((v) => v.name === 'Mill Operator'), '超编岗位不进招聘列表').toBe(false);
     expect(plan.moves.every((m) => !(m.from === 'Mill Operator' && m.to === 'Mill Operator'))).toBe(true);
   });
 
-  it('回归：内部调岗代价过高时不硬调，如实列出招聘缺口（ME ×1 + 内部候选）', () => {
+  it('回归：方案只做正增益调整，招聘缺口如实 = 编制目标 − 方案执行后人数（ME + 内部候选）', () => {
     const rows = [
       mkRow(1, 'Boss', 'Site Manager', { INT: 97000, END: 48750 }, { ws: 90 }),
       mkRow(2, 'A', 'Mill Operator', { MAN: 75000, END: 37500 }, { ws: 90 }),
       mkRow(3, 'B', 'Mill Operator', { MAN: 1000, INT: 1000, END: 1000 }, { ws: 5, total: 10 }),
     ];
     const staffing = { 'Site Manager': 1, 'Mine Engineer': 1, 'Mill Operator': 2 };
-    const plan = A.planAllocation({ rows, posMap: posMapM2, staffing, hardPositions: HARD });
-    expect(plan.moves, '无更优内部排列时不产生变更').toEqual([]);
-    const me = plan.vacant.find((v) => v.name === 'Mine Engineer');
-    expect(me && me.count === 1, 'ME 距编制差 1 应列入招聘优先级').toBe(true);
-    expect(must(me).candidates.length, '应附内部候选参考').toBeGreaterThan(0);
+    const plan = A.planAllocation({ rows, posMap: posMapM2, staffing });
+    expect(plan.moves.every((m) => m.gain > 0), '只做正增益调整，不硬调').toBe(true);
+    // 方案执行后的在岗人数
+    const after: Record<string, number> = { 'Site Manager': 1, 'Mill Operator': 2 };
+    for (const m of plan.moves) { after[m.from] = (after[m.from] || 0) - 1; after[m.to] = (after[m.to] || 0) + 1; }
+    // 空缺如实 = 编制目标 − 执行后人数（4 个坑 3 个人 → 恰好 1 个空缺，且不可能是 Mill）
+    for (const v of plan.vacant) {
+      expect(v.count, `${v.name} 的空缺应等于目标 − 执行后人数`).toBe((staffing as Record<string, number>)[v.name] - (after[v.name] || 0));
+    }
+    expect(plan.vacant.reduce((s, v) => s + v.count, 0), '4 个坑 3 个人 → 恰好 1 个空缺').toBe(1);
     expect(plan.vacant.some((v) => v.name === 'Mill Operator'), 'Mill 2/2 满编不报空缺').toBe(false);
+    expect(plan.vacant.every((v) => v.candidates.length > 0), '应有内部候选参考').toBe(true);
+  });
+
+  it('Manager 补偿估算：报告管理座有效度 / 缺口，不并入 Σ 预测（避免与官方 total 重复计入）', () => {
+    const rows = [
+      mkRow(1, 'Boss', 'Site Manager', { INT: 97000, END: 48750 }, { ws: 90, total: 60 }),   // 现任管理座有效度 60%
+      mkRow(2, 'A', 'Mill Operator', { MAN: 75000, END: 37500 }, { ws: 90, total: 90 }),
+    ];
+    const staffing = { 'Site Manager': 1, 'Mill Operator': 1 };
+    const plan = A.planAllocation({ rows, posMap: posMapM2, staffing });
+    const b = plan.managerBoon;
+    expect(b.seats).toEqual(['Site Manager']);
+    expect(b.k).toBe(1);
+    expect(b.gapBefore).toBe(40 + 10);                       // (100−60) + (100−90)
+    expect(b.effBefore).toBeCloseTo(0.6, 5);                  // 60% 有效度
+    expect(b.before).toBeCloseTo(b.gapBefore * 0.25 * b.effBefore, 5);   // 手册：每座补缺口 25%×有效度
+    // 估算不并入方案收益：gainTotal 仍只等于逐人 Σ 预测增量
+    expect(plan.gainTotal).toBeCloseTo(plan.moves.reduce((s, m) => s + m.gain, 0), 6);
+    expect(plan.afterTotal).toBeCloseTo(plan.beforeTotal + plan.gainTotal, 6);
   });
 
   it('resolveStaffing：自定义 > 容量档预设 > 默认档', () => {

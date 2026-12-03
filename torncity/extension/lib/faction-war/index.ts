@@ -10,5 +10,5 @@ export type { FfKeyInfo } from './ffscouter';
 export { fetchFactionBoard, mergeStats, normalizeMember, normalizeMembers, parseBasic, statsFromSnapshot } from './members';
 export { buildCsvRows, defaultOrder, filterMembers, hospRemainingSec, sortMembers } from './rows';
 export { clearSnapshot, listSnapshots, loadSnapshot, saveSnapshot } from './storage';
-export { DEFAULT_FILTERS, makeDefaultFilters } from './types';
-export type { FactionMemberRow, FactionSnapshot, SortKey, TargetsFilters } from './types';
+export { DEFAULT_FILTERS, LOCATION_LABEL, LOCATION_OPTIONS, makeDefaultFilters } from './types';
+export type { FactionMemberRow, FactionSnapshot, Location, OnlineState, SortKey, TargetsFilters } from './types';

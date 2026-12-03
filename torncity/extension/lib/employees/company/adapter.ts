@@ -27,8 +27,6 @@ export interface CompanyAdapter {
   capacityLadder?: CapacityTier[];
   /** 岗位兜底表：API 归一化缺失字段时回退（name 字段可省略，由 mergePositions 补齐） */
   positionsFallback: Record<string, Omit<PositionDef, 'name' | 'order'> & { name?: string; order?: number }>;
-  /** 硬编制岗位（算法永不移动现任者）；对应岗位须携带 special */
-  hardPositions?: string[];
   /** 编制预设：容量档 → 岗位目标人数 */
   staffingPresets?: Record<number, Record<string, number>>;
   presetVerified?: number[];

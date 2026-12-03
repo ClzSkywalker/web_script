@@ -1,6 +1,7 @@
 // 矿业适配器完整性 + registry 归一化/合并（移植自旧 tests/run-tests.js）
 import { describe, it, expect } from 'vitest';
-import { mining as adapter, Registry, normalizePositions, mergePositions, resolveHardPositions, matchSpecial } from '../lib/employees';import { must } from './must';
+import { mining as adapter, Registry, normalizePositions, mergePositions, matchSpecial } from '../lib/employees';
+import { must } from './must';
 
 
 describe('矿业适配器完整性', () => {
@@ -32,10 +33,8 @@ describe('矿业适配器完整性', () => {
     expect(adapter.positionsFallback['Secretary'].special).toBe('Secretary');
   });
 
-  it('硬编制 ⊆ 带特效岗位', () => {
-    for (const name of must(adapter.hardPositions)) {
-      expect(adapter.positionsFallback[name]?.special, `${name} 应有特效`).toBeTruthy();
-    }
+  it('没有硬编制：适配器不声明任何「谁不许动」的岗位（名额只按头部共识分）', () => {
+    expect('hardPositions' in adapter, '硬编制规则已删除，不得回潮').toBe(false);
   });
 
   it('各容量档编制合计 = 容量', () => {
@@ -76,12 +75,6 @@ describe('registry 归一化/合并', () => {
     expect(merged['Site Manager'].req).toBe(97_500);          // API 值覆盖兜底（97,000）
     expect(merged['Mill Operator'].req).toBe(75_000);         // 兜底补缺
     expect(merged['Site Manager'].special).toBe('Manager');
-  });
-
-  it('resolveHardPositions：适配器硬编制生效', () => {
-    const merged = mergePositions(adapter, {});
-    const hard = resolveHardPositions(adapter, merged);
-    expect([...hard].sort()).toEqual(['Safety Inspector', 'Site Manager']);
   });
 
   it('matchSpecial 关键词归类', () => {

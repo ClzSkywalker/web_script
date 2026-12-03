@@ -2,7 +2,7 @@
 // 合规：只走 lib/core/api.ts（1000ms 串行 + 跨上下文配额）；本文件不含任何 URL 字面量。
 import { API, type TornJson } from '../core/api';
 import { logger } from '../core/log';
-import type { IndustryCompany, StockPrices } from './types';
+import type { CompanyStaff, IndustryCompany, StockPrices } from './types';
 
 const log = logger('industry-api');
 
@@ -118,4 +118,42 @@ export async function fetchStockPrices(): Promise<StockPrices> {
     log.warn('股票价拉取失败，股票加成按 0 计', err);
     return { TGP: null, TCP: null, SYS: null, ts };
   }
+}
+
+/**
+ * 单公司员工构成（需求 §12.4）：官方 /company/{id}/employees（public 权限即可）。
+ * 只统计岗位人数，不保留员工明细——他司数据只在本机聚合展示，不上传、不进备份、不导出。
+ */
+export function normalizeStaff(
+  raw: TornJson,
+  input: { typeId: number; companyId: number; capacity: number; ts: number },
+): CompanyStaff {
+  const counts: Record<string, number> = {};
+  const list = Array.isArray(raw?.employees) ? (raw.employees as TornJson[]) : [];
+  for (const e of list) {
+    const pos = e?.position;
+    const name = String((pos && typeof pos === 'object' ? (pos as TornJson).name : pos) ?? '').trim();
+    if (!name) continue;
+    counts[name] = (counts[name] ?? 0) + 1;
+  }
+  const hired = Object.values(counts).reduce((a, b) => a + b, 0);
+  return {
+    key: `${input.typeId}:${input.companyId}`,
+    typeId: input.typeId,
+    companyId: input.companyId,
+    ts: input.ts,
+    capacity: Math.max(0, Number(input.capacity) || 0),
+    hired,
+    positions: counts,
+  };
+}
+
+/** 拉一家公司的岗位构成（1 次请求；失败向上抛，由调用方跳过并计数） */
+export async function fetchCompanyStaff(
+  companyId: number,
+  input: { typeId: number; capacity: number },
+): Promise<CompanyStaff> {
+  const id = Number(companyId);
+  const data = await API.v2(`/company/${id}/employees?striptags=true`);
+  return normalizeStaff(data, { typeId: Number(input.typeId), companyId: id, capacity: Number(input.capacity), ts: Date.now() });
 }

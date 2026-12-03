@@ -36,6 +36,12 @@ export type ItemReason = 'purchase' | 'consume' | 'sale' | 'gift' | 'loss'
 export const POINTS_ITEM_ID = -1;
 export const POINTS_ITEM_NAME = '点数';
 
+/**
+ * 捐赠礼包（Donator Pack）的物品 id：一个管 31 天捐赠者状态，长度正好等于经常性覆盖的窗口，
+ * 所以「每 31 天烧几个」就是维持捐赠者身份的成本（见 recurring.ts 的 donator_pack 行）。
+ */
+export const DONATOR_ITEM_ID = 283;
+
 export interface LedgerPost {
   kind: FlowKind;
   dir: FlowDir;
@@ -292,6 +298,10 @@ export interface RecurringOverrides {
   xanaxPerDay?: number;
   xanaxPrice?: number;
   refillPrice?: number;
+  /** 捐赠礼包：每 31 天烧几个（默认按日志实测；窗口内没开过礼包就按 1 个/31 天） */
+  donatorPerMonth?: number;
+  /** 捐赠礼包的单价（默认取当前官方估值 Value） */
+  donatorPrice?: number;
   /** 合租分摊比例 0–1（默认按 used_by 人数平分） */
   rentShare?: number;
   /** 关掉的项 id */

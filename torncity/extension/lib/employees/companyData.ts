@@ -4,7 +4,7 @@ import { DB, getSetting } from '../core/db';
 import { defineCache } from '../core/cache';
 import { CACHE_POLICIES } from '../core/cachePolicies';
 import { CONFIG } from '../core/config';
-import { Registry, normalizePositions, mergePositions, resolveHardPositions } from './company/registry';
+import { Registry, normalizePositions, mergePositions } from './company/registry';
 import { resolveStaffing } from './allocation';
 import { todayKey } from '../utils/date';
 import type { CompanyData, PosBundle, RawEmployee, StaffingInfo } from './types';
@@ -76,7 +76,7 @@ export async function getPositionsData(typeId: number, force = false): Promise<P
   if (!apiMap && !adapter) return null;
 
   const map = mergePositions(adapter, apiMap || {});
-  return { map, adapter, hardSet: resolveHardPositions(adapter, map) };
+  return { map, adapter };
 }
 
 /** 编制目标：DB 自定义（staffing.<typeId>.<capacity>）→ 适配器容量档预设（需求 §2.4） */

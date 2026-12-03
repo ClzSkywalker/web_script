@@ -99,7 +99,7 @@ const posPredHtml = computed(() => {
   if (!pos?.map || !props.row.p || !calib.value) return '';
   return positionPredictions(props.row, pos.map)
     .map((x) => {
-      const hard = pos.hardSet.has(x.name);
+      const hard = !!pos.map[x.name]?.special;
       const cur = x.current ? ' <span class="c-blue">(当前)</span>' : '';
       return `${hard ? '⚑ ' : ''}${esc(x.name)} <b class="${x.current ? 'c-blue' : 'c-green'}">${fmtInt(x.pred)}</b>${cur}`;
     }).join(' · ');

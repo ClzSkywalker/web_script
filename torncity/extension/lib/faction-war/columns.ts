@@ -5,7 +5,7 @@ import { esc, fmtInt, fmtShort, ago } from '../utils/format';
 import type { TableCol } from '../ui/tableShell';
 import { hospRemainingSec } from './rows';
 import { CONFIG } from '../core/config';
-import type { FactionMemberRow } from './types';
+import { LOCATION_LABEL, type FactionMemberRow, type Location } from './types';
 
 export interface TargetCtx { now: number }
 export interface TargetColumn extends TableCol {
@@ -27,11 +27,16 @@ function dur(sec: number): string {
   return `${s}s`;
 }
 
+/** 位置徽标：三态各自一张（飞行中官方不给落地时间，与已落地的海外分开摆） */
+const LOC_BADGE: Record<Location, string> = {
+  town: `<span class="badge b-blue" title="在 Torn 城内（含城内医院/监狱）">${LOCATION_LABEL.town}</span>`,
+  flying: `<span class="badge b-purple" title="在飞机上（status.state = Traveling）；官方不给落地时间">${LOCATION_LABEL.flying}</span>`,
+  abroad: `<span class="badge b-purple" title="已在海外国家（status.state = Abroad，含海外住院）">${LOCATION_LABEL.abroad}</span>`,
+};
+
 /** 状态单元格：位置徽标 + 状态描述（住院附剩余时间；早期出院标记 ⏩） */
 function statusCell(r: FactionMemberRow, ctx: TargetCtx): string {
-  const loc = r.location === 'town'
-    ? '<span class="badge b-blue" title="在 Torn 城内（含城内医院/监狱）">城内</span>'
-    : '<span class="badge b-purple" title="海外/飞行中">城外</span>';
+  const loc = LOC_BADGE[r.location] ?? LOC_BADGE.town;
   const rem = hospRemainingSec(r, ctx.now);
   let body = esc(r.statusDesc || r.state || '—');
   if (rem != null) {
@@ -90,7 +95,7 @@ export const COLS: TargetColumn[] = [
 export const TIPS: Record<string, string> = {
   online: 'Torn 在线状态：Online 在线 / Idle 闲置 / Offline 离线（v2 last_action.status）',
   level: '成员等级（等级差影响官方 Fair Fight，此处 FF 以 ffscouter 按 BS 估算为准）',
-  state: '位置（城内=含城内医院/监狱；城外=海外/飞行）与状态详情；住院时显示剩余时间',
+  state: '位置三态（城内=含城内医院/监狱 / 飞行中=在飞机上 / 海外=已在国外）与状态详情；住院时显示剩余时间',
   hospitalUntil: '出院时间倒计时（按 status.until）；排序时空值靠后',
   lastActionTs: '最后行动距现在的时间',
   bs: 'ffscouter BS 估算值（众包数据）；超 14 天灰色提示重扫；未收录成员不参与 BS/FF 过滤',
