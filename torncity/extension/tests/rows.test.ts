@@ -1,4 +1,4 @@
-// 员工域单测：行构建（风险分/红旗/安定期）/ 过滤排序 / CSV 映射（旧版这些逻辑困在页面里无测试，Stage 3 补齐）
+// 员工域单测：行构建（风险分/红旗/Recruit 期）/ 过滤排序 / CSV 映射（旧版这些逻辑困在页面里无测试，Stage 3 补齐）
 import { describe, it, expect } from 'vitest';
 import { buildRows, parseNewsTrains, filterSortRows, buildCsvRows, COLS, mining as adapter, mergePositions, type CellCtx, type CompanyData, type EmpRow, type PosBundle, type RawEmployee } from '../lib/employees';
 
@@ -44,9 +44,9 @@ describe('parseNewsTrains', () => {
 });
 
 describe('buildRows', () => {
-  it('基础字段映射：安定期 / 风险分合计 / 特效 / posOrder', () => {
+  it('基础字段映射：Recruit 期 / 风险分合计 / 特效 / posOrder', () => {
     const rows = buildRows(company([
-      rawEmp({ id: 1, days_in_company: 2 }),                                     // 安定期（days < 3）
+      rawEmp({ id: 1, days_in_company: 2 }),                                     // Recruit 期（days < 3）
       rawEmp({ id: 2, days_in_company: 30, last_action: { timestamp: Date.now() / 1000 - 200000 },
         effectiveness: { total: 100, working_stats: 90, inactivity: -5, addiction: 0 } }),
       rawEmp({ id: 3, position: 'Site Manager', manual_labor: 0, intelligence: 97_000, endurance: 48_750 }),

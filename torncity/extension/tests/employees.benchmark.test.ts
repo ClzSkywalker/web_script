@@ -198,3 +198,67 @@ describe('可信度与覆盖率', () => {
     expect(B.coverageOf(10, 0)).toBe(null);
   });
 });
+
+describe('队列按星级（需求 §13.3，2026-12-05 用户裁定）', () => {
+  const co = (id: number, rating: number, weekly: number, hired = 18): B.CohortCandidate =>
+    ({ id, name: `R${id}`, rating, incomeWeekly: weekly, hired, capacity: 18 });
+  /** 7★ 2 家、8★ 3 家、9★ 4 家、10★ 6 家，另有 1 家未满编（不进任何池） */
+  const list: B.CohortCandidate[] = [
+    co(1, 8, 500), co(2, 8, 400), co(3, 8, 300),
+    co(4, 9, 900), co(5, 9, 800), co(6, 9, 700), co(7, 9, 600),
+    co(8, 7, 250), co(9, 7, 200),
+    co(10, 10, 9999), co(11, 10, 9998), co(12, 10, 9997), co(13, 10, 9996), co(14, 10, 9995), co(15, 10, 9994),
+    co(16, 8, 99_999, 17),
+  ];
+
+  it('每档池子按星级分桶、升序，未满编不计', () => {
+    expect(B.starPoolCounts(list, 18)).toEqual([
+      { rating: 7, pool: 2 }, { rating: 8, pool: 3 }, { rating: 9, pool: 4 }, { rating: 10, pool: 6 },
+    ]);
+  });
+
+  it('同星池够 5 家：只用同星，按周收入取 Top N，不放宽', () => {
+    const scope = B.resolveCohortScope(list, 18, { rating: 10 });
+    expect(scope).toEqual({ rating: 10, widen: 0, excludeId: null, widened: false, sameStar: 6, pool: 6 });
+    expect(B.selectCohort(list, 18, 5, scope).map((c) => c.id)).toEqual([10, 11, 12, 13, 14]);
+    expect(B.cohortScopeLabel(scope)).toBe('同星 10★');
+  });
+
+  it('同星池不足 5 家：放宽到相邻 1 星并标注；同星优先，再用相邻星按周收入补', () => {
+    const scope = B.resolveCohortScope(list, 18, { rating: 8 });
+    expect(scope).toEqual({ rating: 8, widen: 1, excludeId: null, widened: true, sameStar: 3, pool: 9 });
+    // 8★ 三家先（500 / 400 / 300），再 9★、7★ 一起按周收入：900 / 800
+    expect(B.selectCohort(list, 18, 5, scope).map((c) => c.id)).toEqual([1, 2, 3, 4, 5]);
+    expect(B.cohortScopeLabel(scope)).toBe('放宽到相邻 1 星（7–9★）');
+    expect(B.selectCohort(list, 18, 10, scope)).toHaveLength(9);          // 放宽后池就 9 家，全取
+  });
+
+  it('边缘星级：10★ 只放宽到 9–10★，1★ 只放宽到 1–2★', () => {
+    const top = [co(1, 10, 90), co(2, 10, 80), co(3, 9, 70), co(4, 9, 60), co(5, 9, 50)];
+    const s10 = B.resolveCohortScope(top, 18, { rating: 10 });
+    expect(s10).toMatchObject({ widened: true, sameStar: 2, pool: 5 });
+    expect(B.cohortScopeLabel(s10)).toBe('放宽到相邻 1 星（9–10★）');
+    const low = [co(1, 1, 90), co(2, 1, 80), co(3, 2, 70), co(4, 2, 60), co(5, 2, 50)];
+    expect(B.cohortScopeLabel(B.resolveCohortScope(low, 18, { rating: 1 }))).toBe('放宽到相邻 1 星（1–2★）');
+  });
+
+  it('相邻星一家都没有：放宽等于没放宽，不标 widened', () => {
+    const only = [co(1, 8, 90), co(2, 8, 80)];
+    expect(B.resolveCohortScope(only, 18, { rating: 8 }))
+      .toEqual({ rating: 8, widen: 0, excludeId: null, widened: false, sameStar: 2, pool: 2 });
+  });
+
+  it('我司不进自己的基准：池与样本都不含我司', () => {
+    const scope = B.resolveCohortScope(list, 18, { rating: 9, excludeId: 4 });   // 排除收入最高的那家 9★
+    expect(scope).toEqual({ rating: 9, widen: 1, excludeId: 4, widened: true, sameStar: 3, pool: 12 });
+    expect(B.selectCohort(list, 18, 10, scope).map((c) => c.id)).not.toContain(4);
+    expect(B.starPoolCounts(list, 18, 4).find((s) => s.rating === 9)?.pool).toBe(3);
+  });
+
+  it('不给星级 = 不限星级（§12.3 原口径），与旧结果逐家一致', () => {
+    const scope = B.resolveCohortScope(list, 18, {});
+    expect(scope).toEqual({ rating: null, widen: 0, excludeId: null, widened: false, sameStar: 15, pool: 15 });
+    expect(B.selectCohort(list, 18, 10, scope).map((c) => c.id)).toEqual(B.selectCohort(list, 18, 10).map((c) => c.id));
+    expect(B.cohortScopeLabel(scope)).toBe('不限星级');
+  });
+});

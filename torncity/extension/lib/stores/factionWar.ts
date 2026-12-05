@@ -12,7 +12,7 @@ import { isDmBridgeEnabled, openChatFor } from '../torn-site/chatClient';
 import { useTriSort } from '../ui/triSort';
 import { exportCSV } from '../utils/csv';
 import { logger } from '../core/log';
-import { fetchFactionBoard, mergeStats, normalizeMembers, statsFromSnapshot, scanFactionStats, filterMembers, sortMembers, buildCsvRows, loadSnapshot, saveSnapshot, clearSnapshot, listSnapshots, resolveFFKey, ensureFfPermission, makeDefaultFilters, type FactionSnapshot, type SortKey, type TargetsFilters } from '../faction-war';
+import { fetchFactionBoard, mergeStats, normalizeMembers, statsFromSnapshot, scanFactionStats, filterMembers, sortMembers, buildCsvRows, regionDistribution, loadSnapshot, saveSnapshot, clearSnapshot, listSnapshots, resolveFFKey, ensureFfPermission, makeDefaultFilters, type FactionSnapshot, type SortKey, type TargetsFilters } from '../faction-war';
 
 const log = logger('faction-war');
 
@@ -49,6 +49,7 @@ export const useFactionWarStore = defineStore('factionWar', () => {
   const isRefresher = ref(false);                    // 本页是否为「单刷新者」（多标签页时只有一页轮询）
   const refresherRole = ref<'pending' | 'leader' | 'follower'>('pending');  // 刷新者选举状态（UI 提示用）
   const filters = reactive<TargetsFilters>(makeDefaultFilters());
+  const groupByRegion = ref(false);                   // 表格是否按地区分组展示（视图模式，不持久化）
   const { sort, toggleSort } = useTriSort({ key: 'hospitalUntil', dir: 1 });
   const ffScanning = ref(false);
   const scanProgress = ref<{ done: number; total: number } | null>(null);
@@ -71,6 +72,11 @@ export const useFactionWarStore = defineStore('factionWar', () => {
     ? sortMembers(filterMembers(snap.value.members, filters, now.value, scanned.value), sort.key as SortKey | null, sort.dir)
     : []));
   // 不分页：全量 filtered 直接进表格，纵向滚动交给 .tbl-wrap（需求 v1.1）
+  // 地区分布统计条：与表格同一套筛选，但不吃「地区」筛选本身——选了某地区后统计条仍是全局分布
+  //（选中项高亮）。否则一选地区其它地区全变 0，统计条就失去了「谁在哪」的意义
+  const regionStats = computed(() => (snap.value
+    ? regionDistribution(filterMembers(snap.value.members, { ...filters, region: null }, now.value, scanned.value), now.value)
+    : []));
 
   function pageVisible(): boolean {
     return typeof document === 'undefined' || document.visibilityState !== 'hidden';
@@ -394,7 +400,7 @@ export const useFactionWarStore = defineStore('factionWar', () => {
 
   return {
     factionIdInput, loading, stage, error, snap, scanned, now, autoRefresh, refreshing, isRefresher, refresherRole, filters, sort,
-    ffScanning, scanProgress, ffWait, cachedFactions, filtered,
+    ffScanning, scanProgress, ffWait, cachedFactions, filtered, groupByRegion, regionStats,
     load, refresh, loadLast, pickCached, scanFF, stopScan, refreshMembers, setAutoRefresh, refreshMember, chat, clearCache, toggleSort, exportCsv,
   };
 });

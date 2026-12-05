@@ -2,7 +2,7 @@
 // 合规：只走 lib/core/api.ts（1000ms 串行 + 跨上下文配额）；本文件不含任何 URL 字面量。
 import { API, type TornJson } from '../core/api';
 import { logger } from '../core/log';
-import type { CompanyStaff, IndustryCompany, StockPrices } from './types';
+import type { CompanyStaff, IndustryCompany, StaffSeat, StockPrices } from './types';
 
 const log = logger('industry-api');
 
@@ -156,4 +156,60 @@ export async function fetchCompanyStaff(
   const id = Number(companyId);
   const data = await API.v2(`/company/${id}/employees?striptags=true`);
   return normalizeStaff(data, { typeId: Number(input.typeId), companyId: id, capacity: Number(input.capacity), ts: Date.now() });
+}
+
+/**
+ * 逐人名单（需求 §13.4，同行排班调研用）：与 normalizeStaff 同一个端点、同一份响应，
+ * 区别是保留「哪个员工 id 坐哪个岗位」，属性随后逐人补。单映射，便于单测。
+ */
+export function normalizeSeats(
+  raw: TornJson,
+  input: { typeId: number; companyId: number; capacity: number; ts: number },
+): CompanyStaff {
+  const staff = normalizeStaff(raw, input);
+  const list = Array.isArray(raw?.employees) ? (raw.employees as TornJson[]) : [];
+  const seats: StaffSeat[] = [];
+  for (const e of list) {
+    const pos = e?.position;
+    const name = String((pos && typeof pos === 'object' ? (pos as TornJson).name : pos) ?? '').trim();
+    const id = Number(e?.id ?? e?.player_id);
+    if (!name || !Number.isInteger(id) || id <= 0) continue;
+    seats.push({ id, position: name, total: null, at: 0 });
+  }
+  return { ...staff, seats };
+}
+
+/**
+ * 拉一家公司的逐人名单（1 次请求）。他司员工 id 只落本机 industry_company_staff（不进备份、不导出）。
+ * 属性总量不在这里取：那是逐人 1 次请求（fetchWorkTotal），由 lib/app/peerSeating.ts 排队。
+ */
+export async function fetchCompanySeats(
+  companyId: number,
+  input: { typeId: number; capacity: number },
+): Promise<CompanyStaff> {
+  const id = Number(companyId);
+  const data = await API.v2(`/company/${id}/employees?striptags=true`);
+  return normalizeSeats(data, { typeId: Number(input.typeId), companyId: id, capacity: Number(input.capacity), ts: Date.now() });
+}
+
+/**
+ * 一名玩家的属性总量（MAN + INT + END 之和；需求 §13.2 的数据来源）。
+ * 依据官方规范快照 docs/torn-openapi.json：`v2 /user/{id}/hof` 为 public 权限，
+ * `hof.working_stats = { value, rank }`，规范只注明 `battle_stats` 对他人为 null。
+ * 三项分项（workstats）只能读自己，所以对他人只有总量。
+ * 单映射，便于单测；字段缺失 / 非数值 → null（算「没数据」）。
+ */
+export function normalizeWorkTotal(raw: TornJson): number | null {
+  const v = raw?.hof?.working_stats?.value;
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) && n >= 0 ? n : null;
+}
+
+/** 拉一名玩家的属性总量（1 次请求）；读不到返回 null，不抛——由编排层计数并决定是否继续 */
+export async function fetchWorkTotal(playerId: number): Promise<number | null> {
+  const id = Number(playerId);
+  if (!Number.isInteger(id) || id <= 0) return null;
+  const data = await API.v2(`/user/${id}/hof`);
+  return normalizeWorkTotal(data);
 }

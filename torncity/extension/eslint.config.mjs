@@ -11,21 +11,37 @@ import pluginVue from 'eslint-plugin-vue';
 import tseslint from 'typescript-eslint';
 
 // 纯函数层（Node 可单测，禁一切环境副作用）。message 里带出处，报错即文档。
+// 名单与代码的对账在 tests/pure-layer.test.ts：文件头自称「纯函数」却不在这里，测试会红（2026-12-05 审核时漂了近 30 个）。
 const PURE_LAYER_FILES = [
-  'lib/employees/{effectiveness,allocation,snapshot,rows,csv}.ts',
+  'lib/employees/{effectiveness,allocation,snapshot,rows,csv,benchmark,peerSeating,companyMetrics}.ts',
+  'lib/employees/company/{registry,generic}.ts',
   'lib/finance/{model,dashboard}.ts',
-  'lib/faction-war/rows.ts',
+  'lib/faction-war/{rows,region,types}.ts', // rows：过滤 / 排序 / CSV；region：地区解析（docs/帮派战目标看板/技术文档.md §8.7）
+  'lib/travel/{model,planner}.ts',         // 飞花（docs/飞花/需求文档.md）：利润/补货/落地插值；行程规划器（纯函数，Node 可单测）
   'lib/industry/{types,model}.ts',
+  'lib/training/{formula,model,viewModel}.ts',
+  'lib/economy/{parse,aggregate,coverage,manual,flows,logText,amount,classify,recurring,accounts}.ts',
+  'lib/headhunt/filters.ts',               // 挖人域 · 条件层（纯函数，零 I/O）
+  'lib/watch/{parse,diff,budget,format}.ts',
+  'lib/core/backup/{registry,davError}.ts', // 备份域注册表（纯函数）与 WebDAV 错误分类
   'lib/ui/tableShell.ts',
+  'lib/ui/pwaInstall.ts',                 // PWA 安装提示的状态判定与文案（docs/common/PWA-技术文档.md §4.6）
+  'lib/core/configSync/model.ts',         // 配置同步内核：包格式 / 编解码 / 导入计划（docs/common/配置同步-需求文档.md）
   'lib/catalog/{types,build,store}.ts',
   'lib/utils/date.ts',
   'lib/utils/format.ts',
   'lib/utils/async.ts',
 ];
 
-// 业务域（DDD 限界上下文）：域之间互不 import，跨域数据一律经 lib/app（应用层）编排，
+// 业务域（DDD 限界上下域）：域之间互不 import，跨域数据一律经 lib/app（应用层）编排，
 // 域外只能从 lib/<domain>（已发布的 index.ts）取接口。规则落地「域可独立维护」这条架构承诺。
-const DOMAINS = ['employees', 'finance', 'training', 'faction-war', 'industry'];
+// DOMAINS 三条规则全开（域外只走 barrel + 域间隔离 + 公共层禁引）。
+// ISOLATED_DOMAINS 只开后两条：这几个域的 store 与测试长期按深路径取内部函数、barrel 只导出了一部分，
+// 强推「只走 barrel」得为测试大量补导出，收益低；真正要防的是「域互相 import」与「公共层反向依赖域」。
+// torn-site 按技术设计文档 §14.2.1 是例外（内容脚本侧 + 扩展页侧，依赖 #imports），不参与域隔离。
+const DOMAINS = ['employees', 'finance', 'training', 'faction-war', 'industry', 'travel'];
+const ISOLATED_DOMAINS = ['economy', 'watch', 'headhunt'];
+const ALL_DOMAINS = [...DOMAINS, ...ISOLATED_DOMAINS];
 
 // no-restricted-imports 的 patterns 匹配的是「导入字符串原文」（相对路径），
 // 所以按调用方到 lib 的层数枚举前缀：views/tests 走 ../lib/x，lib 内部走 ../x 或 ../../x。
@@ -127,11 +143,11 @@ export default tseslint.config(
   // ── 分层边界 B：域之间隔离 —— 域不得 import 其他域、应用层、store ──
   // 需要另一个域的数据时在 lib/app/ 写一个用例（应用服务 + 防腐层），两个域都只依赖公共层。
   {
-    files: DOMAINS.map((d) => `lib/${d}/**/*.ts`),
+    files: ALL_DOMAINS.map((d) => `lib/${d}/**/*.ts`),
     rules: {
       'no-restricted-imports': ['error', {
         patterns: [
-          ...DOMAINS.flatMap((d) => anyForm(d).map((g) => ({
+          ...ALL_DOMAINS.flatMap((d) => anyForm(d).map((g) => ({
             group: [g],
             message: '域之间禁止互相 import（DDD 限界上下文隔离）：跨域编排放 lib/app/，共享原语放 lib/core|utils|ui',
           }))),
@@ -148,7 +164,7 @@ export default tseslint.config(
     rules: {
       'no-restricted-imports': ['error', {
         patterns: [
-          ...DOMAINS.flatMap((d) => anyForm(d).map((g) => ({
+          ...ALL_DOMAINS.flatMap((d) => anyForm(d).map((g) => ({
             group: [g],
             message: '公共层/通用组件禁引业务域：业务表格与列定义放 views/<域>/，跨域数据经 lib/app',
           }))),
@@ -194,7 +210,7 @@ export default tseslint.config(
   {
     // fetch 客户端白名单（重新声明禁令清单，仅去掉 fetch）
     // catalog/loader.ts 与 economy/logCatalogLoader.ts：读扩展包内 public/data/*.json（本地资源，非网络请求面，无外部 host）
-    files: ['lib/core/api.ts', 'lib/faction-war/ffscouter.ts', 'lib/catalog/loader.ts', 'lib/industry/catalog.ts', 'lib/economy/logCatalogLoader.ts'],
+    files: ['lib/core/api.ts', 'lib/faction-war/ffscouter.ts', 'lib/travel/api.ts', 'lib/catalog/loader.ts', 'lib/industry/catalog.ts', 'lib/economy/logCatalogLoader.ts'],
     rules: {
       'no-restricted-globals': ['error',
         { name: 'chrome', message: GLOBAL_BANS.chrome },
@@ -204,7 +220,7 @@ export default tseslint.config(
   },
 
   // ── 内容脚本 DOM 层（torn-site 的 dom/openDm）：只读 DOM + 点一次已有元素，
-  //    禁扩展 API 与网络（合规红线：Torn《SCRIPTING ABUSE》，见 docs/代码审核-2026-12-03.md C1） ──
+    //    禁扩展 API 与网络（合规红线：Torn《SCRIPTING ABUSE》，背景见技术设计文档 §14.5「v0.6.31 合规收窄」） ──
   {
     files: ['lib/torn-site/dom.ts', 'lib/torn-site/openDm.ts'],
     rules: {

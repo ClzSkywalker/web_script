@@ -38,6 +38,19 @@
 3. AI 分析出接口、数据结构、选择器后再写正式脚本；信息不足则继续调研，不凭空臆测
 4. 探针只读旁路（风险等同查看 DevTools）；调研结论编写的业务脚本仍需按「工作流程」单独红线评估
 
+## 界面实机核对工具（Torn 扩展：AI 核对「成品页面到底渲染成什么样」）
+
+Torn 工作台扩展有一个配套的实机核对工具：`torncity/extension/scripts/ui-check.mjs`。单测只管纯函数；
+涉及页面渲染的改动（模板、样式、路由跳转、过滤联动、空态 / 边界数据、用户截图里的显示问题）不要只凭读代码下结论，
+用它在真实构建产物上核对。使用说明与已验证示例见 **[torncity/extension/docs/common/界面实机核对工具.md](torncity/extension/docs/common/界面实机核对工具.md)**，要点：
+
+1. 在隔离的无头 Chrome 里种数据、伪造接口响应、驱动页面，读 DOM / 截图 / 收集报错；不碰用户真实的浏览器数据
+2. 请求闸保证不向 Torn 发任何请求；**种进去的 key 一律是假的**，不要往 seed / mock 里写真 key，也不要为了放开请求去改工具
+   （seed 有一道机器检查：形态像真值的直接拒绝写入，规则见使用说明 §6.1）
+3. 两种用法：一步一步调（`launch` 常驻 + 逐条命令，适合调陌生页面），或场景文件（数据 + 接口 + 步骤 + 预期，`run` 一条命令跑完）
+4. 先 `npm run build`——它测的是构建结果，不是源码
+5. seed / mock / 场景文件属于临时产物，按下一节放会话目录；要长期留存的是结论（写进对应模块的技术文档），不是文件
+
 ## 临时产物目录（tmp/）（强制，所有 AI 工具必须遵守）
 
 不是交付物的中间产物（日志、抓包、截图/录屏、一次性分析脚本、中间数据、试探性构建产物、草案）只允许写在 `tmp/<YYYY-MM-DD>-<slug>/` 里，仓库其他位置一律不留。临时物混进项目会产生无关 diff、污染 grep/搜索、被误提交，也会误导下一次会话以为那是正式代码。
@@ -120,8 +133,11 @@ exceptions: []        # 不在 tmp 下的临时物，逐条写理由
 每轮结束前跑一次，输出必须为空，有输出说明有临时物漏到 `tmp/` 外面，先搬进去再收尾：
 
 ```bash
-git ls-files --others --exclude-standard | grep -Ei '\.(log|tmp|bak|csv|json|png|jpe?g|webm|mp4)$'
-git status --short | grep -E '(^|/)nul$'
+git ls-files --others --exclude-standard | grep -Ei '\.(log|tmp|bak|csv|json|png|jpe?g|webm|mp4)$|(^|/)tmp-'
+git status --short | grep -E '(^|[/ ])nul$'
 ```
+
+第一行连 `tmp-*` 命名的文件一起查（`.txt` 不在扩展名名单里，靠名字拦）；第二行要认空格——`git status --short`
+的输出是 `?? nul`，只写 `(^|/)nul$` 会漏掉根目录这一种。
 
 `tmp/` 已在 `.gitignore` 里，规则守住时 `git status` 根本看不到它——这也是这条规则唯一的成功判据。一件事做完在 `.session` 里改 `status: closed` 并补一行结论；`closed` 目录保留 7 天后可清理，但 AI 不自动删：先确认无引用（`grep -rn '<slug>' --include='*.md' --include='*.ts' --include='*.js' .`）且用户明确同意。

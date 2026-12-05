@@ -44,6 +44,19 @@ export async function fetchCompanyData(): Promise<CompanyData> {
   };
 }
 
+/**
+ * 我司的公司 id：v1 company 资料里可能是 id / ID / company_id（不同版本字段名不同），三个都认；都没有 → null。
+ * 「我司不进自己的基准」（需求 §13.3）靠它；读不到时 excludeId 为空，我司会混进基准队列。
+ */
+export function companyIdOf(profile: Record<string, unknown> | null | undefined): number | null {
+  if (!profile) return null;
+  for (const k of ['id', 'ID', 'company_id']) {
+    const n = Number(profile[k]);
+    if (Number.isInteger(n) && n > 0) return n;
+  }
+  return null;
+}
+
 export function normalizeEmployees(raw: unknown): RawEmployee[] {
   if (!raw) return [];
   // v1 对象形态（id 在外层 key）为主；数组形态要求元素自带 id/player_id。
@@ -88,16 +101,45 @@ export async function loadStaffing(pos: PosBundle | null, capacity: number | nul
   return { ...resolveStaffing(adapter, custom, capacity), key };
 }
 
-/** 每日快照（供 M3 昨日对比） */
+/**
+ * snapshots 表的一行：每个公司日一条（键 = 公司日，Torn 时间 18:00 结算划分）。
+ * employees / ts = 该公司日最后一次加载（= 下次结算前能拿到的最新状态，对比卡当作「结算前」）；
+ * settled = 本公司日结算后首次加载的冻结快照（对比卡当作「结算后」）。
+ */
+export interface SnapshotRecord {
+  date: string;
+  ts: number;
+  profile: Record<string, any>;
+  detailed: Record<string, any>;
+  employees: RawEmployee[];
+  settled: { ts: number; employees: RawEmployee[] };
+}
+
+/**
+ * 快照行合并（纯函数，Node 可测）：每次加载都刷新「最后一次」，但 settled 只在公司日第一次出现时写入。
+ * 旧行没有 settled 时以旧行自身为准 —— 它比这次加载更早、更贴近结算，升级当天的「结算后」不会错记成升级之后的状态。
+ */
+export function mergeSnapshotRow(
+  prev: Partial<SnapshotRecord> | null | undefined,
+  next: Omit<SnapshotRecord, 'settled'>,
+): SnapshotRecord {
+  return {
+    ...next,
+    settled: prev?.settled ?? { ts: prev?.ts ?? next.ts, employees: prev?.employees ?? next.employees },
+  };
+}
+
+/** 每日快照（供结算前后对比）：公司日按数据抓取时刻归属，而不是落盘时刻 */
 export async function saveSnapshot(data: CompanyData): Promise<void> {
   try {
-    await DB.put('snapshots', {
-      date: todayKey(),
-      ts: Date.now(),
-      profile: data.profile,
-      detailed: data.detailed,
-      employees: data.employees,
-    });
+    // 页面常驻时 24h 内存缓存可能跨过一次结算：按落盘时刻归属会把结算前的旧数据记到新公司日名下，
+    // 结算效果就要晚一天才出现在对比里。抓取时刻才是这份数据真实所属的公司日。
+    const at = Number(data.fetchedAt) || Date.now();
+    const date = todayKey(new Date(at));
+    const prev = await DB.get<Partial<SnapshotRecord>>('snapshots', date);
+    await DB.put('snapshots', mergeSnapshotRow(prev, {
+      date, ts: at, profile: data.profile, detailed: data.detailed, employees: data.employees,
+    }));
   } catch (e) { log.warn('快照保存失败', e); }
 }
 

@@ -19,10 +19,12 @@
     </div>
     <div class="top-right">
       <button class="btn" title="强制刷新数据" :disabled="refreshing" @click="onRefresh">⟳ 刷新</button>
-      <button class="btn" title="在新标签页打开" @click="openFull">⛶ 全屏</button>
+      <button v-if="!IS_PWA" class="btn" title="在新标签页打开" @click="openFull">⛶ 全屏</button>
       <button class="btn" title="设置" @click="router.push('/settings')">⚙</button>
     </div>
   </header>
+
+  <PwaInstallBanner v-if="IS_PWA" />
 
   <div class="layout">
     <nav class="sidebar">
@@ -49,6 +51,7 @@
 <script setup lang="ts">
 // AppShell：顶栏 + 侧栏 + 路由出口。替代旧 index.html + app.js + ui/router.js。
 // 模式类与旧版一致：?mode=full → body.is-full；扩展弹窗环境 → html.is-popup（780×600 钳制）；本地预览两者皆非。
+// PWA 构建（wxt build --mode pwa，docs/common/PWA-技术文档.md）没有弹窗形态，恒为全屏。
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { browser } from '#imports';
@@ -63,11 +66,13 @@ import { useEconomyStore } from '../../lib/stores/economy';
 import { useIndustryStore } from '../../lib/stores/industry';
 import { useBackupStore } from '../../lib/stores/backup';
 import { API } from '../../lib/core/api';
+import { adoptCredentials, mirrorCredentials } from '../../lib/app/credentialsBackup';
 import { NAV_GROUPS, NAV_SETTINGS } from '../../lib/ui/nav';
 import { getSetting } from '../../lib/core/db';
 import { useWatchStore } from '../../lib/stores/watch';
 import ToastHost from '../../components/ToastHost.vue';
 import NavIcon from '../../components/NavIcon.vue';
+import PwaInstallBanner from '../../components/PwaInstallBanner.vue';
 
 const app = useAppStore();
 /** 侧栏「监视」徽标：轮询那一拍会把命中数写进 settings.watch.stats，这里只读，10s 对一次 */
@@ -104,16 +109,23 @@ const refreshing = computed(() =>
   || (route.name === 'economy' && economy.loading)
   || ((route.name === 'industry' || route.name === 'industryDetail') && industry.loading));
 
+/** PWA 构建标识：扩展构建里是编译期常量 false，整段分支被裁掉，不产生代码 */
+const IS_PWA = import.meta.env.MODE === 'pwa';
+
 let usageTimer: ReturnType<typeof setInterval> | undefined;
 
 onMounted(async () => {
-  // 模式类（与 public/popup-boot.js 同源）：无 mode=full 即弹窗模式
-  const isFull = new URLSearchParams(location.search).get('mode') === 'full';
+  // 模式类（与 public/popup-boot.js 同源）：无 mode=full 即弹窗模式；PWA 构建恒为全屏
+  const isFull = IS_PWA || new URLSearchParams(location.search).get('mode') === 'full';
   if (isFull) document.body.classList.add('is-full');
   // 与 public/popup-boot.js 同一判定：无 mode=full 即弹窗（boot 脚本已在首帧前加过 class，此处幂等兜底）
   if (!isFull) document.documentElement.classList.add('is-popup');
 
   app.hookRateLimit();                 // 全局限速横幅（各页共用，不再只挂员工页）
+
+  // 凭据随备份走：先从备份补本机缺的，再把当前值镜像回去（用户 2026-12-04 定）
+  await adoptCredentials();
+  void mirrorCredentials();
 
   // key 检查：无 key 强制去设置页（与旧 app.js 一致）
   const hasKey = !!(await API.getKey());

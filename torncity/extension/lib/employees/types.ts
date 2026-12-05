@@ -69,7 +69,7 @@ export interface EmpRow {
   inactivity: number;
   total: number;
   days: number;
-  /** 安定期（入职 < 3 天）：不能训练、重排锁定 */
+  /** Recruit 期（入职 < 72h）：不能训练、不能用特效；调岗照常参与 */
   recruit: boolean;
   wage: number;
   /** 效能/百万日薪 */
@@ -106,4 +106,21 @@ export type EmpColumn = TableCol & {
   render: (row: EmpRow, ctx: CellCtx) => string;
 };
 
-export type YesterdayDiff = EmployeeDiff & { date: string };
+/**
+ * 结算前后对比卡的数据（原「昨日对比」）：diff 本体 = 结算前 → 结算后；
+ * 结算前 = 上个公司日最后一次加载，结算后 = 本公司日首次加载（冻结）。时刻均为 ms。
+ */
+export type YesterdayDiff = EmployeeDiff & {
+  /** 结算前快照所属公司日 */
+  date: string;
+  /** 结算前快照时刻（旧快照缺 ts 时 = 该公司日收尾结算时刻） */
+  beforeTs: number | null;
+  /** 结算后快照时刻（无冻结快照时 = 当前数据抓取时刻） */
+  afterTs: number | null;
+  /** 结算前 → 结算后 跨过的结算次数（1 = 正好一个公司日） */
+  settleCount: number;
+  /** 其中最近一次结算的时刻 */
+  settledAt: number | null;
+  /** 结算后 → 现在；无可见变化时为 null */
+  live: EmployeeDiff | null;
+};

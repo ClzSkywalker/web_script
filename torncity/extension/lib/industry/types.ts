@@ -201,6 +201,20 @@ export interface IndustryListRow {
   week: IndustryWeekRow | null;
 }
 
+/**
+ * 一个座位的排班明细（需求 §13.4）：「同行排班调研」写入；岗位构成调研重拉名单时保留同一个人的总量。
+ * 他司员工的 id / 属性只存本机这一张表（不进备份、不导出），界面只出聚合表 + 样本公司清单。
+ */
+export interface StaffSeat {
+  /** 员工 id */
+  id: number;
+  position: string;
+  /** 属性总量（MAN + INT + END，来自 /user/{id}/hof）；null = 还没取到。三项分项对他人不可读 */
+  total: number | null;
+  /** 属性的抓取时间（ms）；按「公司 + 员工」缓存 7 天（CONFIG.TTL_STAFF_MS） */
+  at: number;
+}
+
 /** 单公司岗位构成（需求 §12.4：/v2/company/{id}/employees 聚合，1 家 1 次请求） */
 export interface CompanyStaff {
   /** `${typeId}:${companyId}` */
@@ -214,4 +228,6 @@ export interface CompanyStaff {
   hired: number;
   /** 岗位名 → 在职人数 */
   positions: Record<string, number>;
+  /** 逐人排班明细（可选；岗位构成统计不依赖它，旧样本没有这个字段） */
+  seats?: StaffSeat[];
 }

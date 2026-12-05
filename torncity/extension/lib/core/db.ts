@@ -242,5 +242,17 @@ export async function getSetting<T = unknown>(key: string, dflt: T | null = null
   return row ? row.value : dflt;
 }
 export async function setSetting(key: string, value: unknown): Promise<IDBValidKey> {
-  return DB.put('settings', { key, value });
+  // 统一净化：Vue 的 reactive 代理 / 函数 / undefined 都不是 structured-clone 能吃的值，
+  // 直接在写库前 JSON 往返一次（DataCloneError 的根因就是代理，且调用方很难都记得先转普通对象）
+  return DB.put('settings', { key, value: cloneable(value) });
+}
+
+/** 转成 structured-clone 安全的值；JSON 往返失败时退回 null（宁可丢一次值，也不要整次保存炸掉） */
+export function cloneable<T>(value: T): unknown {
+  if (value === undefined) return null;
+  try {
+    return value === null ? null : JSON.parse(JSON.stringify(value));
+  } catch {
+    return null;
+  }
 }

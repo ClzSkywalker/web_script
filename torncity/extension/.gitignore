@@ -2,3 +2,5 @@ node_modules/
 .output/
 .wxt/
 *.zip
+# PWA 局域网伺服用的证书与私钥（scripts/gen-cert.ps1 生成，本机文件，不入库）
+.certs/

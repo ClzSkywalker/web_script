@@ -45,6 +45,14 @@ describe('tableShell · 定宽契约', () => {
     expect(s.ths).toContain('class="th-q" title="官方启动成本"');
   });
 
+  it('表头与列内容同侧对齐：num 列的 th 也带 num（CSS 据此右对齐表头，别的列不带）', () => {
+    const s = tableShell(COLS);
+    expect(s.ths).toContain('<th class="g-basic num" ');
+    expect(s.ths).toContain('<th class="g-eff num" ');
+    expect(s.ths).toContain('<th class="g-basic sticky-col" ');
+    expect(s.ths).not.toContain('sticky-col num');
+  });
+
   it('tips 走 HTML 转义（释义里出现尖括号不会破坏表头）', () => {
     const s = tableShell(COLS, { tips: { name: 'a<b>&"c' } });
     expect(s.ths).toContain('a&lt;b&gt;&amp;&quot;c');

@@ -1,6 +1,7 @@
 // 过滤 / 排序 / CSV（纯函数，Node 可测）
 // 排序默认序 = 出院时间升序（在院在前按出院时间、不在院在后）；无数据行在 bs/ff 排序时恒排最后。
 import { LOCATION_LABEL, type FactionMemberRow, type SortDir, type SortKey, type TargetsFilters } from './types';
+import { REGIONS, regionOfRow, type Region } from './region';
 
 const ONLINE_ORDER = ['Online', 'Idle', 'Offline'];
 
@@ -16,6 +17,9 @@ export function hospRemainingSec(r: FactionMemberRow, nowMs = Date.now()): numbe
  *   阅兵前全员都标记 noData，此时不做未收录隐藏，避免表格全空
  * - 住院剩余过滤（hospMin/hospMax 任一端非 null 启用）语义与冰蛙宝鉴一致：仅显示「住院中」
  *   且剩余分钟落在区间内的成员（含两端；只填一端 = 单边阈值）
+ * - 地区过滤（region 非 null 启用）：成员「人在 / 正飞往 / 住院」的目的地 = 所选地区，
+ *   即「开曼群岛」= 已在开曼 + 正飞往开曼 + 在开曼医院住院；与「位置」叠加
+ *   （再勾「飞行中」= 只看飞往该地区的）。海外但状态文本认不出国名的成员不命中任何地区
  */
 export function filterMembers(rows: FactionMemberRow[], f: TargetsFilters, nowMs = Date.now(), scanned = true): FactionMemberRow[] {
   const q = f.q.trim().toLowerCase();
@@ -24,6 +28,7 @@ export function filterMembers(rows: FactionMemberRow[], f: TargetsFilters, nowMs
     if (q && !r.name.toLowerCase().includes(q) && !String(r.xid).includes(q)) return false;
     if (f.online.length && !f.online.some((v) => v === r.online)) return false;
     if (f.locations.length && !f.locations.includes(r.location)) return false;
+    if (f.region && regionOfRow(r) !== f.region) return false;
     if (f.revivableOnly && !r.revivable) return false;
     if (f.levelMin != null && r.level < f.levelMin) return false;
     if (f.levelMax != null && r.level > f.levelMax) return false;
@@ -40,6 +45,79 @@ export function filterMembers(rows: FactionMemberRow[], f: TargetsFilters, nowMs
     }
     return true;
   });
+}
+
+// ── 地区分组 / 分布统计（统计条与分组标题行共用同一份汇总）──
+
+/** 单个地区的汇总 */
+export interface RegionSummary {
+  count: number;      // 成员数：人在 / 正飞往 / 住院 该地区都算同一地区
+  flying: number;     // 在飞（正飞往该地区，落地后才可攻击）
+  hospital: number;   // 住院中（在该地区医院且剩余时间 > 0）
+  active: number;     // 在线 + 闲置
+  ff2: number;        // FF ≥ 2（非弱目标）
+  ffData: number;     // 有 ffscouter 数据的人数（ff2 的分母）
+}
+
+/** 地区分组：汇总 + 该组成员 */
+export interface RegionGroup extends RegionSummary {
+  region: Region | null;          // null = 海外但认不出国家
+  rows: FactionMemberRow[];
+}
+
+function summarize(rows: FactionMemberRow[], nowMs: number): RegionSummary {
+  const s = { count: rows.length, flying: 0, hospital: 0, active: 0, ff2: 0, ffData: 0 };
+  for (const r of rows) {
+    if (r.state === 'Traveling') s.flying++;
+    const rem = hospRemainingSec(r, nowMs);
+    if (rem != null && rem > 0) s.hospital++;
+    if (r.online === 'Online' || r.online === 'Idle') s.active++;
+    if (r.ff != null) {
+      s.ffData++;
+      if (r.ff >= 2) s.ff2++;
+    }
+  }
+  return s;
+}
+
+/**
+ * 按地区分组：顺序同 REGIONS，认不出国家的排最后；只返回有成员的地区。
+ * 组内保持传入顺序（= 当前排序）——排序照常生效，分组只负责「谁和谁挨在一起」。
+ */
+export function regionGroups(rows: FactionMemberRow[], nowMs = Date.now()): RegionGroup[] {
+  const by = new Map<Region | null, FactionMemberRow[]>();
+  for (const r of rows) {
+    const rg = regionOfRow(r);
+    const arr = by.get(rg);
+    if (arr) arr.push(r); else by.set(rg, [r]);
+  }
+  const out: RegionGroup[] = [];
+  for (const rg of [...REGIONS, null] as Array<Region | null>) {
+    const g = by.get(rg);
+    if (g) out.push({ region: rg, rows: g, ...summarize(g, nowMs) });
+  }
+  return out;
+}
+
+/**
+ * 地区分布（统计条用）：12 个目的地全列出（没人的记 0）——位置固定，不随人数变化跳动；
+ * 认不出国家的有人才列在最后。
+ */
+export function regionDistribution(rows: FactionMemberRow[], nowMs = Date.now()): Array<{ region: Region | null; summary: RegionSummary }> {
+  const by = new Map(regionGroups(rows, nowMs).map((g) => [g.region, g] as const));
+  const one = (region: Region | null): { region: Region | null; summary: RegionSummary } => {
+    const g = by.get(region);
+    const zero: RegionSummary = { count: 0, flying: 0, hospital: 0, active: 0, ff2: 0, ffData: 0 };
+    return { region, summary: g ? { count: g.count, flying: g.flying, hospital: g.hospital, active: g.active, ff2: g.ff2, ffData: g.ffData } : zero };
+  };
+  const out = REGIONS.map(one);
+  if (by.has(null)) out.push(one(null));
+  return out;
+}
+
+/** 汇总文案（统计条悬停 / 分组标题行共用） */
+export function regionSummaryText(s: RegionSummary): string {
+  return `在飞 ${s.flying} · 住院 ${s.hospital} · 在线/闲置 ${s.active} · FF≥2 ${s.ff2} 人 / ${s.ffData} 人有数据`;
 }
 
 function sortVal(r: FactionMemberRow, key: SortKey): number | null {

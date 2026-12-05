@@ -9,7 +9,7 @@ import { join, dirname } from 'node:path';
 import { describe, it, expect } from 'vitest';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const ALLOWED_HOSTS = new Set(['api.torn.com', 'ffscouter.com']);
+const ALLOWED_HOSTS = new Set(['api.torn.com', 'ffscouter.com', 'torn-oracle.duckdns.org']);
 // www.torn.com 前缀整体放行：展示链接（profiles/attack，用户手点非请求）+ tabs.query 匹配模式
 // （https://www.torn.com/*，chatClient 定位 torn.com 标签页）——均为游戏站自身，非第三方
 const ALLOWED_LINKS = /^https:\/\/(www\.torn\.com\/|factiontags\.torn\.com\/)/;
@@ -54,6 +54,7 @@ describe('合规：请求面收口', () => {
     const allowed = new Set([
       join(ROOT, 'lib/core/api.ts'),              // 官方 API 客户端
       join(ROOT, 'lib/faction-war/ffscouter.ts'), // 用户决策的第三方数据源
+      join(ROOT, 'lib/travel/api.ts'),            // 同上：飞花（Torn Oracle 只读接口，用户提供的 token）
       join(ROOT, 'lib/catalog/loader.ts'),        // 扩展包内静态 JSON（本地资源，不是网络面）
       join(ROOT, 'lib/industry/catalog.ts'),      // 同上
       join(ROOT, 'lib/economy/logCatalogLoader.ts'), // 日志索引表（扩展包内静态 JSON）
@@ -81,6 +82,6 @@ describe('合规：manifest 权限面', () => {
     };
     expect(grab('permissions')).toEqual(['storage', 'alarms', 'downloads', 'notifications']);
     expect(grab('host_permissions')).toEqual(['https://api.torn.com/*', 'https://www.torn.com/*']);
-    expect(grab('optional_host_permissions')).toEqual(['https://ffscouter.com/*', 'https://*/*', 'http://*/*']);
+    expect(grab('optional_host_permissions')).toEqual(['https://ffscouter.com/*', 'https://torn-oracle.duckdns.org/*', 'https://*/*', 'http://*/*']);
   });
 });

@@ -1,0 +1,8 @@
+# 行尾约定（2026-12-05，代码审核）
+# 仓库内文本文件一律存 LF；检出时怎么转换由各机自己的 core.autocrlf / core.eol 决定
+#（Windows 上保持原样：autocrlf=true 时工作区仍是 CRLF）。此前只靠 core.autocrlf=true 这个本机配置，
+# 换一台没配它的机器提交就会混进 CRLF，产生整文件 diff。
+* text=auto
+
+# PowerShell 脚本保持 CRLF（Windows PowerShell 5.1 是它们的主要运行环境）
+*.ps1 text eol=crlf

@@ -1,8 +1,9 @@
 // 帮派战目标看板 · 纯函数单测（node 环境，无 mock；风格对齐 tests/finance.test.ts）
 // 覆盖：ffscouter 契约解析（URL/分批/响应/错误体）、v2 成员归一化（位置/住院推导）、
-//       合并策略、过滤器各条件（含冰蛙语义的住院剩余过滤）、三态排序（空值靠后）、CSV
+//       地区解析、地区分组 / 分布统计、合并策略、过滤器各条件（含冰蛙语义的住院剩余过滤、地区过滤）、三态排序（空值靠后）、CSV
+// 状态文本夹具一律用官方原文（样例来源见 docs/帮派战目标看板/技术文档.md §8.7），不再手写臆测句式。
 import { describe, it, expect } from 'vitest';
-import { buildStatsUrl, chunkIds, parseStatsResponse, parseCheckKey, toMs, normalizeMember, normalizeMembers, parseBasic, mergeStats, statsFromSnapshot, filterMembers, sortMembers, defaultOrder, hospRemainingSec, buildCsvRows, DEFAULT_FILTERS, type FactionMemberRow, type FactionSnapshot, type TargetsFilters } from '../lib/faction-war';import { must } from './must';
+import { buildStatsUrl, chunkIds, parseStatsResponse, parseCheckKey, toMs, normalizeMember, normalizeMembers, parseBasic, mergeStats, statsFromSnapshot, filterMembers, sortMembers, defaultOrder, hospRemainingSec, buildCsvRows, regionOf, regionOfRow, regionName, regionGroups, regionDistribution, regionSummaryText, statusText, REGIONS, DEFAULT_FILTERS, COLS, type FactionMemberRow, type FactionSnapshot, type TargetsFilters } from '../lib/faction-war';import { must } from './must';
 
 
 const NOW_MS = 1_700_000_100_000;                    // 固定"当前时刻"（ms）
@@ -125,7 +126,7 @@ describe('members: normalizeMember', () => {
     expect(r.location).toBe('town');                      // 城内医院
   });
 
-  it('海外住院：Abroad + details 含 hospital → 标记海外但在院（出院时间仍可排序）', () => {
+  it('海外住院（Abroad 态兜底）：Abroad + details 含 hospital → 标记海外但在院（出院时间仍可排序）', () => {
     const until = NOW_S + 3600;
     const r = normalizeMember(rawMember({
       status: { description: 'In hospital', details: 'In hospital in Dubai for another 1h', state: 'Abroad', until },
@@ -135,12 +136,65 @@ describe('members: normalizeMember', () => {
     expect(r.location).toBe('abroad');
   });
 
-  it('飞行中：Traveling → 位置 flying（不并进海外）；可复活/早期出院布尔透传', () => {
+  it('海外住院（官方写法）：state=Hospital +「In a/an <国名形容词> hospital」→ 海外，地区 = 所在国（11 国逐一）', () => {
+    const cases: Array<[string, string]> = [
+      ['In a Mexican hospital for 11 mins', 'Mexico'],
+      ['In a Caymanian hospital for 2 hrs 5 mins', 'Cayman Islands'],
+      ['In a Hawaiian hospital for 30 mins', 'Hawaii'],
+      ['In a Japanese hospital for 1 hrs 10 mins', 'Japan'],
+      ['In a Chinese hospital for 45 mins', 'China'],
+      ['In an Argentinian hospital for 3 hrs 4 mins', 'Argentina'],
+      ['In a Swiss hospital for 12 mins', 'Switzerland'],
+      ['In a Canadian hospital for 50 secs', 'Canada'],
+      ['In a British hospital for 25 mins', 'United Kingdom'],
+      ['In an Emirati hospital for 4 hrs 34 mins', 'UAE'],
+      ['In a South African hospital for 2 mins', 'South Africa'],
+    ];
+    for (const [description, region] of cases) {
+      const until = NOW_S + 660;
+      const r = normalizeMember(rawMember({ status: { description, details: 'Hospitalized by PlayerB', state: 'Hospital', until } }));
+      expect(r.hospital, description).toBe(true);
+      expect(r.hospitalUntil, description).toBe(until);            // 出院时间照常可用于排序 / 住院剩余过滤
+      expect(r.location, description).toBe('abroad');
+      expect(regionOfRow(r), description).toBe(region);
+    }
+  });
+
+  it('城内住院（官方写法）：「In hospital for …」→ 城内、地区 Torn；details 里的肇事者 / 原因不带国名句式不误判', () => {
+    const of = (description: string, details: string) => {
+      const r = normalizeMember(rawMember({ status: { description, details, state: 'Hospital', until: NOW_S + 60 } }));
+      return [r.location, regionOfRow(r)];
+    };
+    expect(of('In hospital for 16 mins', 'Lost to SoulHunter8')).toEqual(['town', 'Torn']);
+    expect(of('In hospital for 2 hrs 17 mins', 'Hospitalized by someone')).toEqual(['town', 'Torn']);
+    expect(of('In hospital for 7 mins', 'Attacked by Mexico')).toEqual(['town', 'Torn']);             // 肇事者名带国名
+    expect(of('In hospital for 5 hrs 19 mins', 'Hospitalized by Mexican')).toEqual(['town', 'Torn']);  // 带国名形容词
+    expect(of('In hospital for 1 hrs', 'Overdosed on Xanax')).toEqual(['town', 'Torn']);
+  });
+
+  it('海外住院但认不出国家：in a <未收录形容词> hospital / 只写 abroad → 位置海外、地区未知（不误归城内）', () => {
+    const of = (description: string, details: string) => {
+      const r = normalizeMember(rawMember({ status: { description, details, state: 'Hospital', until: NOW_S + 60 } }));
+      return [r.location, regionOfRow(r)];
+    };
+    expect(of('In a Atlantean hospital for 5 mins', '')).toEqual(['abroad', null]);
+    expect(of('Hospitalized abroad by PlayerA', '')).toEqual(['abroad', null]);
+  });
+
+  it('海外住院的防御性句式（官方目前不这么写）：in (the) <国名> / <国名> hospital 仍判海外', () => {
+    const locOf = (description: string, details: string) =>
+      normalizeMember(rawMember({ status: { description, details, state: 'Hospital', until: NOW_S + 60 } })).location;
+    expect(locOf('Abroad', 'In hospital in the UAE for another 1h')).toBe('abroad');
+    expect(locOf('Hospital in Japan', 'Hospital for another 5m')).toBe('abroad');
+  });
+
+  it('飞行中（官方写法）：Traveling → 位置 flying（不并进海外），地区 = 目的地；可复活/早期出院布尔透传', () => {
     const r = normalizeMember(rawMember({
-      status: { description: 'Traveling', details: 'Traveling to Mexico', state: 'Traveling', until: 0 },
+      status: { description: 'Traveling from Torn to Mexico', details: '', state: 'Traveling', until: 0 },
       is_revivable: true, has_early_discharge: true,
     }));
     expect(r.location).toBe('flying');
+    expect(regionOfRow(r)).toBe('Mexico');
     expect(r.hospital).toBe(false);
     expect(r.revivable).toBe(true);
     expect(r.earlyDischarge).toBe(true);
@@ -156,6 +210,127 @@ describe('members: normalizeMember', () => {
     const b = parseBasic({ name: 'Foo Bar', tag: 'FB', tag_image: 'abc.png' });
     expect(b).toEqual({ name: 'Foo Bar', tag: 'FB', tagImage: 'https://factiontags.torn.com/abc.png' });
     expect(parseBasic({}).tagImage).toBe('');
+  });
+});
+
+// ── 地区解析（位置徽标与地区过滤共用同一判定）──
+
+describe('region: regionOf', () => {
+  const of = (state: string, desc: string, details: string) => regionOf(state, statusText(desc, details));
+
+  it('在飞（官方写法 Traveling from <出发地> to <目的地>）：目的地是 to 后面的名字，from 后面的出发地不算', () => {
+    expect(of('Traveling', 'Traveling from Mexico to Torn', '')).toBe('Torn');               // 用户实测：飞回城内，不算墨西哥
+    expect(of('Traveling', 'Traveling from China to Torn', '')).toBe('Torn');
+    expect(of('Traveling', 'Traveling from United Kingdom to Torn', '')).toBe('Torn');
+    expect(of('Traveling', 'Traveling from Cayman Islands to Torn', '')).toBe('Torn');
+    expect(of('Traveling', 'Traveling from Torn to Japan', '')).toBe('Japan');
+    expect(of('Traveling', 'Traveling from Torn to Cayman Islands', '')).toBe('Cayman Islands');
+    expect(of('Traveling', 'Traveling from Torn to UAE', '')).toBe('UAE');
+    expect(of('Traveling', 'Traveling from Torn to United Kingdom', '')).toBe('United Kingdom');
+    expect(of('Traveling', 'Traveling from Torn to South Africa', '')).toBe('South Africa');
+    expect(of('Traveling', 'Traveling from mexico to torn', '')).toBe('Torn');              // 大小写不敏感
+  });
+
+  it('在飞的旧写法与认不出目的地的情况：Returning to Torn from X / Traveling to X；只知道出发地 → null', () => {
+    expect(of('Traveling', 'Returning to Torn from Mexico', '')).toBe('Torn');
+    expect(of('Traveling', 'Traveling to Mexico', '')).toBe('Mexico');
+    expect(of('Traveling', 'Returning from Mexico', '')).toBe('Torn');                      // 只写了返航 → 回的是 Torn
+    expect(of('Traveling', 'Traveling from Mexico', '')).toBeNull();                        // 只知道出发地，不猜目的地
+    expect(of('Traveling', 'Traveling', '')).toBeNull();
+  });
+
+  it('已落地（官方写法 In <国名>）：11 国逐一认出；没出现国名 → null', () => {
+    const abroad: Array<[string, string]> = [
+      ['In Mexico', 'Mexico'], ['In Cayman Islands', 'Cayman Islands'], ['In Hawaii', 'Hawaii'], ['In Japan', 'Japan'],
+      ['In China', 'China'], ['In Argentina', 'Argentina'], ['In Switzerland', 'Switzerland'], ['In Canada', 'Canada'],
+      ['In United Kingdom', 'United Kingdom'], ['In UAE', 'UAE'], ['In South Africa', 'South Africa'],
+    ];
+    for (const [desc, region] of abroad) expect(of('Abroad', desc, ''), desc).toBe(region);
+    expect(of('Abroad', 'In the UK', '')).toBe('United Kingdom');
+    expect(of('Abroad', 'Abroad', '')).toBeNull();
+  });
+
+  it('住院（官方写法）：海外医院「In a/an <国名形容词> hospital」→ 所在国；城内「In hospital for …」→ Torn（含 details 带 HTML）', () => {
+    expect(of('Hospital', 'In a Mexican hospital for 11 mins', 'Hospitalized by PlayerA')).toBe('Mexico');
+    expect(of('Hospital', 'In an Emirati hospital for 4 hrs 34 mins', 'Hospitalized by <a href="/profiles.php?XID=2">Mexico</a>')).toBe('UAE');
+    expect(of('Hospital', 'In hospital for 16 mins', 'Lost to <a href="/profiles.php?XID=2">Mexico</a>')).toBe('Torn');
+  });
+
+  it('住院的防御性句式：Hospitalized in Japan → 日本；攻击者名带国名（Hospitalized by Mexico）→ Torn', () => {
+    expect(of('Hospital', 'In hospital for another 1h', 'Hospitalized in Japan by PlayerA')).toBe('Japan');
+    expect(of('Hospital', 'In hospital for another 1h', 'Hospitalized by Mexico')).toBe('Torn');
+    expect(of('Hospital', 'In hospital', 'Hospital for another 2 minutes')).toBe('Torn');
+  });
+
+  it('住院：只写了 abroad、认不出国名 → 地区未知（null），但位置仍归海外', () => {
+    const raw = rawMember({ status: { description: 'Hospitalized abroad by PlayerA', details: '', state: 'Hospital', until: NOW_S + 60 } });
+    expect(regionOfRow(normalizeMember(raw))).toBeNull();
+    expect(normalizeMember(raw).location).toBe('abroad');
+  });
+
+  it('其余状态（Okay / Jail / Fallen…）→ Torn', () => {
+    expect(of('Okay', 'Okay', 'In Torn City')).toBe('Torn');
+    expect(of('Jail', 'In jail', '')).toBe('Torn');
+    expect(of('Fallen', 'Fallen', '')).toBe('Torn');
+  });
+
+  it('regionName：认不出国家也有名字', () => {
+    expect(regionName('Cayman Islands')).toBe('开曼群岛');
+    expect(regionName(null)).toBe('认不出国家');
+  });
+});
+
+// ── 地区分组 / 分布统计（统计条与分组标题行共用同一份汇总）──
+
+describe('rows: regionGroups / regionDistribution / regionSummaryText', () => {
+  const mk = (xid: number, over: Partial<FactionMemberRow>) => makeRow({ xid, noData: false, ...over });
+  const uk = (xid: number, over: Partial<FactionMemberRow> = {}) => mk(xid, { state: 'Abroad', location: 'abroad', statusDesc: 'In United Kingdom', details: '', ...over });
+  const rows = [
+    uk(1, { online: 'Online', ff: 2.5 }),                                                        // 英国 · 已落地
+    uk(2, { state: 'Traveling', location: 'flying', statusDesc: 'Traveling from Torn to United Kingdom', online: 'Idle', ff: 1.2 }), // 英国 · 在飞
+    uk(3, { state: 'Hospital', location: 'abroad', hospital: true, hospitalUntil: NOW_S + 600, statusDesc: 'In a British hospital for 10 mins', details: 'Hospitalized by X', online: 'Offline' }), // 英国 · 海外医院
+    mk(4, { state: 'Okay', online: 'Online', ff: 3 }),                                            // 城内
+    mk(5, { state: 'Traveling', location: 'flying', statusDesc: 'Traveling from Torn to Mexico' }),         // 墨西哥 · 在飞
+    mk(6, { state: 'Abroad', location: 'abroad', statusDesc: 'Abroad', details: '' }),            // 海外但认不出国家
+    mk(7, { state: 'Traveling', location: 'flying', statusDesc: 'Traveling from Mexico to Torn', online: 'Online' }), // 墨西哥飞回城内 → 算 Torn，不算墨西哥
+  ];
+
+  it('regionGroups：顺序同 REGIONS、认不出国家的排最后、空地区不出现；组内保持传入顺序', () => {
+    const gs = regionGroups(rows, NOW_MS);
+    expect(gs.map((g) => g.region)).toEqual(['Torn', 'Mexico', 'United Kingdom', null]);
+    expect(gs[0].rows.map((r) => r.xid)).toEqual([4, 7]);               // 城内 + 飞回城内的
+    expect(gs[1].rows.map((r) => r.xid)).toEqual([5]);
+    expect(gs[2].rows.map((r) => r.xid)).toEqual([1, 2, 3]);            // 传入顺序 = 当前排序
+    expect(regionGroups([], NOW_MS)).toEqual([]);
+  });
+
+  it('汇总：人数 / 在飞 / 住院 / 在线闲置 / FF≥2 与有数据人数（飞往该地、在该地、在当地医院算同一地区）', () => {
+    const g = must(regionGroups(rows, NOW_MS).find((x) => x.region === 'United Kingdom'));
+    expect(g).toMatchObject({ count: 3, flying: 1, hospital: 1, active: 2, ff2: 1, ffData: 2 });
+    expect(must(regionGroups(rows, NOW_MS)[0])).toMatchObject({ count: 2, flying: 1, hospital: 0, active: 2, ff2: 1, ffData: 1 });
+  });
+
+  it('住院汇总：出院时间已过的不再算「住院中」', () => {
+    const late = uk(9, { state: 'Hospital', location: 'abroad', hospital: true, hospitalUntil: NOW_S - 5 });
+    expect(must(regionGroups([late], NOW_MS)[0]).hospital).toBe(0);
+    const soon = uk(8, { state: 'Hospital', location: 'abroad', hospital: true, hospitalUntil: NOW_S + 5 });
+    expect(must(regionGroups([soon], NOW_MS)[0]).hospital).toBe(1);
+  });
+
+  it('regionDistribution：12 个目的地全列出（没人的记 0），认不出国家的有人才列', () => {
+    const d = regionDistribution(rows, NOW_MS);
+    expect(d).toHaveLength(13);
+    expect(d.slice(0, 12).map((x) => x.region)).toEqual([...REGIONS]);
+    expect(d.find((x) => x.region === 'Cayman Islands')?.summary.count).toBe(0);
+    expect(d.find((x) => x.region === 'Torn')?.summary.count).toBe(2);                      // 城内 1 + 飞回城内 1
+    expect(d.find((x) => x.region === 'Mexico')?.summary.count).toBe(1);
+    expect(d.find((x) => x.region === null)?.summary.count).toBe(1);
+    expect(regionDistribution([], NOW_MS)).toHaveLength(12);
+  });
+
+  it('regionSummaryText 文案', () => {
+    expect(regionSummaryText({ count: 3, flying: 1, hospital: 1, active: 2, ff2: 1, ffData: 2 }))
+      .toBe('在飞 1 · 住院 1 · 在线/闲置 2 · FF≥2 1 人 / 2 人有数据');
   });
 });
 
@@ -230,6 +405,43 @@ describe('rows: filterMembers', () => {
     expect(filterMembers(rows, flt({ locations: ['town'], showNoData: true }), NOW_MS).map((r) => r.xid)).toEqual([1, 3, 4, 5]);
     const flyingRow = makeRow({ xid: 6, name: 'Foxtrot', location: 'flying', state: 'Traveling', noData: false, bs: 1_000_000, ff: 1 });
     expect(filterMembers([flyingRow], flt({ locations: ['flying'] }), NOW_MS).map((r) => r.xid)).toEqual([6]);
+  });
+
+  it('地区：开曼三态（已在 / 正飞往 / 开曼医院）命中；别国、城内、海外未知不命中；可与位置叠加', () => {
+    const mk = (xid: number, over: Partial<FactionMemberRow>) => makeRow({ xid, noData: false, bs: 1_000_000, ff: 2, ...over });
+    const rows = [
+      mk(1, { location: 'abroad', state: 'Abroad', statusDesc: 'In Cayman Islands', details: '' }),
+      mk(2, { location: 'flying', state: 'Traveling', statusDesc: 'Traveling from Torn to Cayman Islands', details: '' }),
+      mk(3, { location: 'abroad', state: 'Hospital', hospital: true, hospitalUntil: NOW_S + 600, statusDesc: 'In a Caymanian hospital for 10 mins', details: 'Hospitalized by X' }),
+      mk(4, { location: 'abroad', state: 'Abroad', statusDesc: 'In Japan', details: '' }),
+      mk(5, { location: 'town', state: 'Okay' }),
+      mk(6, { location: 'town', state: 'Hospital', hospital: true, hospitalUntil: NOW_S + 60, statusDesc: 'In hospital for 1 mins', details: 'Hospitalized by X' }),
+      mk(7, { location: 'abroad', state: 'Abroad', statusDesc: 'Abroad', details: '' }),                 // 海外但认不出国家
+    ];
+    expect(filterMembers(rows, flt({ region: 'Cayman Islands' }), NOW_MS).map((r) => r.xid)).toEqual([1, 2, 3]);
+    expect(filterMembers(rows, flt({ region: 'Japan' }), NOW_MS).map((r) => r.xid)).toEqual([4]);
+    expect(filterMembers(rows, flt({ region: 'Torn' }), NOW_MS).map((r) => r.xid)).toEqual([5, 6]);      // 城内 + 城内医院
+    // 与位置叠加：地区 + 「飞行中」= 只看飞往开曼的
+    expect(filterMembers(rows, flt({ region: 'Cayman Islands', locations: ['flying'] }), NOW_MS).map((r) => r.xid)).toEqual([2]);
+  });
+
+  it('用户实测场景（2026-12-05 截图）：选「墨西哥」= 已在墨西哥 + 在墨西哥医院；从墨西哥飞回 Torn 的不算墨西哥', () => {
+    const mk = (id: number, status: Record<string, unknown>) => normalizeMember(rawMember({ id, name: `P${id}`, status }));
+    const rows = [
+      mk(1, { description: 'In Mexico', details: '', state: 'Abroad', until: 0 }),                                           // 已在墨西哥
+      mk(2, { description: 'In Mexico', details: '', state: 'Abroad', until: 0 }),                                           // 已在墨西哥
+      mk(3, { description: 'In a Mexican hospital for 11 mins', details: 'Hospitalized by PlayerB', state: 'Hospital', until: NOW_S + 660 }), // 墨西哥医院
+      mk(4, { description: 'Traveling from Mexico to Torn', details: '', state: 'Traveling', until: 0 }),                    // 飞回城内
+      mk(5, { description: 'In hospital for 16 mins', details: 'Lost to PlayerB', state: 'Hospital', until: NOW_S + 960 }), // 城内医院
+    ];
+    const ids = (f: Partial<TargetsFilters>) => filterMembers(rows, { ...flt(f), showNoData: true }, NOW_MS).map((r) => r.xid);
+    expect(ids({ region: 'Mexico' })).toEqual([1, 2, 3]);
+    expect(ids({ region: 'Mexico', locations: ['abroad'] })).toEqual([1, 2, 3]);   // 海外 = 已落地 + 海外医院
+    expect(ids({ region: 'Mexico', locations: ['flying'] })).toEqual([]);          // 没有人正飞往墨西哥
+    expect(ids({ region: 'Torn' })).toEqual([4, 5]);                              // 飞回城内的 + 城内医院
+    const d = regionDistribution(rows, NOW_MS);
+    expect(d.find((x) => x.region === 'Mexico')?.summary).toMatchObject({ count: 3, flying: 0, hospital: 1 });
+    expect(d.find((x) => x.region === 'Torn')?.summary).toMatchObject({ count: 2, flying: 1, hospital: 1 });
   });
 
   it('可复活 + 等级区间', () => {
@@ -329,5 +541,29 @@ describe('rows: buildCsvRows', () => {
     expect(data[0][7]).toBe(60);                          // 住院剩余秒
     expect(data[0][8]).toBe(2_000_000);
     expect(data[0][9]).toBe(3);
+  });
+});
+
+// ── 位置徽标悬停（与地区过滤同一个 regionOfRow）──
+
+describe('columns: locBadge 悬停文案', () => {
+  const tip = (over: Partial<FactionMemberRow>) => {
+    const col = must(COLS.find((c) => c.key === 'state'), 'state 列');
+    const html = col.render(makeRow({ noData: false, ...over }), { now: NOW_MS });
+    return must(/<span class="badge b-purple" title="([^"]*)">/.exec(html), '海外/飞行中徽标')[1];
+  };
+
+  it('在飞：写明目的地（飞回 Torn 也写明）；海外医院：写明所在国', () => {
+    expect(tip({ location: 'flying', state: 'Traveling', statusDesc: 'Traveling from Mexico to Torn', details: '' }))
+      .toBe('在飞机上（status.state = Traveling）；官方不给落地时间；飞往：Torn（飞回城内）');
+    expect(tip({ location: 'flying', state: 'Traveling', statusDesc: 'Traveling from Torn to Japan', details: '' }))
+      .toBe('在飞机上（status.state = Traveling）；官方不给落地时间；飞往：日本');
+    expect(tip({ location: 'abroad', state: 'Hospital', hospital: true, statusDesc: 'In a Mexican hospital for 11 mins', details: 'Hospitalized by PlayerB' }))
+      .toBe('已在海外：墨西哥');
+  });
+
+  it('认不出国家：如实说明并附官方原文（HTML 转义后再进 title）', () => {
+    expect(tip({ location: 'abroad', state: 'Abroad', statusDesc: 'Abroad', details: 'Lost to <b>"X"</b>' }))
+      .toBe('已在海外：认不出国家（地区过滤选不到）；官方文本：Abroad Lost to &lt;b&gt;&quot;X&quot;&lt;/b&gt;');
   });
 });

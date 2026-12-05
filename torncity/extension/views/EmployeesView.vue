@@ -1,5 +1,5 @@
 <template>
-  <div class="page">
+  <div class="page emp-page">
     <!-- 骨架（首载） -->
     <div v-if="st.loading && !st.data" class="page-section card">
       <div class="panel-title">员工管理</div>
@@ -84,6 +84,8 @@
 // 员工管理页（旧 js/pages/employees.js 的视图层重组；数据编排全部在 employeesStore）
 // 布局契约：顶部区块 = .page-section（自然高度）；表格 = .page-primary（填满剩余高度）；
 //           分页+图例 = .page-footer（钉底）。重绘由响应式完成——旧版 scrollTop 补偿不再需要。
+// 本页的主表地板比契约默认值高（.emp-page，见 employees.css）：顶部卡片展开时不让主表压回 240px。
+// 岗位分布基准 / 分配建议 默认收起到只剩标题行（store.benchBodyOpen / sugOpen），把高度让给主表。
 import { computed, onMounted, ref, watch } from 'vue';
 import { useEmployeesStore } from '../lib/stores/employees';
 import type { ApiErrorKind } from '../lib/core/config';

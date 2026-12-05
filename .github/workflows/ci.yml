@@ -17,12 +17,20 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          # 与开发机一致（本机 v24）：tests/pwa-build.test.ts 等会跑 scripts/ 下的代码，
+          # CI 用更旧的 Node 可能出现「本机能过、CI 挂」
+          node-version: 24
           cache: npm
           cache-dependency-path: torncity/extension/package-lock.json
 
       - run: npm ci
+      # .wxt/ 被 gitignore，tsconfig.json 与 #imports 类型都由 wxt prepare 生成；
+      # vue-tsc 的 tsconfig extends ./.wxt/tsconfig.json，缺它会把整片源码判成 ES5 + 找不到模块
+      - run: npx wxt prepare
       # 三道门禁与 AGENTS.md 的验证口径一致：类型 → 静态规则 → 测试
       - run: npm run compile
       - run: npm run lint
       - run: npm test
+      # 构建冒烟：wxt.config.ts 直接 import 了 scripts/pwa-build（build:done 钩子），
+      # 这类接线错误只有真构建才暴露，类型检查与单测都碰不到
+      - run: npm run build

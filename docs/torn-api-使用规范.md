@@ -13,7 +13,7 @@
 - 官方限速：**每 API Key 每分钟 100 次**
 - 所有项目访问官方 API 必须经过**客户端限速层**：本地计数 + 超限排队，不得无保护直连
 - 收到限速/错误响应时按退避重试，禁止密集重试
-- 参考实现：Torn 工作台 `lib/core/api.js` 限速客户端（见其[技术设计文档](../torncity/extension/docs/common/技术设计文档.md) 5.1 节）
+- 参考实现：Torn 工作台 `torncity/extension/lib/core/api.ts` 限速客户端（见其[技术设计文档](../torncity/extension/docs/common/技术设计文档.md) 5.1 节）
 
 ## 3. API Key
 

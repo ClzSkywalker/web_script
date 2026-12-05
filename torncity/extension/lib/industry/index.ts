@@ -1,6 +1,9 @@
 // 行业分析域 · 已发布接口（DDD Published Language）
 // 域外一律从 '<path>/lib/industry' 导入（eslint 禁域外深路径）；域内文件怎么拆、怎么改名都不影响调用方。
-export { fetchCompanyStaff, fetchStockPrices, normalizeCompany, normalizeStaff } from './api';
+export {
+  fetchCompanySeats, fetchCompanyStaff, fetchStockPrices, fetchWorkTotal, normalizeCompany, normalizeSeats, normalizeStaff,
+  normalizeWorkTotal,
+} from './api';
 export { industryCatalog, industryType, industryTypes, loadIndustryCatalog } from './catalog';
 export type { IndustryCatalog } from './catalog';
 export {
@@ -19,6 +22,6 @@ export { estimateRequests, isSyncing, isWeekSnapshotDue, lastSettlement, needsSy
 export type { SyncAllResult, SyncOptions, SyncProgress, TypeSyncResult } from './sync';
 export type {
   CompanyStaff, CostBreakdown, CostConfig, Credibility, IndustryAnalysis, IndustryCompany, IndustryListRow, IndustryMeta,
-  IndustryType, IndustryWeekRow, PositionRow, SnapshotDiff, SpecialRow, StarBucket, StatTriple, StockPrices,
+  IndustryType, IndustryWeekRow, PositionRow, SnapshotDiff, SpecialRow, StaffSeat, StarBucket, StatTriple, StockPrices,
   ThresholdRow,
 } from './types';

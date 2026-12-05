@@ -234,6 +234,54 @@ export function dailyCashFlow(rows: CashFlowRow[]): DailyRow[] {
   return desc;
 }
 
+export interface ItemDailyRow {
+  date: string;
+  /** 流入：件数与市值（股数这类上千的件数照记） */
+  qtyIn: number;
+  valueIn: number;
+  qtySale: number;
+  valueSale: number;
+  qtyConsume: number;
+  valueConsume: number;
+  /** 库存变动 = 流入市值 − 卖出市值 − 消耗市值 */
+  net: number;
+  count: number;
+  /** 从区间首日累加到当天（与排序方向无关） */
+  cumulative: number;
+}
+
+/** 按 UTC 自然日折叠物品流水：日期降序，累计库存变动从区间首日累加（与现金侧同一套口径） */
+export function dailyItemFlow(rows: ItemFlowRow[]): ItemDailyRow[] {
+  const byDay = new Map<string, ItemDailyRow>();
+  for (const r of rows) {
+    const date = dayKeyOf(r.ts);
+    const d = byDay.get(date) ?? {
+      date, qtyIn: 0, valueIn: 0, qtySale: 0, valueSale: 0,
+      qtyConsume: 0, valueConsume: 0, net: 0, count: 0, cumulative: 0,
+    };
+    if (r.kind === 'in') { d.qtyIn += r.qty; d.valueIn += r.amount; }
+    else if (r.kind === 'sale') { d.qtySale += r.qty; d.valueSale += r.amount; }
+    else { d.qtyConsume += r.qty; d.valueConsume += r.amount; }
+    d.net = d.valueIn - d.valueSale - d.valueConsume;
+    d.count += 1;
+    byDay.set(date, d);
+  }
+  const desc = [...byDay.values()].sort((a, b) => (a.date < b.date ? 1 : -1));
+  let acc = 0;
+  for (const d of [...desc].reverse()) {
+    acc += d.net;
+    d.cumulative = acc;
+  }
+  return desc;
+}
+
+/** 某一天（UTC 自然日）的流水：按日视图点开某天时下钻用 */
+export function rowsOnDay<T extends { ts: number }>(rows: T[], date: string): T[] {
+  const from = Date.parse(date + 'T00:00:00Z') / 1000;
+  const to = Date.parse(date + 'T23:59:59Z') / 1000;
+  return rows.filter((r) => r.ts >= from && r.ts <= to);
+}
+
 // ───────────────── 收支构成（饼图）分组 ─────────────────
 
 /** 扇区配色：8 色固定序列 + 「其他」中性灰（token 见 tokens.css） */

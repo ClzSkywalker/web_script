@@ -25,7 +25,12 @@ export interface BackupDomainMeta {
 /** settings 行过滤：backup.* 是备份模块自身状态（水位线/轮次），恢复旧值会破坏增量判断，绝不入备份；
  *  敏感键（key/password/token/webdav…）一并剔除兜底（API key 本就存 chrome.storage.local，不在此 store）。 */
 export function filterSensitiveSetting(row: BackupRow): boolean {
-  return !/(^backup\.|api.?key|password|secret|token|webdav)/i.test(String(row?.key ?? ''));
+  const key = String(row?.key ?? '');
+  // 用户 2026-12-04 明确要求：凭据必须随备份走（Torn API key / FF Scouter key / 飞花 token）。
+  // 三者由 lib/app/credentialsBackup.ts 镜像成 cred.* 行，这里整类放行；WebDAV 密码仍不备份
+  //（它是够到备份的钥匙，写进备份等于把钥匙锁进箱子）。
+  if (/^cred\./.test(key)) return true;
+  return !/(^backup\.|api.?key|password|secret|token|webdav)/i.test(key);
 }
 
 export const BACKUP_DOMAINS: BackupDomainMeta[] = [

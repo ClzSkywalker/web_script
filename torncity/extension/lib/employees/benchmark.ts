@@ -4,6 +4,8 @@
 // 口径（§12.3/§12.5，2026-12-03 用户确认）：
 //   队列 = 同行业 + 同容量 + **满编（hired = capacity）** + 正周收入；按周收入降序取 Top 10（固定，不按比例）
 //          —— 未满编的只露出残缺编制，不算「前 10」，直接排除（2026-12-03 用户裁定：必须塞满人）
+//   星级 = 默认只看**同星**（§13.3，2026-12-05 用户裁定：10 星与 7 星的优质员工含量差太多，参考意义不大）；
+//          同星合格池不足 5 家 → 放宽到相邻 1 星并标注；我司不进自己的基准。「不限星级」= §12.3 原口径
 //   统计 = 逐岗中位 / 均值 / 众数 / 共识度（支持中位的家数 ÷ 样本数）
 //   推荐 = 中位取整 + 最大余数法填满容量；中位 ≥1 的岗位保底 1（头部有、你配 0 等于没抄到）
 //   不给任何岗位特权：不区分硬编制/弹性/生产
@@ -52,8 +54,37 @@ export interface BenchConfidence {
   reason: string;
 }
 
+/** 队列筛选条件（星级部分可省略：省略 = 不限星级，即 §12.3 原口径） */
+export interface CohortFilter {
+  /** 星级；null / undefined = 不限星级 */
+  rating?: number | null;
+  /** 星级容差：0 = 只看同星（默认）；1 = 放宽到相邻 1 星 */
+  widen?: 0 | 1;
+  /** 排除的公司 id（我司不进自己的基准） */
+  excludeId?: number | null;
+}
+
+/** 实际采用的队列口径（resolveCohortScope 的产物；自带排除项，可直接当 CohortFilter 用） */
+export interface CohortScope extends CohortFilter {
+  rating: number | null;
+  widen: 0 | 1;
+  excludeId: number | null;
+  /** 同星合格池不足时放宽到了相邻 1 星（界面要标注） */
+  widened: boolean;
+  /** 同星（不放宽）的合格池家数；不限星级时 = pool */
+  sameStar: number;
+  /** 该口径下的合格池家数 */
+  pool: number;
+}
+
+/** 某星级的合格池家数（星级档按钮用；全部来自本地名录，0 请求） */
+export interface StarPool {
+  rating: number;
+  pool: number;
+}
+
 export const BENCH_SAMPLE = CONFIG.BENCH_SAMPLE;        // 固定样本量（用户 D1 = 10 家）
-export const BENCH_MIN_SAMPLE = CONFIG.BENCH_MIN_SAMPLE; // 少于该家数标「低可信」
+export const BENCH_MIN_SAMPLE = CONFIG.BENCH_MIN_SAMPLE; // 少于该家数标「低可信」；同星池不足也是这条线 → 放宽
 export const BENCH_TTL_MS = CONFIG.TTL_STAFF_MS;       // 单公司构成缓存 7 天
 export const BENCH_COVERAGE_WARN = 0.2;                // 覆盖率警示线（仅提示，不拦）
 
@@ -64,19 +95,80 @@ const round1 = (v: number): number => Math.round(v * 10) / 10;
  *   ① `capacity = 我方容量`（岗位数一致，收入才可横向比）
  *   ② `hired >= capacity`（满编——未满编的只露出残缺编制，18 人档只见 17 个坑，折算只是猜，直接不算）
  *   ③ `incomeWeekly > 0`（0 收入多为空壳/停摆）
+ *   ④ 星级（可选）：|rating − 选定星级| ≤ widen；以及排除我司（§13.3）
  * 顺序固定为 **先筛池、再按周收入降序**（并列看星级、再按 id 稳定）；
  * 不是「先取 Top 10 再剔除不合格的」——那样会白丢样本（2026-12-03 用户裁定）。
  */
-export function qualifiedPool(list: CohortCandidate[], capacity: number): CohortCandidate[] {
+export function qualifiedPool<T extends CohortCandidate>(list: T[], capacity: number, filter?: CohortFilter): T[] {
   if (!Number.isFinite(capacity) || capacity <= 0) return [];
+  const rating = filter?.rating ?? null;
+  const widen = filter?.widen ?? 0;
+  const excludeId = filter?.excludeId ?? null;
   return list
-    .filter((c) => Number(c.capacity) === capacity && Number(c.hired) >= capacity && Number(c.incomeWeekly) > 0)
+    .filter((c) => Number(c.capacity) === capacity && Number(c.hired) >= capacity && Number(c.incomeWeekly) > 0
+      && (rating == null || Math.abs(Number(c.rating) - rating) <= widen)
+      && (excludeId == null || Number(c.id) !== excludeId))
     .sort((a, b) => (b.incomeWeekly - a.incomeWeekly) || (b.rating - a.rating) || (a.id - b.id));
 }
 
-/** 样本 = 合格池里周收入最强的 N 家（池里有 10 家就一定是 10 家） */
-export function selectCohort(list: CohortCandidate[], capacity: number, limit: number = BENCH_SAMPLE): CohortCandidate[] {
-  return qualifiedPool(list, capacity).slice(0, Math.max(1, limit));
+/**
+ * 样本 = 合格池里周收入最强的 N 家（池里有 10 家就一定是 10 家）。
+ * 放宽到相邻 1 星时**同星优先**：同星的先按周收入取，不够再用相邻星按周收入补（同星更可比）。
+ */
+export function selectCohort<T extends CohortCandidate>(
+  list: T[],
+  capacity: number,
+  limit: number = BENCH_SAMPLE,
+  filter?: CohortFilter,
+): T[] {
+  const pool = qualifiedPool(list, capacity, filter);
+  if (filter?.rating == null || !filter.widen) return pool.slice(0, Math.max(1, limit));
+  const star = filter.rating;
+  return pool.sort((a, b) => Math.abs(Number(a.rating) - star) - Math.abs(Number(b.rating) - star)).slice(0, Math.max(1, limit));
+}
+
+/** 各星级的合格池家数（升序，只列有公司的星级；0 请求） */
+export function starPoolCounts(list: CohortCandidate[], capacity: number, excludeId?: number | null): StarPool[] {
+  const byRating = new Map<number, number>();
+  for (const c of qualifiedPool(list, capacity, { excludeId })) {
+    const r = Number(c.rating) || 0;
+    byRating.set(r, (byRating.get(r) ?? 0) + 1);
+  }
+  return [...byRating.entries()].sort((a, b) => a[0] - b[0]).map(([rating, pool]) => ({ rating, pool }));
+}
+
+/**
+ * 队列口径（§13.3）：给了星级 → 同星池 ≥ minSample 就用同星；不足 → 放宽到相邻 1 星（widened = true，
+ * 界面必须标注）。没给星级（或非法）→ 不限星级，即 §12.3 原口径。放宽后仍不足的，交给 benchConfidence 标低可信。
+ */
+export function resolveCohortScope(
+  list: CohortCandidate[],
+  capacity: number,
+  opts: { rating?: number | null; minSample?: number; excludeId?: number | null } = {},
+): CohortScope {
+  const excludeId = opts.excludeId ?? null;
+  const rating = Number(opts.rating);
+  if (!Number.isFinite(rating) || rating <= 0) {
+    const pool = qualifiedPool(list, capacity, { excludeId }).length;
+    return { rating: null, widen: 0, excludeId, widened: false, sameStar: pool, pool };
+  }
+  const sameStar = qualifiedPool(list, capacity, { rating, widen: 0, excludeId }).length;
+  if (sameStar >= (opts.minSample ?? BENCH_MIN_SAMPLE)) {
+    return { rating, widen: 0, excludeId, widened: false, sameStar, pool: sameStar };
+  }
+  const pool = qualifiedPool(list, capacity, { rating, widen: 1, excludeId }).length;
+  // 相邻星一家都没有时放宽等于没放宽：不标 widened，免得界面白挂一个「放宽」标注
+  const widened = pool > sameStar;
+  return { rating, widen: widened ? 1 : 0, excludeId, widened, sameStar, pool };
+}
+
+/** 口径的一句话（结论条 / 悬停）：同星 8★ · 放宽到相邻 1 星（7–9★）· 不限星级 */
+export function cohortScopeLabel(scope: CohortFilter): string {
+  if (scope.rating == null) return '不限星级';
+  const r = Number(scope.rating);
+  if (!scope.widen) return `同星 ${r}★`;
+  const lo = Math.max(1, r - 1), hi = Math.min(10, r + 1);
+  return `放宽到相邻 1 星（${lo}–${hi}★）`;
 }
 
 /** 同容量但未满编、已被排除的公司数（队列说明用） */

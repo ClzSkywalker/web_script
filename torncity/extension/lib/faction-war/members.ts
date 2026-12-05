@@ -4,11 +4,18 @@
 //                       字段已对照本地 docs/torn-openapi.json 的 FactionMember schema 确认）
 import { API, type TornJson } from '../core/api';
 import type { FactionMemberRow, FactionSnapshot, FfStat, Location } from './types';
+import { regionOf, statusText } from './region';
 
-/** 位置归类：Traveling（在飞机上）/ Abroad（已落地海外）分开，其余都算城内（含城内医院/监狱） */
-export function locationOf(state: string): Location {
+/**
+ * 位置归类：Traveling（在飞机上）/ Abroad（已落地海外）分开，其余都算城内（含城内医院/监狱）。
+ * 海外住院例外：官方把海外医院也标成 state=Hospital（城内「In hospital for 16 mins」、
+ * 海外「In a Mexican hospital for 11 mins」，同枚举值），只能靠状态文本区分——
+ * regionOf 认出海外医院（或只看得出在海外）即 ≠ Torn → 海外（判定在 region.ts）。
+ */
+export function locationOf(state: string, text = ''): Location {
   if (state === 'Traveling') return 'flying';
   if (state === 'Abroad') return 'abroad';
+  if (state === 'Hospital' && regionOf(state, text) !== 'Torn') return 'abroad';
   return 'town';                                   // Okay/Hospital/Jail/Awoken/Dormant/Fallen/Federal…
 }
 
@@ -18,7 +25,8 @@ export function normalizeMember(raw: TornJson): FactionMemberRow {
   const last = (raw?.last_action ?? {}) as TornJson;
   const state = String(status.state ?? '');
   const details = String(status.details ?? '');
-  // 住院判定：state=Hospital（城内医院）；海外住院 state=Abroad 但 details 含 hospital（出院时间排序同样适用）
+  const statusDesc = String(status.description ?? '');
+  // 住院判定：state=Hospital（官方对城内/海外医院都给这个 state）；Abroad 落地住院靠 details 兜底
   const hospital = state === 'Hospital' || /hospital/i.test(details);
   const until = Number(status.until) || 0;
   return {
@@ -30,11 +38,11 @@ export function normalizeMember(raw: TornJson): FactionMemberRow {
     lastActionTs: Number(last.timestamp) || 0,
     online: String(last.status ?? 'Offline'),
     state,
-    statusDesc: String(status.description ?? ''),
+    statusDesc,
     details,
     hospital,
     hospitalUntil: hospital ? until : 0,
-    location: locationOf(state),
+    location: locationOf(state, statusText(statusDesc, details)),
     revivable: !!raw?.is_revivable,
     earlyDischarge: !!raw?.has_early_discharge,
     noData: true,

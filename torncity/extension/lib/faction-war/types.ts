@@ -1,13 +1,15 @@
 // 帮派战目标看板 · 领域类型（需求 docs/帮派战目标看板/需求文档.md）
 // 分层：本目录 = 帮派战域（纯函数 + I/O 编排，禁 DOM）；UI 状态在 lib/stores/factionWar.ts
+import type { Region } from './region';
 
 /** 在线状态（v2 last_action.status 透传） */
 export type OnlineState = 'Online' | 'Idle' | 'Offline';
 
 /**
  * 位置归类（官方 UserStatusStateEnum 口径，三态互斥）：
- * town = Okay/Hospital/Jail 等；flying = Traveling（在飞机上，官方不给落地时间）；
- * abroad = Abroad（已落地海外，含海外住院——住院判定仍按 details 认 hospital，不影响出院时间排序）
+ * town = Okay/Hospital(城内)/Jail 等；flying = Traveling（在飞机上，官方不给落地时间）；
+ * abroad = Abroad（已落地海外），以及 state=Hospital 但状态文本指明海外医院的情况
+ * （官方把海外住院也标成 Hospital，只能靠国家名文本区分——住院判定不受影响，出院时间照常排序）
  */
 export type Location = 'town' | 'flying' | 'abroad';
 
@@ -71,6 +73,7 @@ export interface TargetsFilters {
   q: string;                       // 名字 / XID 关键词
   online: OnlineState[];           // 空 = 不限
   locations: Location[];           // 空 = 不限
+  region: Region | null;           // 地区（人在 / 正飞往 / 住院的目的地）；null = 不限
   hospMin: number | null;          // 住院剩余区间下界（分钟）；null = 不限
   hospMax: number | null;          // 住院剩余区间上界（分钟）；null = 不限
   ffMin: number | null;
@@ -91,6 +94,7 @@ export const DEFAULT_FILTERS: TargetsFilters = {
   q: '',
   online: [],
   locations: [],
+  region: null,
   hospMin: null,
   hospMax: null,
   ffMin: null,

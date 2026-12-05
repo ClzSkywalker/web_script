@@ -56,11 +56,14 @@
       </div>
 
       <template v-if="st.snap">
-        <div class="page-section"><TargetsFilterBar /></div>
+        <div class="page-section">
+          <TargetsFilterBar />
+          <RegionStats />
+        </div>
 
         <!-- 主数据区：填满视口剩余高度（布局契约 .page-primary） -->
         <div v-if="st.filtered.length" class="page-primary">
-          <TargetsTable :rows="st.filtered" :sort-key="st.sort.key" :sort-dir="st.sort.dir" :now="st.now"
+          <TargetsTable :rows="st.filtered" :grouped="st.groupByRegion" :sort-key="st.sort.key" :sort-dir="st.sort.dir" :now="st.now"
             @sort="st.toggleSort" @chat="onChat" />
         </div>
         <div v-else class="page-section card dim">无匹配成员（未收录成员默认隐藏，可在过滤栏打开「未收录」）。</div>
@@ -108,6 +111,7 @@ import { computed, onMounted, ref } from 'vue';
 import { useFactionWarStore } from '../lib/stores/factionWar';
 import TargetsTable from './faction-war/TargetsTable.vue';
 import TargetsFilterBar from './faction-war/TargetsFilterBar.vue';
+import RegionStats from './faction-war/RegionStats.vue';
 import AppModal from '../components/AppModal.vue';
 
 const st = useFactionWarStore();

@@ -51,6 +51,12 @@ describe('benchCapacityOptionsOf', () => {
   it('空名录 → 空选项', () => {
     expect(benchCapacityOptionsOf({ companies: [], ladder: [], myCapacity: 18 })).toEqual([]);
   });
+
+  it('排除我司（需求 §13.3）：池少一家，同容量总数不变', () => {
+    const opts = benchCapacityOptionsOf({ companies: roster, ladder: [18, 20], myCapacity: 18, excludeId: 1 });
+    expect(opts[0]).toMatchObject({ capacity: 18, total: 5, pool: 3 });
+    expect(opts[1]).toMatchObject({ capacity: 20, pool: 3 });
+  });
 });
 
 describe('pickBenchCapacity', () => {

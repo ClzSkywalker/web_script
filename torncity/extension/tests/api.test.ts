@@ -136,12 +136,14 @@ describe('API · 跨标签页互斥（Web Locks）', () => {
 
   it('其它上下文刚发过车时，本上下文按共享窗口补足最小间隔（不只数条数）', async () => {
     const start = 1_700_000_000_000;
-    const { rows } = stubSessionGlobal([start - 500]);
+    // 跟随常量（D27：1000 → 250ms），不写死数字：「已过去半个间隔，还差半个」
+    const half = CONFIG.MIN_REQUEST_INTERVAL_MS / 2;
+    const { rows } = stubSessionGlobal([start - half]);
     const { sleeps } = clock(start);
     const f = stubFetch(() => ({ body: { ok: 1 } }));
     await API.setKey('k');
     await API.raw('user', 'basic');
-    expect(sleeps).toContain(500);                       // 1000ms 最小间隔 − 已过去的 500ms
+    expect(sleeps).toContain(half);                      // 最小间隔 − 已过去的半个间隔
     expect(f).toHaveBeenCalledTimes(1);
     expect((rows['api:reqWindow'] as number[]).length).toBe(2);
   });

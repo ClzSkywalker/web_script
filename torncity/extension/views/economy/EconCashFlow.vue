@@ -138,7 +138,7 @@
 import { computed, ref, watch } from 'vue';
 import Pager from '../../components/Pager.vue';
 import ShellTable from '../../components/ShellTable.vue';
-import { cashFlowKey, dailyCashFlow, groupDuplicates, type CashFlowRow, type FlowGroup } from '../../lib/economy';
+import { cashFlowKey, dailyCashFlow, groupDuplicates, rowsOnDay, type CashFlowRow, type FlowGroup } from '../../lib/economy';
 import { tableShell, type TableCol } from '../../lib/ui/tableShell';
 import { fmtClock, fmtShort } from '../../lib/utils/format';
 
@@ -154,7 +154,7 @@ const DIRS = [
 
 const dir = ref<'all' | 'in' | 'out'>('all');
 const q = ref('');
-const grain = ref<'each' | 'day'>('each');
+const grain = ref<'each' | 'day'>('day');
 /** 折叠重复流水（除时间外完全相同的折成一条） */
 const collapse = ref(true);
 const page = ref(1);
@@ -249,8 +249,7 @@ const days = computed(() => {
 });
 const pageDayRows = computed(() => days.value.slice((page.value - 1) * per.value, page.value * per.value));
 
-const dayAll = (date: string) => sorted.value.filter((row) => row.ts >= Date.parse(date + 'T00:00:00Z') / 1000
-  && row.ts <= Date.parse(date + 'T23:59:59Z') / 1000);
+const dayAll = (date: string) => rowsOnDay(sorted.value, date);
 const dayGroupsAll = (date: string): FlowGroup<CashFlowRow>[] => (collapse.value
   ? groupDuplicates(dayAll(date), cashFlowKey)
   : dayAll(date).map((row) => ({ row, count: 1, from: row.ts, to: row.ts })));

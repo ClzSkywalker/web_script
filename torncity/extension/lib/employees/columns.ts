@@ -40,10 +40,10 @@ export function renderXanCell(rec: XanRec | undefined | null, ctx: CellCtx): str
   return `<span class="${cls}" title="累计 ${fmtInt(rec.xantaken)} 颗 / 账号 ${fmtInt(rec.age)} 天 = ${d.toFixed(2)} 颗/日（缓存于 ${cached}，每日自动刷新）">${d.toFixed(2)}</span>`;
 }
 
-/** 昨日差值小字：绿 + / 红 − / ±0 灰；昨日快照无此人显示 —（§8.8） */
+/** 结算前差值小字：绿 + / 红 − / ±0 灰；结算前快照无此人显示 —（§8.8） */
 export function renderDelta(r: EmpRow, key: string, ctx: CellCtx): string {
   const y = ctx.yEmp?.get(r.id);
-  if (!y) return '<span class="y-delta" title="昨日快照中无此人（新入职）">—</span>';
+  if (!y) return '<span class="y-delta" title="结算前快照中无此人（结算后才入职）">—</span>';
   const yv = key === 'man' ? Number(y.manual_labor) || 0
     : key === 'int' ? Number(y.intelligence) || 0
     : key === 'end' ? Number(y.endurance) || 0
@@ -55,13 +55,13 @@ export function renderDelta(r: EmpRow, key: string, ctx: CellCtx): string {
   if (!d) return '<span class="y-delta dim">±0</span>';
   const abs = Math.abs(d);
   const txt = abs >= 10000 ? kfmt(abs) : fmtInt(abs);
-  return `<span class="y-delta ${d > 0 ? 'c-green' : 'c-red'}" title="昨日 ${fmtInt(yv)} → 今日 ${fmtInt(cur)}">${d > 0 ? '+' : '−'}${txt}</span>`;
+  return `<span class="y-delta ${d > 0 ? 'c-green' : 'c-red'}" title="结算前 ${fmtInt(yv)} → 现在 ${fmtInt(cur)}">${d > 0 ? '+' : '−'}${txt}</span>`;
 }
 
 /* ── 表头字段释义（? 标识，需求 §5.1）：统一「含义 / 用途」两段式，\n 在悬停提示中换行 ── */
 export const COL_TIPS: Record<string, string> = {
-  position: '含义：员工当前所在的岗位。⚑ = 编制/特效岗位（岗位自带特殊效果，且现任者被编制锁定，分配算法不会重排）\n用途：看人员结构是否合理；悬停岗位名可看职责与特效说明；配合岗位下拉筛选与编制编辑使用',
-  days: '含义：员工在司天数；入职不足 72h 为 Recruit 期（标「新」）\n用途：Recruit 期员工不能被训练、算法不重排；安定值每在司满 24h +1（上限 10）——刚换的人安定还没涨满，换人前先算清这笔账',
+  position: '含义：员工当前所在的岗位。⚑ = 特效岗位（岗位自带特殊效果，如 Manager / Cleaner / Secretary）\n用途：看人员结构是否合理；悬停岗位名可看职责与特效说明；配合岗位下拉筛选与编制编辑使用。分配算法按编制结构重排，特效岗同样是编制的一部分',
+  days: '含义：员工在司天数；入职不足 72h 为 Recruit 期（标「新」）\n用途：Recruit 期只锁训练与 Job Specials——不能被训练、不能用特效，但**调岗照常参与**（官方未限制换岗，也不扣效能）。安定（Settled In）是另一回事：每在司满 24h +1、上限 10，按「在公司多久」算，换岗不重置',
   man: '含义：手工劳动（Manual Labor）工作属性。单元格显示「我的属性/岗位需求」，分子=我的，分母=需求\n用途：按 1.2× 需求比判断属性达标情况（不足 红 / ≥1.2× 黄 / ≥2× 绿）；属性不足会压低「属」并让「参」<100%（计红旗）→ 该训练或换岗',
   int: '含义：智力（Intelligence）工作属性。单元格显示「我的属性/岗位需求」，分子=我的，分母=需求\n用途：按 1.2× 需求比判断属性达标情况（不足 红 / ≥1.2× 黄 / ≥2× 绿）；属性不足会压低「属」并让「参」<100% → 该训练或换岗',
   end: '含义：耐力（Endurance）工作属性。单元格显示「我的属性/岗位需求」，分子=我的，分母=需求\n用途：按 1.2× 需求比判断属性达标情况（不足 红 / ≥1.2× 黄 / ≥2× 绿）；属性不足会压低「属」并让「参」<100% → 该训练或换岗',
@@ -69,7 +69,7 @@ export const COL_TIPS: Record<string, string> = {
   pred: '含义：预测属效（冰蛙「估」公式）——按 BUS2110 教育把属性按 1.2× 计算出的可达工作属性效能\n用途：与「属」相减 = 「潜力」列；潜力 >0 说明教育/加成还有成长空间，≤0 说明已吃满',
   last: '含义：最后登录距今（悬停看具体时间）\n用途：≥1 天 黄、≥2 天 红（计入离职风险分）；长期未登录的员工流失风险高，提前沟通或储备替补',
   name: '含义：玩家名（冻结列：横向滚动时保持可见）\n用途：点名字打开 Torn 档案页；点行内其余位置展开该员工的效能分解与最优岗位建议',
-  settled: '含义：安定分量（0~10）——每在司满 24h +1，10 天拿满\n用途：未满计入风险分；老员工的安定是隐性资产（换人就清零），轻易别开除高安定员工',
+  settled: '含义：安定分量（0~10）——每在司满 24h +1，10 天拿满；口径是「在公司多久」，换岗不重置、不掉分\n用途：未满计入风险分；老员工的安定是隐性资产（只有离职重进才清零），轻易别开除高安定员工',
   merits: '含义：Merit 分量——公司升级「Employee Effectiveness」每级为全员 +1 效能\n用途：全公司统一的增益，人人相同；偏低（≤2 红 / ≤4 黄）说明公司升级没跟上，这是最便宜的效能提升手段',
   dirEdu: '含义：Director 教育分量——董事已完成的公司教育课程加成（如 BUS2110 让属性按 1.2× 计）\n用途：检查董事教育是否吃满；「潜力」>0 往往就是教育未生效——该课程毕业直接全员受益',
   mgmt: '含义：管理分量——Site Manager（⚑Manager 特效）为表现欠佳员工补足缺失效能，每位有效 Manager 补 25%（多个可叠加，收益递减；官方原文 Increases the effectiveness of underperforming employees）\n用途：>0 = 该员工正在吃补效；全员属性达标时 ≈0；普遍欠达标时上 Site Manager 划算',
@@ -99,7 +99,7 @@ export const COLS: EmpColumn[] = [
     return `${flag}<span title="${esc(title)}">${esc(r.position)}</span>`;
   } },
   { key: 'days', label: '天', w: 60, group: 'basic', cls: 'num', sort: (r) => r.days, render: (r) =>
-    `<span title="${r.recruit ? 'Recruit 期（入职不足 72h）：不能被训练' : '在司天数'}">${r.days}${r.recruit ? ' <span class="c-blue" title="Recruit 期">新</span>' : ''}</span>` },
+    `<span title="${r.recruit ? 'Recruit 期（入职不足 72h）：不能被训练、不能用特效；调岗照常参与' : '在司天数'}">${r.days}${r.recruit ? ' <span class="c-blue" title="Recruit 期">新</span>' : ''}</span>` },
   { key: 'man', label: 'MAN', w: 100, group: 'ws', cls: 'num', sort: (r) => r.stats.MAN, render: (r) => statCell(r, 'MAN') },
   { key: 'int', label: 'INT', w: 100, group: 'ws', cls: 'num', sort: (r) => r.stats.INT, render: (r) => statCell(r, 'INT') },
   { key: 'end', label: 'END', w: 100, group: 'ws', cls: 'num', sort: (r) => r.stats.END, render: (r) => statCell(r, 'END') },

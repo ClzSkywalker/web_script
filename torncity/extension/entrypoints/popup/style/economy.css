@@ -1,16 +1,20 @@
 /* 经济收益页（#/economy）专用样式
    表格复用 table.emp / .tbl-wrap / .sticky-col 契约；卡片/按钮/badge 走 ui.css 通用层。
-   布局：页面限宽 1120（定宽表格 700 + 侧栏 320~386），主体区吃满视口剩余高度，
+   布局：页面限宽 1274（账本 878 = 定宽表格 830 + 表内竖条 10 + 页面竖条 10 + 边框内距 20 + 余量），侧栏 300~386，主体区吃满视口剩余高度，
         账本与侧栏等高；契约见 docs/common/UI布局规范.md §2.3。 */
 
 /* 页面按内容自然排布，纵向滚动交给 .content（全应用唯一滚动容器）：
    以前 .page 锁 height:100%，底部再插一张卡片就会把 .econ-work 压到 240px 地板，物品账被压扁（v0.8.1） */
-.econ-page { max-width: 1120px; margin: 0 auto; width: 100%; height: auto; min-height: 100%; }
+.econ-page { max-width: 1274px; margin: 0 auto; width: 100%; height: auto; min-height: 100%; }
 .econ-page > .page-section { margin-bottom: 10px; }
 .econ-page > .page-section:last-child { margin-bottom: 0; }
 /* 主体区：两列等高由 grid 的 align-items:stretch 保证；高度按内容走，不再吃「视口剩余高度」
-   —— 卡片各按自己的高度排，超出的部分由卡片内部的 .tbl-wrap 自己滚（v0.8.1） */
-.econ-work { display: grid; grid-template-columns: minmax(0, 724px) minmax(320px, 1fr);
+   —— 卡片各按自己的高度排，超出的部分由卡片内部的 .tbl-wrap 自己滚（v0.8.1）
+   列宽 878 是常量算出来的：最宽的那张表 830（物品明细·逐笔 9 列）+ 卡片/表格边框 4 + 卡片内距 16
+   + **表内竖条 10** + 8px 余量 + 页面滚动条那 10px（`.content` 有竖条时可用宽会掉 10px）。
+   这两处 10px 必须提前让出来：min-width 与容器可用宽正好相等时，竖条一出现可用宽就跌破 min-width，
+   横条跟着冒出来——「明明宽度够却有滑动条」的根因（v0.10.6） */
+.econ-work { display: grid; grid-template-columns: minmax(0, 878px) minmax(300px, 1fr);
   gap: 10px; align-items: stretch; min-height: 460px; }
 .econ-work > * { min-width: 0; }
 
@@ -46,10 +50,15 @@
 .econ-kpi .ak .mini > i { display: block; height: 100%; }
 .econ-kpi .ak .mini .tick { position: absolute; top: -2px; bottom: -2px; left: 66.6%; width: 1px; background: #4b535e; }
 
-/* ── ③ 账本（主列）：高度由主体区决定，表格自己滚 ── */
+/* ── ③ 账本（主列）：表高上限是固定像素，超出部分表内滚 ──
+   v0.10.7 定稿：给表一个**固定的最高高度**（不再用 52vh/46vh 这类视口比例）——
+   之前用视口比例时，卡片被侧栏拉高而表停在 52vh，卡片下半截空着、右侧却有竖条；
+   现在 620px（物品账/现金账）/ 550px（两张明细，卡片里多了筛选条和分页条，补上这 70px
+   两张卡的总高才一致）；表比上限矮就按内容高（不留白），超过才内部滚。
+   垂直空间不够（≤1023px 单列档 / 矮窗口）时再退回 46vh，见断点块。 */
 .econ-ledger { display: flex; flex-direction: column; min-height: 0; padding: 8px; margin-bottom: 0; }
 .econ-table-wrap { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 180px; min-width: 0; }
-.econ-ledger .tbl-wrap { flex: 1 1 auto; min-height: 320px; max-height: 52vh; }
+.econ-ledger .tbl-wrap { flex: 1 1 auto; min-height: 320px; max-height: 620px; }
 .econ-ledger table.emp td { vertical-align: middle; }
 
 /* ── ⑤ 侧栏：体检 + 资产账户，与账本等高（末卡撑满，脚注沉底） ── */
@@ -180,7 +189,8 @@
 /* ── 断点：<1024 单列（账本上、侧栏横排在下），<720 侧栏回单列 ── */
 @media (max-width: 1023px) {
   .econ-work { grid-template-columns: minmax(0, 1fr); min-height: 0; flex: 0 0 auto; }
-  .econ-ledger .tbl-wrap { max-height: 46vh; }
+  /* 单列档没有侧栏可等高，矮窗口下 620/550px 会把页面拉长：退回视口比例 */
+  .econ-ledger .tbl-wrap, .econ-flow .tbl-wrap { max-height: 46vh; }
   .econ-side { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); overflow: visible; }
   .econ-kpi { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .econ-kpi .ak.cov { grid-column: span 2; }
@@ -237,7 +247,7 @@
 
 /* ── 交易明细：时间序流水（方案 §5） ── */
 .econ-flow { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
-.econ-flow .tbl-wrap { flex: 1 1 auto; min-height: 160px; max-height: 46vh; }
+.econ-flow .tbl-wrap { flex: 1 1 auto; min-height: 160px; max-height: 550px; }
 .econ-flow-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .econ-flow-q { width: 160px; }
 .econ-chip { background: #23272d; border: 1px solid #343a42; color: var(--c-dim);

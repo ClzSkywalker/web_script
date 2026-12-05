@@ -29,6 +29,45 @@
       </div>
     </div>
 
+
+    <div class="page-section card" id="oracle">
+      <div class="panel-title">飞花 · Torn Oracle token（可选）</div>
+      <div class="form-row">
+        <input v-model="st.oracleTokenInput" class="in" :type="showOracleToken ? 'text' : 'password'" autocomplete="off" spellcheck="false" style="flex:1"
+          placeholder="粘贴 orc_ 开头的 token；只存本机，只发送至 torn-oracle.duckdns.org"
+          @keydown.enter="st.saveOracleToken()">
+        <button class="btn" :title="showOracleToken ? '隐藏 token' : '显示完整 token（核对用）'" @click="showOracleToken = !showOracleToken">
+          {{ showOracleToken ? '隐藏' : '显示' }}
+        </button>
+        <button class="btn btn-pri" :disabled="st.oracleValidating" @click="st.saveOracleToken()">
+          {{ st.oracleValidating ? '校验中…' : (st.oracleHasToken ? '更新并校验' : '保存并校验') }}
+        </button>
+      </div>
+      <div class="dim" style="font-size:12px;line-height:1.8">
+        飞花页的<b>外国商店库存、补货窗口与落地概率</b>来自 Torn Oracle（作者自建服务，不是 Torn 官方）。
+        在作者 Discord 跑 <b>/token new</b> 拿到 <code>orc_…</code> 后粘到这里；不填也不影响其它页面，只是飞花页只显示引导。
+        token 只存在本机，且**会随备份一起走**（Torn API key / FF Scouter key 同样）——换设备恢复后开箱即用。
+        备份文件是明文 JSON，请只放在你自己可控的网盘；首次保存会弹一次该域名的访问授权。
+      </div>
+      <div style="margin-top:8px">
+        <div v-if="!st.oracleHasToken" class="dim">尚未连接（飞花页会提示去连接）</div>
+        <template v-else>
+          <div class="kv"><span class="k">连接状态</span>
+            <span class="c-green">✔ {{ st.oracleInfo?.torn_name ? '已连接：' + st.oracleInfo.torn_name : '已保存 token（本次会话未校验）' }}</span>
+          </div>
+          <div v-if="st.oracleInfo" class="kv"><span class="k">账号档位</span>
+            <span :class="st.oracleInfo.premium ? 'c-green' : 'c-yellow'">{{ st.oracleInfo.premium ? '含落地预测' : '仅库存与补货' }}</span>
+          </div>
+          <div v-if="st.oracleInfo" class="kv"><span class="k">Discord</span>
+            <span :class="st.oracleInfo.discord_linked ? 'c-green' : 'dim'">{{ st.oracleInfo.discord_linked ? '已绑定（可用关页面提醒）' : '未绑定（不影响本页功能）' }}</span>
+          </div>
+          <div class="form-row" style="gap:8px;margin-top:8px">
+            <button class="btn" @click="router.push('/travel')">打开飞花页</button>
+            <button class="btn btn-danger" @click="st.clearOracleToken()">断开</button>
+          </div>
+        </template>
+      </div>
+    </div>
     <div class="page-section card">
       <div class="panel-title">经济收益 · 日志权限自检</div>
       <div class="dim" style="font-size:12px;line-height:1.8">
@@ -151,6 +190,8 @@
       <input ref="filesInput" type="file" multiple accept=".json,application/json" style="display:none" @change="onPick">
     </div>
 
+    <ConfigSyncPanel />
+
     <div class="page-section card">
       <div class="panel-title">WebDAV 云备份（可选）</div>
       <div class="dim" style="font-size:12px;margin-bottom:8px;line-height:1.8">
@@ -253,14 +294,19 @@
 // 设置页（旧 js/pages/settings.js 的组件化，行为等价）：
 // key 校验先行后存 / 仅保存时 userBasic 补玩家名 / 成功后跳员工页 / 阈值保存 / wipe 确认弹窗 / 备份与恢复
 import { onMounted, ref } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { useSettingsStore } from '../lib/stores/settings';
 import { useBackupStore, fmtTs } from '../lib/stores/backup';
 import { useIndustryStore } from '../lib/stores/industry';
 import { type FileImportResult } from '../lib/core/backup/io';
 import { toast } from '../components/toast';
 import AppModal from '../components/AppModal.vue';
+import ConfigSyncPanel from './settings/ConfigSyncPanel.vue';
 
 const st = useSettingsStore();
+const router = useRouter();
+const route = useRoute();
+const showOracleToken = ref(false);
 const bk = useBackupStore();
 const ind = useIndustryStore();
 const showIndWipe = ref(false);
@@ -285,6 +331,9 @@ const LEVELS: Record<number, string> = { 1: 'Public Only', 2: 'Minimal Access', 
 const FULL_LEVEL = 4;
 
 onMounted(async () => {
+  if (route.hash === '#oracle') {
+    setTimeout(() => document.getElementById('oracle')?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 50);
+  }
   await st.init();
   await bk.refresh();
   await bk.loadWebdavForm();

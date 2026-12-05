@@ -32,6 +32,28 @@ export const CACHE_POLICIES = {
   /** 挖人 · 他司员工名单（7d 持久化；人级事实走 headhunt_player 表，不进 cache） */
   'headhunt:employees': { ttl: 7 * DAY, persist: true, maxStale: 30 * DAY } satisfies CachePolicy<unknown>,
 
+  /** 飞花 · 国家表（航程分钟数几乎不变；6h 持久化，重开页面不再占一个闸门时隙） */
+  'travel:countries': { ttl: 6 * HOUR, persist: true, maxStale: 7 * DAY } satisfies CachePolicy<unknown>,
+
+  /** 飞花 · Oracle 账号（名字 / premium；10 分钟） */
+  'travel:me': { ttl: 10 * MIN, persist: true, maxStale: DAY } satisfies CachePolicy<unknown>,
+
+  /** 飞花 · Oracle 设置（用户默认参数；1h。本地覆盖仍以本地为准，这里只是省掉一次开门请求） */
+  'travel:settings': { ttl: HOUR, persist: true, maxStale: 7 * DAY, storeIf: (v: unknown) => !!v } satisfies CachePolicy<unknown>,
+
+  /** 飞花 · 出口排行（卡片独立；60s 新鲜，10 分钟内的旧值可直接上屏） */
+  'travel:exports': { ttl: 60_000, persist: true, maxStale: 10 * MIN } satisfies CachePolicy<unknown>,
+
+  /** 飞花 · 商店 + 预测快照（开门即画：15s 新鲜，10 分钟内旧值直接上屏，网络在后台补）
+   *  ⚠ 有保质期是因为这是决策依据：超过 10 分钟宁可让用户看到"读取中"，也不拿旧库存冒充现价 */
+  'travel:shelf': { ttl: 15_000, persist: true, maxStale: 10 * MIN, storeIf: (v: { shop: { items: unknown[] } }) => !!v?.shop?.items?.length } satisfies CachePolicy<{ shop: { items: unknown[] } }>,
+
+  /** 飞花 · Oracle 请求级短缓存（纯内存，只为省一次请求；按服务端 Cache-Control 口径分三档，lib/travel/api.ts 按路径前缀选档）
+   *  过期即不当命中——它不是降级数据源，降级快照是上面的 travel:shelf */
+  'travel:shop': { ttl: 5_000 } satisfies CachePolicy<unknown>,
+  'travel:forecasts': { ttl: 30_000 } satisfies CachePolicy<unknown>,
+  'travel:request': { ttl: 60_000 } satisfies CachePolicy<unknown>,
+
   /** 训练规划 · perks 增益文案（24h 内存；帮派/教育/公司特技变化很慢）
    *  ⚠ 当前健身房 id 不进缓存：换馆当天就要跟着变（见 fetchGymPerkInfo，2026-12-03 修） */
   'training:perks': { ttl: DAY } satisfies CachePolicy<unknown>,

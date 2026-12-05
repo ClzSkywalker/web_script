@@ -2,16 +2,19 @@
 // 持久化口径：每次「加载成员列表 / 阅兵完成」整行覆盖写入；多帮派并存，互不影响。
 import { DB } from '../core/db';
 import { locationOf } from './members';
+import { statusText } from './region';
 import type { FactionSnapshot } from './types';
 
 /**
  * 旧快照升级：v0.10.1 之前 `location` 只有 town/outside，现在拆成 town/flying/abroad。
- * 名册里本来就存着 `state`，按它重算即可，不必重拉成员列表（旧值原样读出来会显示空白位置）。
+ * v0.15.11：海外住院官方也标 state=Hospital，旧数据按 state 会误归「城内」——重算时把存量
+ * statusDesc/details 一并传给 locationOf 按文本判海外。名册里本来就存着这些字段，
+ * 不必重拉成员列表（旧值原样读出来会显示空白位置或错误徽标）。
  */
 function upgradeSnapshot(s: FactionSnapshot): FactionSnapshot {
   let changed = false;
   const members = s.members.map((m) => {
-    const loc = locationOf(m.state);
+    const loc = locationOf(m.state, statusText(m.statusDesc, m.details));
     if (loc === m.location) return m;
     changed = true;
     return { ...m, location: loc };

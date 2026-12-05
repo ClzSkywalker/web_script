@@ -12,13 +12,14 @@ import { toast } from '../../components/toast';
 import { useAppStore } from './app';
 import { useTriSort } from '../ui/triSort';
 import { logger } from '../core/log';
-import { Xan, type XanRec, pickYesterday, diffEmployees, planAllocation, type PlanResult, cachedCompanyData, getPositionsData, loadStaffing, saveSnapshot, buildRows, filterSortRows, COLS, COL_TIPS, PAGE_SIZE, DELTA_KEYS, RED_FLAG_TIP, buildCsvRows, diffTargets, BENCH_SAMPLE, type BenchDiff, type CellCtx, type CompanyData, type EmpRow, type PosBundle, type RawEmployee, type StaffingInfo, type YesterdayDiff } from '../employees';
-import { ensureGenericAdapters, surveyStaffing, type StaffingSurvey } from '../app/staffing';
+import { Xan, type XanRec, settlePair, planAllocation, type PlanResult, type PriorityRow, type SnapshotRecord, cachedCompanyData, getPositionsData, loadStaffing, saveSnapshot, buildRows, filterSortRows, COLS, COL_TIPS, PAGE_SIZE, DELTA_KEYS, RED_FLAG_TIP, buildCsvRows, cohortScopeLabel, companyIdOf, diffTargets, mySeatStats, priorityPositions, BENCH_SAMPLE, type BenchDiff, type CellCtx, type CohortScope, type CompanyData, type EmpRow, type MySeatStat, type PosBundle, type RawEmployee, type SeatingLevel, type StaffingInfo, type StarPool, type YesterdayDiff } from '../employees';
+import { benchStarPools, ensureGenericAdapters, surveyStaffing, type StaffingSurvey } from '../app/staffing';
+import { surveySeating as runSeatingSurvey, type SeatingSurvey } from '../app/peerSeating';
 
 const log = logger('employees');
 
-/** snapshots 表行（saveSnapshot 写入的形态；employees 为当日原始员工行） */
-type SnapshotRow = { date: string; ts?: number; employees?: RawEmployee[] };
+/** snapshots 表行：v0.15.10 起带 settled（结算后首次加载的冻结快照）；升级前写入的旧行没有，读取处按可选处理 */
+type SnapshotRow = Partial<SnapshotRecord> & { date: string };
 
 export { PAGE_SIZE, DELTA_KEYS, RED_FLAG_TIP, COLS, COL_TIPS };
 
@@ -30,13 +31,30 @@ export const useEmployeesStore = defineStore('employees', () => {
   const data = ref<CompanyData | null>(null);
   const pos = ref<PosBundle | null>(null);
   const staffing = ref<StaffingInfo | null>(null);
-  // 同行岗位基准（需求 §12）：采样结果 + 进度 + 错误；benchDiff = 共识编制 − 我司现值
-  const bench = ref<StaffingSurvey | null>(null);
+  // 同行岗位基准（需求 §12 / §13.3）：结果按「容量档 + 星级档」缓存；benchDiff = 共识编制 − 我司现值
+  /** 星级档：数字 = 只看该星级（同星池不足 5 家自动放宽到相邻 1 星）；'all' = 不限星级（§12.3 原口径） */
+  const benchStar = ref<number | 'all'>('all');
+  const benchByKey = ref<Map<string, StaffingSurvey>>(new Map());   // key = `${typeId}:${容量}:${星级档}`
+  /** 本地名录按星级的合格池家数（0 请求）与当前口径——星级行按钮与调研按钮的可用性都看它 */
+  const benchStars = ref<StarPool[]>([]);
+  const benchScope = ref<CohortScope | null>(null);
+  let benchStarTouched = false;         // 用户手动选过星级档后，刷新不再重置回我司星级
+  let benchRun = 0;                     // 调研轮次令牌：换档后旧一轮的进度 / 报错 / 收尾不再碰界面
   const benchLoading = ref<{ done: number; total: number } | null>(null);
   const benchError = ref<string | null>(null);
   const benchOpen = ref(false);          // 证据区（样本公司）展开态
+  /** 基准卡整卡正文展开态（默认收起 = 只留标题行，把高度让给主表）。证据区 benchOpen 是正文里更进一层的折叠 */
+  const benchBodyOpen = ref(false);
   let benchController: AbortController | null = null;
-  const sugOpen = ref(false);          // 建议卡展开态（旧默认折叠）
+  // 同行排班（需求 §13.4–§13.6）：谁坐哪个座 → 强 / 中 / 弱 → 优先岗。结果与基准同一个键（行业 + 容量档 + 星级档）
+  const seatingByKey = ref<Map<string, SeatingSurvey>>(new Map());
+  const seatingLoading = ref<{ done: number; total: number } | null>(null);
+  const seatingError = ref<string | null>(null);
+  /** 优先岗判定的宽严：强人率要高出随机水平多少才算优先岗（默认标准 ≈ 95% 把握） */
+  const seatingLevel = ref<SeatingLevel>('standard');
+  let seatingController: AbortController | null = null;
+  let seatingRun = 0;                     // 排班调研轮次令牌：换档后旧一轮的进度 / 报错 / 收尾不再碰界面
+  const sugOpen = ref(false);          // 建议卡展开态（默认收起 = 只留标题行；展开才出明细与各口径说明）
   const xan = ref(new Map<number, XanRec>());
   const xanLoading = ref(false);
   const xanProgress = ref<{ done: number; total: number } | null>(null);
@@ -44,8 +62,8 @@ export const useEmployeesStore = defineStore('employees', () => {
   const xanYellow = ref<number>(CONFIG.XAN_YELLOW_DEFAULT);
   const diff = ref<YesterdayDiff | null>(null);
   const diffOpen = ref(false);
-  const diffOn = ref(false);           // 表格「对比昨日 ±」开关（§8.8）
-  const yEmp = ref<Map<number, RawEmployee> | null>(null);   // 员工ID → 昨日原始行（± 差值列数据源）
+  const diffOn = ref(false);           // 表格「对比结算前 ±」开关（§8.8）
+  const yEmp = ref<Map<number, RawEmployee> | null>(null);   // 员工ID → 结算前快照的原始行（± 差值列数据源）
   const page = ref(1);                 // 表格分页（>25 行启用，§8.3）
   const updatedTs = ref(0);
   const filters = reactive({ q: '', pos: 'all', red: false });
@@ -56,6 +74,19 @@ export const useEmployeesStore = defineStore('employees', () => {
   // ── computed（旧版手动重绘链条的响应式替代） ──
   const rows = computed<EmpRow[]>(() => (data.value && pos.value !== null ? buildRows(data.value, pos.value) : []));
 
+  const seating = computed<SeatingSurvey | null>(() => seatingByKey.value.get(benchKey.value) ?? null);
+  /** 优先岗（需求 §13.6）：由同行排班调研的数据排出（lib/app/peerSeating），不是人工标的；
+   *  没有调研 / 数据不足 = 空数组 → planAllocation 走原口径，与改动前逐人一致 */
+  const benchPriority = computed<PriorityRow[]>(() => seating.value?.priority ?? []);
+  /** 我司逐岗：达标（精确拟合，我司有三项分项）+ 强弱档（与同行同口径），排班表「我司」列用 */
+  const mySeating = computed<Record<string, MySeatStat> | null>(() =>
+    (pos.value && rows.value.length ? mySeatStats(rows.value, pos.value.map) : null));
+  /** 「调研排班」的请求数上限：Top 5 家 ×（名单 1 次 + 满编每人 1 次），有缓存只会更少 */
+  const seatingBudget = computed(() => {
+    const pool = benchScope.value?.pool ?? 0;
+    return Math.min(CONFIG.SEATING_SAMPLE, pool || CONFIG.SEATING_SAMPLE) * (1 + benchCapacity.value);
+  });
+
   /** 内部重排分配建议（旧 computePlan；computed 缓存替代旧「每次渲染算两遍」） */
   const plan = computed<PlanResult | null>(() => {
     if (!data.value?.employees.length || !pos.value?.adapter || !staffing.value) return null;
@@ -64,6 +95,7 @@ export const useEmployeesStore = defineStore('employees', () => {
         rows: rows.value,
         posMap: pos.value.map,
         staffing: staffing.value.targets,
+        priority: benchPriority.value,
       });
     } catch (e) {
       log.error('分配建议计算失败', e);
@@ -79,6 +111,17 @@ export const useEmployeesStore = defineStore('employees', () => {
   });
   /** 需要写入的变更条数（= 有多少岗和我司现值不同） */
   const benchChanges = computed(() => benchDiff.value.filter((d) => d.delta !== 0).length);
+
+  // ── 同行基准的档位（§13.3）：容量档必然是我司容量；星级档默认我司星级 ──
+  const typeId = computed(() => Number(data.value?.typeId ?? pos.value?.adapter?.typeId) || 0);
+  const benchCapacity = computed(() => Number(data.value?.profile?.employees?.capacity) || 0);
+  const myCompanyId = computed<number | null>(() => companyIdOf(data.value?.profile));
+  const myRating = computed<number | null>(() => {
+    const n = Number(data.value?.profile?.rating);
+    return Number.isInteger(n) && n > 0 ? n : null;
+  });
+  const benchKey = computed(() => `${typeId.value}:${benchCapacity.value}:${benchStar.value}`);
+  const bench = computed<StaffingSurvey | null>(() => benchByKey.value.get(benchKey.value) ?? null);
 
   const cellCtx = computed<CellCtx>(() => {
     // 公司均值效薪比（效薪比列的性价比参照线；仅统计有薪水的员工）
@@ -120,8 +163,11 @@ export const useEmployeesStore = defineStore('employees', () => {
       log.info(`岗位定义 OK，总耗时 ${Math.round(performance.now() - t0)}ms`);
       await saveSnapshot(d);
       error.value = null;
-      void prepareAuxData();   // 异步：阈值 + 昨日对比 + Xan 后台补拉（不阻塞主渲染）
+      void prepareAuxData();   // 异步：阈值 + 结算前后对比 + Xan 后台补拉（不阻塞主渲染）
+      if (!benchStarTouched) benchStar.value = myRating.value ?? 'all';   // 星级档默认 = 我司星级（§13.3）
+      void prepareBenchStars();
       void surveyBench({ cacheOnly: true });   // 进页只读 7 天缓存、零请求；没有缓存就等用户点「调研」
+      void surveySeating({ cacheOnly: true });
 
       // 顶栏公司行（旧 updateHeader）
       const app = useAppStore();
@@ -138,23 +184,33 @@ export const useEmployeesStore = defineStore('employees', () => {
 
   function refresh() { return load({ force: true }); }
 
-  /** 异步辅助数据：阈值 → 昨日 diff → Xan 后台补拉（均不阻塞主渲染） */
+  /** 异步辅助数据：阈值 → 结算前后对比 → Xan 后台补拉（均不阻塞主渲染） */
   async function prepareAuxData() {
-    if (!data.value) return;
+    const d = data.value;
+    if (!d) return;
     try {
       xanRed.value = Number(await getSetting('xanRed', CONFIG.XAN_RED_DEFAULT)) || CONFIG.XAN_RED_DEFAULT;
       xanYellow.value = Number(await getSetting('xanYellow', CONFIG.XAN_YELLOW_DEFAULT)) || CONFIG.XAN_YELLOW_DEFAULT;
     } catch (e) { log.warn('Xan 阈值读取失败，沿用默认值', e); }
     try {
       const snaps = await DB.getAll<SnapshotRow>('snapshots');
-      const yesterday = pickYesterday(snaps, todayKey());
-      const yRows = yesterday?.employees ?? null;
-      diff.value = yesterday && yRows
-        ? { date: yesterday.date, ...diffEmployees(data.value.employees, yRows) }
+      // 当前数据按「抓取时刻」归属公司日（与 saveSnapshot 同一条线）：页面常驻时 24h 内存缓存可能跨过结算，
+      // 按 now 归属会把结算前的旧数据当成结算后，对比卡的「结算后」就名不副实。
+      const liveTs = d.fetchedAt || Date.now();
+      const curKey = todayKey(new Date(liveTs));
+      const pair = settlePair(snaps, curKey, d.employees, liveTs);
+      const yRows = pair.before?.employees ?? null;
+      diff.value = pair.diff
+        ? {
+          ...pair.diff, beforeTs: pair.beforeTs, afterTs: pair.afterTs,
+          settleCount: pair.settleCount, settledAt: pair.settledAt, live: pair.live,
+        }
         : null;
       yEmp.value = yRows ? new Map(yRows.map((y) => [Number(y.id), y])) : null;
-      log.info(`昨日快照：${diff.value ? yesterday?.date ?? '—' : '无（今日首次积累）'}`);
-    } catch (e) { log.warn('昨日快照读取失败', e); }
+      log.info(pair.diff
+        ? `结算前后对比：结算前 ${pair.before?.date ?? '—'} → 结算后（公司日 ${curKey}），跨 ${pair.settleCount} 次结算`
+        : '结算前后对比：没有更早的快照（首次积累）');
+    } catch (e) { log.warn('结算前后对比读取失败', e); }
   }
 
   /**
@@ -209,41 +265,156 @@ export const useEmployeesStore = defineStore('employees', () => {
   }
 
   /**
-   * 同行岗位基准调研（需求 §12.4）：同行业 + 同容量的周收入 Top 10，逐家拉岗位构成。
+   * 同行岗位基准调研（需求 §12.4 / §13.3）：同行业 + 同容量 + 星级口径 的周收入 Top 10，逐家拉岗位构成。
    * cacheOnly=true 时不发请求（进页先出上次的基准）；force=true 时无视缓存重采。
+   * 结果按「行业 + 容量档 + 星级档」记键：换星级档不覆盖别档的结果。
    */
   async function surveyBench(opts: { cacheOnly?: boolean; force?: boolean } = {}): Promise<void> {
-    const d = data.value;
-    const capacity = Number(d?.profile?.employees?.capacity) || null;
-    const typeId = Number(d?.typeId ?? pos.value?.adapter?.typeId) || 0;
-    if (!d || !capacity || !typeId) return;
+    const key = benchKey.value;
+    if (!data.value || !benchCapacity.value || !typeId.value) return;
     if (benchLoading.value) return;
-    if (opts.cacheOnly && bench.value && bench.value.typeId === typeId && bench.value.capacity === capacity) return;
+    if (opts.cacheOnly && benchByKey.value.has(key)) return;
     benchError.value = null;
-    benchLoading.value = { done: 0, total: BENCH_SAMPLE };
+    const star = benchStar.value;
+    const run = ++benchRun;                 // 本轮令牌：换档后旧一轮的进度 / 收尾不再碰界面
+    // 口径已算出来就按「池内取 Top 10」报进度；还没算出来先按固定样本量
+    const pool = benchScope.value?.pool ?? 0;
+    benchLoading.value = { done: 0, total: pool ? Math.max(1, Math.min(BENCH_SAMPLE, pool)) : BENCH_SAMPLE };
     benchController = new AbortController();
     try {
       const res = await surveyStaffing({
-        typeId,
-        capacity,
+        typeId: typeId.value,
+        capacity: benchCapacity.value,
+        rating: star === 'all' ? null : star,
+        excludeId: myCompanyId.value,
         force: !!opts.force,
         cacheOnly: !!opts.cacheOnly,
         signal: benchController.signal,
-        onProgress: (p) => { benchLoading.value = p; },
+        onProgress: (p) => { if (run === benchRun) benchLoading.value = p; },
       });
-      bench.value = res;
+      // 进页读缓存读不到样本就不落键：池里有公司却存了一份空结果，卡片会把「还没调研」说成「暂无其他公司可取」（与行业页同一口径）
+      if (!opts.cacheOnly || res.sample.length || !res.pool || res.needSync) {
+        benchByKey.value = new Map(benchByKey.value).set(key, res);
+      }
+      if (run !== benchRun) return;        // 换档期间的收尾：结果留在原键下，界面归新一轮管
+      benchScope.value = res.scope;
       if (!opts.cacheOnly) {
         if (res.needSync) benchError.value = '本行业名录尚未同步：先到「行业分析」同步该行业，再回来调研';
-        else if (!res.sample.length) benchError.value = '同容量队列里没有可采样的公司（该容量档可能只有你自己）';
-        else log.info(`同行基准 OK：样本 ${res.sample.length} 家，队列 ${res.cohortSize} 家，失败 ${res.failed}`);
+        else if (!res.sample.length && !res.pool) benchError.value = `「${cohortScopeLabel(res.scope)}」里没有满编 + 正收入的其他公司：换一个星级档，或选「不限」`;
+        else if (!res.sample.length) benchError.value = `${cohortScopeLabel(res.scope)}：池里有 ${res.pool} 家，但没有采到样本`;
+        else log.info(`同行基准 OK：${cohortScopeLabel(res.scope)}，样本 ${res.sample.length} 家，失败 ${res.failed}`);
       }
     } catch (e) {
-      benchError.value = e instanceof Error ? e.message : String(e);
-      log.warn('同行基准调研失败', e);
+      if (run === benchRun) {
+        benchError.value = e instanceof Error ? e.message : String(e);
+        log.warn('同行基准调研失败', e);
+      }
     } finally {
-      benchLoading.value = null;
-      benchController = null;
+      if (run === benchRun) {
+        benchLoading.value = null;
+        benchController = null;
+      }
     }
+  }
+
+  /** 星级档的池子与口径（0 请求，全部来自本地名录）：星级行按钮的「池 n」、调研按钮能不能点 */
+  async function prepareBenchStars(): Promise<void> {
+    const at = benchKey.value;
+    const star = benchStar.value;
+    if (!typeId.value || !benchCapacity.value) { benchStars.value = []; benchScope.value = null; return; }
+    try {
+      const res = await benchStarPools(typeId.value, benchCapacity.value, {
+        rating: star === 'all' ? null : star,
+        excludeId: myCompanyId.value,
+      });
+      if (benchKey.value !== at) return;                 // 期间档位变了：这份口径已过期，丢弃
+      benchStars.value = res?.stars ?? [];
+      benchScope.value = res?.scope ?? null;
+    } catch (e) {
+      log.warn('星级档读取失败', e);
+    }
+  }
+
+  /** 切星级档（§13.3）：正在跑的调研中断（已采样本留在原档的结果里）；换档先吃 7 天缓存，0 请求 */
+  function setBenchStar(star: number | 'all'): void {
+    if (star === benchStar.value) return;
+    benchController?.abort();
+    benchLoading.value = null;             // 让新一轮能立刻起跑；旧一轮的收尾被令牌挡住
+    seatingController?.abort();
+    seatingLoading.value = null;
+    seatingRun++;                          // 旧一轮的排班调研到此为止：结果留在原档，界面归新档管
+    benchStarTouched = true;
+    benchStar.value = star;
+    benchError.value = null;
+    seatingError.value = null;
+    benchOpen.value = false;
+    void prepareBenchStars();
+    void surveyBench({ cacheOnly: true });
+    void surveySeating({ cacheOnly: true });
+  }
+
+  /**
+   * 同行排班调研（需求 §13.4）：与基准同一队列取周收入 Top 5，逐家名单 + 逐人属性总量 → 司内强弱档 → 逐岗强人率 → 优先岗。
+   * cacheOnly=true 只读 7 天缓存（进页 / 换档先出上次的结果，0 请求）；force=true 无视缓存重采。
+   * 没采完（中断 / 上限 / 被拒 / 连续取不到）不抛：已采的照常出结果，原因写进 seating.stopReason 由卡片显示。
+   */
+  async function surveySeating(opts: { cacheOnly?: boolean; force?: boolean } = {}): Promise<void> {
+    const key = benchKey.value;
+    if (!data.value || !benchCapacity.value || !typeId.value) return;
+    if (seatingLoading.value) return;
+    if (opts.cacheOnly && seatingByKey.value.has(key)) return;
+    seatingError.value = null;
+    const star = benchStar.value;
+    const run = ++seatingRun;
+    seatingLoading.value = { done: 0, total: seatingBudget.value };
+    seatingController = new AbortController();
+    try {
+      const res = await runSeatingSurvey({
+        typeId: typeId.value,
+        capacity: benchCapacity.value,
+        rating: star === 'all' ? null : star,
+        excludeId: myCompanyId.value,
+        force: !!opts.force,
+        cacheOnly: !!opts.cacheOnly,
+        level: seatingLevel.value,
+        signal: seatingController.signal,
+        onProgress: (p) => { if (run === seatingRun) seatingLoading.value = p; },
+      });
+      // 读缓存读不到东西就不落键（保持「还没调研」的样子）；真跑过一轮的结果（哪怕没采完）都留着，原因随结果走
+      if (!opts.cacheOnly || res.companies) seatingByKey.value = new Map(seatingByKey.value).set(key, res);
+      if (run !== seatingRun) return;       // 换档期间的收尾：结果留在原键下，界面归新一轮管
+      if (!opts.cacheOnly) {
+        if (res.needSync) seatingError.value = '本行业名录尚未同步：先到「行业分析」同步该行业，再回来调研排班';
+        else if (!res.scope.pool) seatingError.value = `「${cohortScopeLabel(res.scope)}」里没有满编 + 正收入的其他公司，没有排班可看`;
+        else if (res.companies) log.info(`同行排班 OK：${cohortScopeLabel(res.scope)}，样本 ${res.sample.length} 家，请求 ${res.requests} 次${res.truncated ? '（未采完）' : ''}`);
+      }
+    } catch (e) {
+      if (run === seatingRun) {
+        seatingError.value = e instanceof Error ? e.message : String(e);
+        log.warn('同行排班调研失败', e);
+      }
+    } finally {
+      if (run === seatingRun) {
+        seatingLoading.value = null;
+        seatingController = null;
+      }
+    }
+  }
+
+  /** 中断排班调研（已采到的属性总量逐公司落盘，下次只补没采的） */
+  function seatingAbort(): void {
+    seatingController?.abort();
+  }
+
+  /** 切换优先岗判定的宽严：只重算优先岗（纯本地，0 请求），不重采 */
+  function setSeatingLevel(level: SeatingLevel): void {
+    if (level === seatingLevel.value) return;
+    seatingLevel.value = level;
+    const s = seating.value;
+    if (!s?.stats.length) return;
+    seatingByKey.value = new Map(seatingByKey.value).set(benchKey.value, {
+      ...s, level, priority: priorityPositions(s.stats, { level, baseRate: s.baseRate, sampleCompanies: s.companies }),
+    });
   }
 
   /** 中断调研（已采样本保留，可先用已有样本出低可信结果） */
@@ -275,12 +446,13 @@ export const useEmployeesStore = defineStore('employees', () => {
     loading, stage, error, data, pos, staffing, sugOpen,
     xan, xanLoading, xanProgress, xanRed, xanYellow,
     diff, diffOpen, diffOn, yEmp, page, updatedTs,
-    bench, benchLoading, benchError, benchOpen,
+    bench, benchLoading, benchError, benchOpen, benchBodyOpen, benchStar, benchByKey, benchStars, benchScope, benchPriority, benchCapacity, myCompanyId, myRating,
+    seating, seatingByKey, seatingLoading, seatingError, seatingLevel, seatingBudget, mySeating,
     filters, sort, open, notes,
     // computed
     rows, plan, cellCtx, filtered, pages, benchDiff, benchChanges,
     // actions
     load, refresh, backfillXan, toggleRow, saveNote, saveStaffing, exportCsv, toggleSort, setFilterPos,
-    surveyBench, benchAbort, applyBench,
+    surveyBench, benchAbort, applyBench, setBenchStar, surveySeating, seatingAbort, setSeatingLevel,
   };
 });

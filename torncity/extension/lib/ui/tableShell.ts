@@ -52,7 +52,9 @@ export function tableShell(cols: TableCol[], { sortKey = '', sortDir = 0, tips =
   const ths = cols.map((c) => {
     const ind = sortable && sortKey === c.key && sortDir ? (sortDir === 1 ? '▲' : '▼') : '';
     const tip = tips[c.key] || '';
-    const cls = `g-${c.group}${c.sticky ? ' sticky-col' : ''}${sortable ? '' : ' no-sort'}`;
+    // 列的 cls（如 num）同时写到 th：表头与列内容同侧对齐（td.num 右对齐 → th.num 右对齐），
+    // 否则窄列数字贴在右边缘、表头却居中，看着像"字段与数据没对上"（v0.15.9）
+    const cls = `g-${c.group}${c.cls ? ` ${c.cls}` : ''}${c.sticky ? ' sticky-col' : ''}${sortable ? '' : ' no-sort'}`;
     const sortAttr = sortable ? `data-key="${c.key}" title="点击排序（升→降→默认）"` : '';
     const stickyAttr = c.sticky ? 'data-sticky="1"' : '';
     return `<th class="${cls}" ${sortAttr} ${stickyAttr}>${c.label}${tip ? `<span class="th-q" title="${esc(tip)}">?</span>` : ''}${ind ? ` <span class="sort-ind">${ind}</span>` : ''}</th>`;

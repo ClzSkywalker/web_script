@@ -89,7 +89,7 @@ function makeRow(
     addiction, inactivity,
     total,
     days,
-    recruit: days < 3,   // 安定期（含 0 天刚入职）：不能训练、重排锁定
+    recruit: days < 3,   // Recruit 期（72h，含入职当天）：不能训练、不能用特效；调岗不受限
     wage,
     epm: wage > 0 ? (total / wage) * 1e6 : null,   // 效能/百万日薪
     lastTs, lastSec,

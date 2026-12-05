@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildReport } from '../lib/economy/aggregate';
-import { buildFlows, cashFlowKey, composeSlices, dailyCashFlow, groupCashRows, groupDuplicates, groupItemRows } from '../lib/economy/flows';
+import { buildFlows, cashFlowKey, composeSlices, dailyCashFlow, dailyItemFlow, groupCashRows, groupDuplicates, groupItemRows, rowsOnDay } from '../lib/economy/flows';
 import { parseLogEntries, parseLogEntry } from '../lib/economy/parse';
 import { CASH_LABEL, type ItemQuote, type RawLogEntry } from '../lib/economy/types';
 
@@ -118,6 +118,51 @@ describe('按日折叠', () => {
     expect(daily[0].cumulative).toBe(90);   // 11-02 的 +30 先累加
     expect(daily[1].cumulative).toBe(30);
     expect(daily.reduce((s, d) => s + d.net, 0)).toBe(90);
+  });
+});
+
+describe('物品按日折叠', () => {
+  const row = (id: string, iso: string, kind: 'in' | 'sale' | 'use', qty: number, amount: number) =>
+    ({ id, ts: Date.parse(iso) / 1000, itemId: 94, name: 'Xanax', kind, qty, unitPrice: 60, amount });
+
+  it('逐性质折件数与市值，库存变动 = 流入 − 卖出 − 消耗，累计从区间首日累加', () => {
+    const rows = [
+      row('a', '2023-11-03T10:00:00Z', 'in', 2, 120),
+      row('b', '2023-11-03T12:00:00Z', 'sale', 1, 60),
+      row('c', '2023-11-03T23:59:59Z', 'use', 3, 180),
+      row('d', '2023-11-02T09:00:00Z', 'in', 5, 300),
+    ] as unknown as Parameters<typeof dailyItemFlow>[0];
+    const daily = dailyItemFlow(rows);
+    expect(daily.map((d) => d.date)).toEqual(['2023-11-03', '2023-11-02']);
+    expect(daily[0]).toMatchObject({
+      qtyIn: 2, valueIn: 120, qtySale: 1, valueSale: 60, qtyConsume: 3, valueConsume: 180,
+      net: -120, count: 3,
+    });
+    expect(daily[0].cumulative).toBe(180);   // 11-02 的 +300 先累加
+    expect(daily[1].cumulative).toBe(300);
+    expect(daily.reduce((s, d) => s + d.net, 0)).toBe(180);
+  });
+
+  it('没有流水的日子不造行，跨日的同一笔只落一天', () => {
+    const rows = [
+      row('a', '2023-11-01T00:00:00Z', 'in', 1, 60),
+      row('b', '2023-11-04T23:59:59Z', 'in', 1, 60),
+    ] as unknown as Parameters<typeof dailyItemFlow>[0];
+    const daily = dailyItemFlow(rows);
+    expect(daily.map((d) => d.date)).toEqual(['2023-11-04', '2023-11-01']);
+    expect(daily.every((d) => d.count === 1)).toBe(true);
+  });
+});
+
+describe('某一天的流水（下钻用）', () => {
+  it('含当天 00:00:00 与 23:59:59，隔壁日不算', () => {
+    const rows = [
+      { id: 'a', ts: Date.parse('2023-11-03T00:00:00Z') / 1000 },
+      { id: 'b', ts: Date.parse('2023-11-03T23:59:59Z') / 1000 },
+      { id: 'c', ts: Date.parse('2023-11-04T00:00:00Z') / 1000 },
+      { id: 'd', ts: Date.parse('2023-11-02T23:59:59Z') / 1000 },
+    ];
+    expect(rowsOnDay(rows, '2023-11-03').map((r) => r.id)).toEqual(['a', 'b']);
   });
 });
 

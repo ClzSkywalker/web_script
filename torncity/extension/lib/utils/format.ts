@@ -55,17 +55,23 @@ export function ago(ts: unknown): string {
   return Math.floor(s / 86400) + 'd';
 }
 
-/** Unix 秒 → 「MM-DD HH:mm」（UTC，与 Torn 日志口径一致；行展开的流水时间用） */
-export function fmtClock(ts: unknown): string {
-  const d = new Date(Number(ts) * 1000);
+/**
+ * Unix 秒 → 「MM-DD HH:mm」。
+ *
+ * `offsetMin` 是相对 UTC 的分钟偏移，默认 0（UTC，与 Torn 日志口径一致）；
+ * 飞花页传东八区 480，因为看的是"我几点飞"，得按自己的表算。
+ */
+export function fmtClock(ts: unknown, offsetMin = 0): string {
+  if (ts === null || ts === undefined || Number.isNaN(Number(ts))) return '—';
+  const d = new Date(Number(ts) * 1000 + offsetMin * 60_000);
   const p2 = (n: number) => String(n).padStart(2, '0');
   return `${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())} ${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}`;
 }
 
 /** 明细时间：单笔 MM-DD HH:mm；折叠了多笔时给出时间跨度 */
-export function fmtClockSpan(from: unknown, to: unknown, count?: number): string {
-  if (!count || count <= 1 || Number(from) === Number(to)) return fmtClock(to);
-  return `${fmtClock(from)} – ${fmtClock(to)}`;
+export function fmtClockSpan(from: unknown, to: unknown, count?: number, offsetMin = 0): string {
+  if (!count || count <= 1 || Number(from) === Number(to)) return fmtClock(to, offsetMin);
+  return `${fmtClock(from, offsetMin)} – ${fmtClock(to, offsetMin)}`;
 }
 
 /** 秒数 → `1h 27m` / `39m` / `2d 3h`（日志里的时长字段） */

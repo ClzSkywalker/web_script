@@ -25,9 +25,25 @@
 .y-delta { display: block; font-size: 10px; line-height: 1.2; font-weight: 600; }
 /* 表格分页条（§8.3：>25 行启用） */
 .pager { display: flex; align-items: center; gap: 12px; margin-top: 8px; font-size: 12px; }
+
+/* ── 主表地板（v0.16.3）：布局契约给 .page-primary 的地板是 240px（约 6 行）。本页顶部有四张卡，
+   基准卡展开时一张就占一千像素，主表被一路压到那条线上。这里抬到 700px（用户 2026-12-05 定的数：
+   表头 + 22 整行 + 横向滚动条，行高按线上实测的 29px）：顶部区块 + 地板放不下视口时由 .content
+   整页滚动（契约的降级保证），主表自己不被压扁 ── */
+.emp-page > .page-primary { min-height: 700px; }
+
+/* ── 折叠卡（v0.16.3）：岗位分布基准 / 分配建议 默认收起到只剩标题行，把高度让给主表。
+   收起时标题行自带的下边距一并收掉（卡片 = 一行标题 + 内距）；可折叠的基准卡标题行排成一行，
+   状态与按钮靠右，与同页的分配建议 / 结算前后对比两张折叠卡对齐
+   （行业详情页的基准卡不可折叠，不走这两条，排版不变） ── */
+.card.is-folded > .panel-title { margin-bottom: 0; }
+.card.is-foldable > .panel-title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.bench-fold-status { font-size: 12px; white-space: nowrap; }
 table.emp { border-collapse: separate; border-spacing: 0; font-size: 12px; }
+/* 表头与列内容同侧对齐（v0.15.9）：默认左对齐（文本列的 td 也是左对齐），num 列右对齐（见下面的 th.num）。
+   浏览器默认 th 居中——宽列拉伸后数字贴在右边缘、表头却浮在中间，看起来就是"字段与数据没对上" */
 table.emp th { position: sticky; top: 0; z-index: 3; cursor: pointer; user-select: none; font-weight: 600;
-  font-size: 10.5px; letter-spacing: .04em; color: var(--c-dim); background: #191d22;
+  font-size: 10.5px; letter-spacing: .04em; color: var(--c-dim); background: #191d22; text-align: left;
   padding: 7px 9px; border-bottom: 1px solid #2b3138; white-space: nowrap; }
 /* 分组色标：顶部 2px 细条 + 分组色文字（替代旧版整块饱和色表头，视觉焦点回到数字）
    注意：选择器必须带 table.emp 前缀——`table.emp th`（0,1,2）比裸 `th.g-x`（0,1,1）权重高，
@@ -46,6 +62,8 @@ table.emp tbody tr:last-child td { border-bottom: none; }
 table.emp tbody tr:hover td { background: #1b2128; }
 table.emp tbody tr:hover td.sticky-col { box-shadow: inset 2px 0 0 var(--c-accent); }
 table.emp td.num { text-align: right; font-variant-numeric: tabular-nums; }
+/* num 列表头跟着右对齐（tableShell 把列 cls 写到 th；0,2,2 压过上面的 th 通用规则） */
+table.emp th.num { text-align: right; }
 table.emp th .th-q { display: inline-block; width: 12px; height: 12px; line-height: 12px; text-align: center;
   border-radius: 50%; background: #39414b; color: #aab2bd; font-size: 9px; font-weight: 400;
   margin-left: 4px; vertical-align: 1px; }
@@ -113,3 +131,43 @@ textarea.note-in { width: 100%; min-height: 52px; background: #0e1013; color: va
 .bench-emp th.al-l { text-align: left; }
 .bench-emp th.al-r { text-align: right; }
 .bench-emp th.sp, .bench-emp td.sp { width: auto; padding: 0; }
+
+/* ── 排班分布（需求 §13.7「基准卡 · 排班表」）：挂在基准卡分布表下方，回答「强的人坐哪、弱的人坐哪」。
+   分布条三段 = 强 / 中 / 弱（各公司内属性总量前 1/3 / 中间 / 后 1/3）；颜色只取 tokens ── */
+.seat-block { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--c-border); }
+.seat-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+.seat-title { font-size: 13px; font-weight: 700; color: #fff; white-space: nowrap; }
+.seat-idle { font-size: 12px; padding: 4px 2px; line-height: 1.6; }
+.seat-verdict { border: 1px solid var(--c-border); border-radius: 8px; padding: 8px 10px; background: #1b2026; }
+.seat-verdict.ok { border-color: #2c4536; background: #182219; }
+/* 结论行会列 4 个岗位，比基准卡的「共识编制」长：允许换行（.bench-big 默认 nowrap 会把行尾截掉） */
+.seat-verdict .bench-big { white-space: normal; line-height: 1.45; }
+.seat-lv-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 6px; font-size: 11px; }
+.seat-lv { font: inherit; font-size: 11px; color: var(--c-text); background: #2a2f36; border: 1px solid #3d444d; border-radius: 5px;
+  padding: 1px 8px; cursor: pointer; }
+.seat-lv:hover { border-color: #566070; }
+.seat-lv.on { border-color: var(--c-accent); background: #2a1a1e; color: #fff; }
+.seat-tbl { margin-top: 6px; }
+.seat-cell { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.seat-bar { display: inline-flex; flex: 1 1 70px; min-width: 70px; height: 12px; border-radius: 3px; overflow: hidden; background: #262b31; }
+.seat-bar i { display: block; height: 100%; }
+.seat-bar .hi, .seat-key.hi { background: var(--c-green); }
+.seat-bar .md, .seat-key.md { background: #5b6472; }
+.seat-bar .lo, .seat-key.lo { background: var(--c-yellow); }
+.seat-n { font-size: 11px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.seat-legend { font-size: 11px; margin-top: 6px; line-height: 1.6; }
+.seat-key { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin: 0 4px 0 2px; vertical-align: -1px; }
+.seat-rows { display: none; margin-top: 6px; }
+.seat-row { border-bottom: 1px solid #22282e; padding: 6px 2px; font-size: 12px; }
+.seat-row:last-child { border-bottom: none; }
+.bench-emp th.al-c, .bench-emp td.al-c { text-align: center; }
+.bench-strong { font-size: 11px; }
+/* 证据区样本表：文字列换行而不是横向滚动；调研过排班的公司下面跟一行副行（强的人坐在哪），两行算一条 */
+.bench-ev th.wrap, .bench-ev td.wrap { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.5; }
+.bench-ev tr.main td { border-bottom: none; }
+.bench-ev tr.sub td { padding-top: 0; padding-bottom: 6px; background: var(--c-bg); }
+.bench-ev tbody tr.sub:hover td { background: #1b2128; }
+@media (max-width: 719px) {
+  .seat-tbl { display: none; }
+  .seat-rows { display: block; }
+}

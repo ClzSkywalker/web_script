@@ -1,4 +1,5 @@
 import { defineConfig } from 'wxt';
+import { pwaBuildDone } from './scripts/pwa-build';
 
 // manifest 生成规则：沿用旧 manifest.json 的全部语义字段
 // （name/description/version 来自 package.json；icons 走 public/icon/{16,48,128}.png 自动接线）
@@ -24,7 +25,10 @@ export default defineConfig({
     host_permissions: ['https://api.torn.com/*', 'https://www.torn.com/*'],
     // optional_host_permissions：ffscouter.com（阅兵，点按钮时申请）+ WebDAV 云备份按用户配置的网盘 origin
     //   动态申请（chrome.permissions.request，配置保存时弹授权确认）——manifest 不预授权任意域，保持最小权限
-    optional_host_permissions: ['https://ffscouter.com/*', 'https://*/*', 'http://*/*'],
+    optional_host_permissions: ['https://ffscouter.com/*', 'https://torn-oracle.duckdns.org/*', 'https://*/*', 'http://*/*'],
     action: { default_title: 'Torn 工作台' },
   },
+  // PWA 构建（`wxt build --mode pwa -e popup`）：产物定稿后补 Web 清单 / Service Worker / 图标并改写入口页。
+  // 其它 mode 下钩子直接返回，扩展构建不受影响（docs/common/PWA-技术文档.md §4）
+  hooks: { 'build:done': pwaBuildDone },
 });

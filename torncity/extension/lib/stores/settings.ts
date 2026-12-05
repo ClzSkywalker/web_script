@@ -11,6 +11,8 @@ import { useAppStore } from './app';
 import { storageGetFFKey, storageSetFFKey, checkFFKey, ensureFfPermission, type FfKeyInfo } from '../faction-war';
 import { checkLogAccess } from '../economy/collect';
 import { DM_BRIDGE_KEY, isDmBridgeEnabled } from '../torn-site/chatClient';
+import { Oracle, ensureOraclePermission, friendlyOracle, type OracleError } from '../travel';
+import { mirrorCredentials } from '../app/credentialsBackup';
 
 /** key 权限级别（官方 key/info 的 access_level）：1 Public Only / 2 Minimal / 3 Limited / 4 Full */
 export const ACCESS_LEVEL = { FULL: 4 } as const;
@@ -38,6 +40,11 @@ export const useSettingsStore = defineStore('settings', () => {
   const logChecking = ref(false);
   // —— 原生私聊调起（React fiber 直调，默认关闭；见 chatClient.ts 的合规说明） ——
   const dmBridge = ref(false);
+  // —— 飞花 · Torn Oracle token（可选第三方只读数据源；只存本机，不进备份） ——
+  const oracleTokenInput = ref('');
+  const oracleHasToken = ref(false);
+  const oracleInfo = ref<{ torn_name: string | null; premium: boolean; discord_linked: boolean } | null>(null);
+  const oracleValidating = ref(false);
 
   /** 进入设置页的初始化：key 徽标 / 已存 key 明文回显 / 阈值回填 / 已配置 key 的静默校验 */
   async function init() {
@@ -48,6 +55,7 @@ export const useSettingsStore = defineStore('settings', () => {
     xanRed.value = (await getSetting<number>('xanRed')) ?? CONFIG.XAN_RED_DEFAULT;
     xanYellow.value = (await getSetting<number>('xanYellow')) ?? CONFIG.XAN_YELLOW_DEFAULT;
     dmBridge.value = await isDmBridgeEnabled();
+    await initOracle();
     const ffKey = await storageGetFFKey();
     if (ffKey) ffKeyInput.value = ffKey;                // 独立 FF key 同样回显（掩码显示）；清空输入框再保存 = 回退主 key（语义不变）
     ffHasCustomKey.value = !!ffKey;
@@ -84,7 +92,11 @@ export const useSettingsStore = defineStore('settings', () => {
         }
         return false;
       }
-      if (save) await API.setKey(key);
+      if (save) {
+        await API.setKey(key);
+        // 凭据随备份走：改了主 key 立刻重镜像，否则这次页面会话里做的备份带走的还是旧 key
+        await mirrorCredentials();
+      }
       app.setKeyBadge(true);
       // 补充玩家名（仅保存时多花 1 次请求；失败不影响校验结论）
       if (save) {
@@ -120,6 +132,7 @@ export const useSettingsStore = defineStore('settings', () => {
     try {
       if (!typed) {
         await storageSetFFKey(null);
+        await mirrorCredentials();
         ffHasCustomKey.value = false;
         ffInfo.value = null;
         toast('已清除独立 FF key（阅兵将使用主 key）', 'info');
@@ -137,6 +150,7 @@ export const useSettingsStore = defineStore('settings', () => {
         return false;
       }
       await storageSetFFKey(typed);
+      await mirrorCredentials();
       ffHasCustomKey.value = true;
       ffInfo.value = r.info;
       toast(r.info.isRegistered ? 'FF key 已保存：该 key 已注册到 ffscouter' : 'FF key 已保存，但该 key 未注册（先用它到 ffscouter.com 注册）', r.info.isRegistered ? 'success' : 'warning', 6000);
@@ -169,6 +183,68 @@ export const useSettingsStore = defineStore('settings', () => {
     }
   }
 
+  /** 飞花 token：进设置页先看有没有、有就静默验一次（拿名字与 premium 档位） */
+  async function initOracle(): Promise<void> {
+    oracleHasToken.value = await Oracle.haveToken();
+    if (!oracleHasToken.value) { oracleInfo.value = null; return; }
+    try {
+      const me = await Oracle.me(true);
+      oracleInfo.value = {
+        torn_name: me.torn_name || null, premium: me.premium === true, discord_linked: me.discord_linked === true,
+      };
+    } catch (e) {
+      const err = e as OracleError;
+      oracleInfo.value = null;
+      if (err.code === 'bad_token') toast('飞花 token 已失效，请重新粘贴', 'warning', 5000);
+    }
+  }
+
+  /** 保存并校验飞花 token：先申请 torn-oracle 的可选权限，再 /me 验一次，通过才入库 */
+  async function saveOracleToken(): Promise<boolean> {
+    const typed = oracleTokenInput.value.trim();
+    if (!typed) { toast('请粘贴 Torn Oracle token（orc_ 开头）', 'warning'); return false; }
+    if (!/^orc_[A-Za-z0-9_-]{20,}$/.test(typed)) {
+      toast(/^[A-Za-z0-9]{16}$/.test(typed) ? '这是 Torn API key，不是 Torn Oracle token' : 'token 应以 orc_ 开头', 'warning', 5000);
+      return false;
+    }
+    oracleValidating.value = true;
+    try {
+      // 授权必须在用户手势的同步段里发出：本函数由按钮点击直接调用，第一个 await 前已进入
+      if (!(await ensureOraclePermission())) {
+        toast('需要授权 torn-oracle.duckdns.org 才能校验 token（授权弹窗被拒绝）', 'warning', 6000);
+        return false;
+      }
+      await Oracle.setToken(typed);
+      const me = await Oracle.me(true);
+      oracleHasToken.value = true;
+      oracleInfo.value = {
+        torn_name: me.torn_name || null, premium: me.premium === true, discord_linked: me.discord_linked === true,
+      };
+      oracleTokenInput.value = '';
+      await mirrorCredentials();
+      toast('飞花已连接：' + (me.torn_name || '账号已校验'), 'success');
+      return true;
+    } catch (e) {
+      const err = e as OracleError;
+      await Oracle.setToken(null);
+      oracleHasToken.value = false;
+      oracleInfo.value = null;
+      toast('校验失败：' + (err.code ? friendlyOracle(err.code) : err.message), 'error', 6000);
+      return false;
+    } finally {
+      oracleValidating.value = false;
+    }
+  }
+
+  async function clearOracleToken(): Promise<void> {
+    await Oracle.setToken(null);
+    await mirrorCredentials();
+    oracleHasToken.value = false;
+    oracleInfo.value = null;
+    oracleTokenInput.value = '';
+    toast('已断开飞花账号（随时可以重新粘贴 token）', 'info');
+  }
+
   /** 清除全部本地数据（IndexedDB 各 store + 本机 API key / FF key） */
   async function wipe() {
     const { DB } = await import('../core/db');
@@ -176,6 +252,10 @@ export const useSettingsStore = defineStore('settings', () => {
     await DB.clearAll();
     await API.setKey(null);
     await storageSetFFKey(null);
+    await Oracle.setToken(null);
+    oracleHasToken.value = false;
+    oracleInfo.value = null;
+    oracleTokenInput.value = '';
     logAccess.value = null;
     keyInfo.value = null;
     keyInput.value = '';
@@ -192,6 +272,8 @@ export const useSettingsStore = defineStore('settings', () => {
     keyInfo, validating, keyInput, xanRed, xanYellow,
     ffKeyInput, ffHasCustomKey, ffInfo, ffValidating,
     logAccess, logChecking, dmBridge,
+    oracleTokenInput, oracleHasToken, oracleInfo, oracleValidating,
     init, validateKey, saveXan, validateFFKey, setDmBridge, checkEconomyLog, wipe,
+    initOracle, saveOracleToken, clearOracleToken,
   };
 });

@@ -16,3 +16,38 @@ label.tgt-f {
   cursor: pointer;
   font-size: 12px;
 }
+
+/* 地区分布统计条（views/faction-war/RegionStats）：「地区名 + 人数」胶囊；0 人变暗、被「地区」筛选选中的描边 */
+.region-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  font-size: 12px;
+}
+.rchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 1px 8px;
+  border-radius: 10px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  background: #0e1013;
+  border: 1px solid #3d444d;
+}
+.rchip b { font-weight: 600; }
+.rchip.zero { opacity: .55; }
+.rchip.on { border-color: var(--c-accent); }
+
+/* 分组模式的地区标题行（TargetsTable grouped）：横跨整行；城内组蓝色、海外组紫色（与位置徽标同色） */
+table.emp tbody tr.grp-row td {
+  background: #191d22;
+  border-top: 1px solid #2b3138;
+  border-bottom: 1px solid #2b3138;
+}
+table.emp tbody tr.grp-row:hover td { background: #191d22; }
+.grp-cell b { color: #fff; margin-right: 8px; }
+.grp-cell .dim { margin-left: 8px; }

@@ -1,0 +1,178 @@
+/* 飞花页（docs/飞花/需求文档.md §4 A 档）：只读看板。颜色/间距只取 tokens，控件复用 ui.css 的 .btn/.in/.badge/.banner */
+
+.travel { display: flex; flex-direction: column; gap: 2px; }
+.travel .chip { font-size: 11px; color: var(--c-dim); border: 1px solid var(--c-border); border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
+.travel .spacer { flex: 1; }
+.travel .money { font-family: var(--mono); color: var(--c-green); }
+.travel .t-clock { font-family: var(--mono); }
+.travel .num { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.travel .go { color: var(--c-green); }
+.travel .warn { color: var(--c-yellow); }
+.travel .bad { color: var(--c-red); }
+.travel .dim { color: var(--c-dim); }
+.travel .muted { color: var(--c-faint); }
+.travel .o-sub { display: block; font-size: 11px; color: var(--c-faint); margin-top: 1px; font-family: var(--font); }
+
+/* 数字/时间一律等宽，列才对得齐 */
+.travel .t-kv-v, .travel .t-sum, .travel .t-leg, .travel .t-alt, .travel .t-legs-h, .travel .t-alts-h { font-variant-numeric: tabular-nums; }
+
+/* ── 未连接账号：整页只有一张引导卡（D3） ── */
+.t-gate { text-align: center; padding: 22px 16px; }
+.t-gate-t { color: var(--c-text); margin: 4px 0 6px; }
+.t-gate-acts { display: flex; gap: 10px; align-items: center; justify-content: center; margin-top: 12px; flex-wrap: wrap; }
+.t-gate-note { font-size: 11px; }
+
+/* ── 站位条：我现在在哪 + 业务参数入口（D23） ── */
+.t-where { display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  background: #171b20; border: 1px solid #262c33; border-radius: 8px; padding: 7px 12px; }
+.t-lead { font-weight: 600; color: #fff; }
+.t-age { margin-left: auto; font-size: 11px; color: var(--c-faint); font-family: var(--mono); }
+.t-where .warn { color: var(--c-yellow); }
+
+/* ── 下一站：这趟值不值 ── */
+.t-next { display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  background: linear-gradient(180deg, #232a31, #1d2228); border: 1px solid #33404a; border-radius: 8px; padding: 9px 12px; }
+.t-flag { font-size: 22px; line-height: 1; }
+.t-next-what { min-width: 0; }
+.t-k { font-size: 11px; color: var(--c-faint); letter-spacing: .04em; }
+.t-v { font-size: 14px; color: #fff; font-weight: 600; }
+.t-sub { font-size: 12px; color: var(--c-dim); }
+.t-next-m { margin-left: auto; text-align: right; }
+
+/* ── 卡头 / 参数行 ── */
+.t-card-h { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.t-card-h h3 { margin: 0; font-size: 13px; font-weight: 700; color: #fff; }
+.t-in { max-width: 168px; }
+.t-num { width: 66px; }
+.t-params { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
+.t-p { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.t-hint { font-size: 11px; }
+.t-type { font-size: 10px; color: var(--c-dim); border: 1px solid #303740; border-radius: 4px; padding: 0 4px; margin-left: 4px; }
+.t-empty { padding: 18px 6px; text-align: center; font-size: 12px; }
+.t-run { display: inline-flex; align-items: center; gap: 6px; }
+.t-run.busy { opacity: .8; }
+.t-spin { width: 11px; height: 11px; border-radius: 50%; border: 2px solid #3c4650; border-top-color: var(--c-accent);
+  animation: t-spin .8s linear infinite; display: inline-block; }
+@keyframes t-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .t-spin { animation-duration: 2.4s; } }
+.t-runline { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--c-text);
+  padding: 6px 10px; margin-bottom: 8px; border: 1px solid #2c3540; border-radius: 7px; background: #1a1f25; }
+.t-plan-when { font-size: 11px; margin-top: 6px; }
+.t-plan-stale { color: var(--c-yellow); margin-left: 6px; }
+.t-plan-line { font-size: 11px; margin-top: 6px; line-height: 1.6; }
+.t-lead-line { font-size: 11px; margin: -2px 0 8px; }
+
+/* ── 商店表 ── */
+.t-nm { color: var(--c-text); }
+.t-restock { white-space: nowrap; }
+
+/* ── 出口排行 ── */
+.t-ranks { display: flex; flex-direction: column; gap: 5px; }
+.t-rank-grp { display: flex; align-items: center; gap: 8px; font-size: 12px; margin-top: 4px; }
+.t-rank-grp-t { color: #fff; font-weight: 600; }
+.t-rk { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: 8px; align-items: center;
+  padding: 6px 8px; border: 1px solid #262c33; border-radius: 7px; background: #1c2126; }
+.t-rk.is-next { border-color: #3d4a56; background: #20262d; }
+.t-rk-pos { font-family: var(--mono); color: var(--c-faint); font-size: 11px; }
+.t-rk-nm { font-size: 12px; color: var(--c-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.t-rk-main { min-width: 0; }
+.t-rk-mt { font-family: var(--mono); font-size: 12px; color: var(--c-green); text-align: right; }
+.t-rk-mt small { display: block; color: var(--c-faint); font-size: 10px; font-family: var(--mono); }
+.t-rank-note { font-size: 11px; margin: -4px 0 8px; }
+
+.t-foot { font-size: 11px; margin-top: 4px; }
+
+/* ── 计划国家 chips ── */
+.t-countries { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; margin: 2px 0 8px; }
+.t-cc { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px;
+  border: 1px solid var(--c-border); color: var(--c-dim); cursor: pointer; user-select: none; }
+.t-cc.on { border-color: #3a4a58; background: #20262d; color: var(--c-text); }
+.t-cc input { margin: 0; accent-color: var(--c-accent); }
+
+/* ── 小标签：现在有货 / 等补货 / 先等 12m ── */
+.t-tag { display: inline-block; font-size: 10px; line-height: 1.5; padding: 0 5px; border-radius: 4px;
+  border: 1px solid #303740; color: var(--c-dim); margin-left: 6px; white-space: nowrap; vertical-align: 1px; }
+.t-tag.warn { border-color: #4a422a; color: var(--c-yellow); }
+.t-mul { font-family: var(--mono); color: var(--c-dim); margin-left: 6px; font-weight: 400; }
+.t-flag-s { font-size: 13px; margin-right: 2px; }
+
+/* ── 物品图标（Torn 官方 id 规则直链） ── */
+.t-icon { width: 18px; height: 18px; object-fit: contain; vertical-align: -3px; margin-right: 4px;
+  flex: 0 0 auto; image-rendering: -webkit-optimize-contrast; }
+.t-icon-lg { width: 34px; height: 34px; margin-right: 0; }
+
+/* ── 三档单价：买价 · 官方回收 · 市价 ── */
+.t-prices { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 4px; }
+.t-prices > span { display: inline-flex; align-items: baseline; gap: 4px; }
+.t-prices i { font-style: normal; font-size: 10px; color: var(--c-faint); }
+.t-prices b { font-family: var(--mono); font-size: 11px; font-weight: 600; color: var(--c-text); }
+.t-alt-pp { display: block; font-size: 10px; color: var(--c-faint); font-family: var(--mono); margin-top: 1px; }
+
+/* ── 时间轴：06:15 起飞 → 08:06 落地 → 09:57 回城 ── */
+.t-tl { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; font-size: 11px;
+  font-family: var(--mono); color: var(--c-dim); margin-top: 2px; }
+.t-ar { color: var(--c-faint); }
+
+/* ── 关键数字格：要带 / 利润 / 每分钟 / 把握 ── */
+.t-kvs { display: flex; gap: 18px; flex-wrap: wrap; margin-left: auto; }
+.t-kv { display: flex; flex-direction: column; gap: 1px; text-align: right; min-width: 62px; }
+.t-kv-v { font-family: var(--mono); font-size: 14px; font-weight: 600; color: #fff; }
+
+/* ── 这一趟：一个大答案 + 一排数字 ── */
+.t-hero { display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  background: linear-gradient(180deg, #232a31, #1d2228); border: 1px solid #33404a; border-radius: 8px; padding: 10px 12px; }
+.t-hero-l { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.t-hero-what { min-width: 0; }
+.t-hero-what .t-v { display: flex; align-items: baseline; flex-wrap: wrap; }
+
+/* 这一趟 / 行程共用行网格：# · 主体 · 要带 · 利润 · $/分·把握 */
+.t-alts, .t-legs { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; }
+.t-nums { display: contents; }
+.t-alts-h, .t-legs-h { display: grid; grid-template-columns: 22px minmax(0, 1fr) 92px 104px 156px; gap: 8px;
+  font-size: 10px; color: var(--c-faint); padding: 0 9px 2px; letter-spacing: .04em; }
+.t-alt, .t-leg { display: grid; grid-template-columns: 22px minmax(0, 1fr) 92px 104px 156px; gap: 8px;
+  align-items: center; padding: 6px 8px; border: 1px solid #262c33; border-radius: 7px; background: #1c2126;
+  font-family: var(--mono); font-size: 12px; }
+.t-alt-n, .t-leg-n { color: var(--c-faint); font-size: 11px; }
+.t-alt-what, .t-leg-main { min-width: 0; font-family: var(--font); }
+.t-leg-main > .t-leg-when { font-size: 12px; color: var(--c-text); }
+.t-alt-what { font-size: 12px; color: var(--c-text); display: block; overflow: hidden; text-overflow: ellipsis; }
+.t-alts-h > .num, .t-legs-h > .num { text-align: right; }
+
+/* 排序切换：只重排手里的池子，不重新联网（D28） */
+.t-one-sort { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 11px; flex-wrap: wrap; }
+.t-one-sort-sel { font-size: 11px; padding: 2px 6px; height: auto; }
+
+/* ── 候选对照（折叠） ── */
+.t-cand { margin-top: 10px; }
+.t-cand > summary { cursor: pointer; font-size: 11px; padding: 3px 0; }
+.t-cand > summary:hover { color: var(--c-text); }
+.t-cand-row { border-style: dashed; }
+
+/* ── 行程汇总条 ── */
+.t-sum { display: flex; gap: 20px; flex-wrap: wrap; align-items: flex-end;
+  border: 1px solid #2c3540; border-radius: 8px; background: #1a1f25; padding: 8px 12px; }
+.t-sum .t-kv { text-align: left; }
+.t-plan { display: flex; flex-direction: column; gap: 0; }
+
+@media (max-width: 719px) {
+  .t-next-m { margin-left: 0; text-align: left; }
+  .t-in { max-width: 100%; }
+  .t-kvs { margin-left: 0; gap: 14px; }
+  .t-sum { gap: 12px; }
+  /* 窄屏：表头收掉，# 与主体一行，三个数字并排退到第二行 */
+  .t-alts-h, .t-legs-h { display: none; }
+  .t-alt, .t-leg { grid-template-columns: 18px minmax(0, 1fr); row-gap: 3px; }
+  .t-nums { grid-column: 2 / -1; display: flex; gap: 14px; flex-wrap: wrap;
+    font-size: 11px; text-align: left; }
+  .t-nums .num { text-align: left; }
+}
+
+/* ── 宽屏两栏（V2，与设计稿一致）：≥1200px 商店表与排行并排，窄屏回单列 ── */
+.travel { max-width: 1240px; margin: 0 auto; width: 100%; }
+.t-cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; }
+@media (min-width: 1200px) {
+  .t-cols { grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 10px; align-items: start; }
+}
+
+.t-money { font-family: var(--mono); font-size: 15px; font-weight: 600; }
