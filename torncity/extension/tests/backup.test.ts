@@ -3,7 +3,7 @@ import { describe, it, expect } from 'vitest';
 import {
   BACKUP_FORMAT, BACKUP_DOMAINS, CONTAINER_VER, getDomain,
   partitionDomain, filterSensitiveSetting, fnv1aHex, rowsHash, shardChanged, isOverdue,
-  planAutoExport, planManualExport, autoPath, manualPath, roundStamp,
+  planAutoExport, planManualExport, autoPath, manualPath, roundStamp, cloudCutoff, shardKeyFromFileName,
   validateBackupFile, planImport,
   type Watermarks,
 } from '../lib/core/backup/registry';
@@ -18,10 +18,10 @@ const notes = must(getDomain('employee-notes'));
 const finRow = (date: string, income: number) => ({ date, ts: 0, source: 'collect', raw: { dailyIncome: income } });
 
 describe('备份域注册表', () => {
-  it('12 个域 id 与 store/keyPath 冻结映射（需求 §3；v0.5.8 增训练快照域，v0.6 增经济收益四域，v0.7 增行业周快照域、监视目标域）', () => {
+  it('8 个域 id 与 store/keyPath 冻结映射（需求 §3；v0.6 增经济收益域（v12 起 manual 并入 config），v0.7 增行业周快照域、监视目标域；2026-12-06 移除 economy-snapshots / faction-targets / training-snapshots，economy-logs 改名 logs 按月分片）', () => {
     expect(BACKUP_DOMAINS.map((d) => d.id)).toEqual([
-      'company-finance', 'employee-snapshots', 'employee-notes', 'industry-weekly', 'faction-targets', 'training-snapshots',
-      'economy-logs', 'economy-snapshots', 'economy-manual', 'economy-config', 'watch-targets', 'settings',
+      'company-finance', 'employee-snapshots', 'employee-notes', 'industry-weekly',
+      'logs', 'economy-config', 'watch-targets', 'settings',
     ]);
     expect(finance.store).toBe('finance_daily');
     expect(snapshots.store).toBe('snapshots');
@@ -30,19 +30,27 @@ describe('备份域注册表', () => {
     expect(settings.keyPath).toBe('key');
     expect(finance.dateKey).toBeDefined();
     expect(notes.dateKey).toBeUndefined();   // 无日期键 → 单文件域
-    expect(must(getDomain('faction-targets')).store).toBe('faction_targets');  // v3：帮派战目标快照（单文件域）
     const watchTargets = must(getDomain('watch-targets'));                     // v10：监视目标（单文件，按 xid 判重）
     expect(watchTargets.store).toBe('watch_target');
     expect(watchTargets.keyPath).toBe('xid');
     expect(watchTargets.dateKey).toBeUndefined();
-    const training = must(getDomain('training-snapshots'));                    // v4：训练规划每日快照（按年分片）
-    expect(training.store).toBe('training_daily');
-    expect(training.keyPath).toBe('date');
-    expect(training.dateKey).toBeDefined();
-    // 经济收益（docs/经济收益/需求文档.md §11）：日志按年分片，快照按日期，手动项/配置单文件
-    expect(must(getDomain('economy-logs')).dateKey?.({ ts: 1_700_000_000 })).toBe('2023');
-    expect(must(getDomain('economy-snapshots')).dateKey?.({ date: '2026-11-30' })).toBe('2026-11-30');
-    expect(must(getDomain('economy-manual')).dateKey).toBeUndefined();
+    expect(getDomain('faction-targets')).toBeUndefined();                      // 2026-12-06：彻底移除备份域（重扫即覆盖的纯缓存）
+    expect(getDomain('training-snapshots')).toBeUndefined();                   // 2026-12-06：彻底移除备份域（天数纯公式后历史快照价值低）
+    // 个人日志（原 economy-logs，2026-12-06 改名 + 按月分片）：ts → YYYY-MM，当月文件小、历史月份不再重传
+    const logs = must(getDomain('logs'));
+    expect(logs.dateKey?.({ ts: 1_700_000_000 })).toBe('2023-11');
+    expect(logs.shardByMonth).toBe(true);
+    expect(logs.cloudMonths).toBe(3);                                          // 云端只保留最近 3 个月（用户 2026-12-06）
+    expect(getDomain('economy-logs')).toBeUndefined();                         // 改名后旧 id 不存在（老文件走别名）
+    expect(getDomain('economy-manual')).toBeUndefined();                       // 2026-12-06：并入 economy-config（DB v12）
+    expect(must(getDomain('economy-config')).version).toBe(2);                 // v2 = 行含 kind（config / manual 同表）
+    // 布局 v2（2026-12-06）：公司三域收进 company/ 组，文件名用短名
+    expect(finance.group).toBe('company');
+    expect(finance.fileBase).toBe('finance');
+    expect(snapshots.group).toBe('company');
+    expect(snapshots.fileBase).toBe('employee');
+    expect(notes.group).toBe('company');
+    expect(notes.fileBase).toBe('employee-notes');
     // 行业周快照（docs/行业分析/技术文档.md §11）：按 week 年份分片，只备份不可再生的周聚合
     const industry = must(getDomain('industry-weekly'));
     expect(industry.store).toBe('industry_week');
@@ -122,13 +130,14 @@ describe('导出计划与路径（需求 §5.1）', () => {
     { domain: settings, rows: [{ key: 'xanRed', value: 2 }] },
   ];
 
-  it('auto 计划：分年域出年份文件，单文件域平铺无子文件夹', () => {
+  it('auto 计划：分组域收进组目录用短名，未分组分年域出年份文件，单文件域平铺无子文件夹', () => {
     const plans = planAutoExport(inputs, {}, '0.4.0', 1234);
     const files = plans.map((p) => p.filename);
-    expect(files).toContain('TornWorkbench/auto/company-finance/2025.json');
-    expect(files).toContain('TornWorkbench/auto/company-finance/2026.json');
+    expect(files).toContain('TornWorkbench/auto/company/finance-2025.json');
+    expect(files).toContain('TornWorkbench/auto/company/finance-2026.json');
     expect(files).toContain('TornWorkbench/auto/settings.json');
     expect(files.some((f) => f.includes('TornWorkbench/auto/settings/'))).toBe(false);
+    expect(files.some((f) => f.includes('TornWorkbench/auto/company-finance'))).toBe(false);   // v1 布局不再产出
   });
 
   it('auto 计划：水位线命中 → 零写入（auto 二次运行）', () => {
@@ -139,19 +148,20 @@ describe('导出计划与路径（需求 §5.1）', () => {
     // 一行内容变化（count 不变）→ 只重写受影响分片
     const edited = [{ domain: finance, rows: [finRow('2025-05-05', 777), finRow('2026-01-01', 2)] }, inputs[1]];
     const second = planAutoExport(edited, wm, '0.4.0', 3);
-    expect(second.map((p) => p.filename)).toEqual(['TornWorkbench/auto/company-finance/2025.json']);
+    expect(second.map((p) => p.filename)).toEqual(['TornWorkbench/auto/company/finance-2025.json']);
   });
 
   it('manual 计划：全量不比水位线，路径含轮次目录', () => {
     const plans = planManualExport(inputs, '0.4.0', 1, '20261129-193000');
-    expect(plans.map((p) => p.filename)).toContain('TornWorkbench/manual/20261129-193000/company-finance/2025.json');
+    expect(plans.map((p) => p.filename)).toContain('TornWorkbench/manual/20261129-193000/company/finance-2025.json');
     expect(plans.map((p) => p.filename)).toContain('TornWorkbench/manual/20261129-193000/settings.json');
   });
 
-  it('manualPath/autoPath 单文件域无子文件夹；roundStamp 本地时间格式', () => {
-    expect(manualPath('R', 'employee-notes', 'all')).toBe('TornWorkbench/manual/R/employee-notes.json');
-    expect(manualPath('R', 'employee-snapshots', '2026')).toBe('TornWorkbench/manual/R/employee-snapshots/2026.json');
-    expect(autoPath('employee-notes', 'all')).toBe('TornWorkbench/auto/employee-notes.json');
+  it('manualPath/autoPath：分组域短名 + 未分组单文件域平铺；roundStamp 本地时间格式', () => {
+    expect(manualPath('R', notes, 'all')).toBe('TornWorkbench/manual/R/company/employee-notes.json');
+    expect(manualPath('R', snapshots, '2026')).toBe('TornWorkbench/manual/R/company/employee-2026.json');
+    expect(autoPath(notes, 'all')).toBe('TornWorkbench/auto/company/employee-notes.json');
+    expect(autoPath(snapshots, '2026')).toBe('TornWorkbench/auto/company/employee-2026.json');
     expect(roundStamp(new Date(2026, 10, 29, 19, 3, 7))).toBe('20261129-190307');
   });
 
@@ -186,6 +196,34 @@ describe('导入校验与判重（需求 §7）', () => {
     expect(bad({ domainVer: 3 })).toContain('版本较新');
     expect(validateBackupFile('str').ok).toBe(false);
     expect(validateBackupFile({ ...goodFile, rows: 'x' }).ok).toBe(false);
+  });
+
+  it('老备份兼容：economy-manual 文件按 economy-config 域导入（2026-12-06 合并域）', () => {
+    const legacy = { ...goodFile, domain: 'economy-manual', domainVer: 1 };
+    const v = validateBackupFile(legacy);
+    expect(v.ok).toBe(true);
+    if (v.ok) expect(v.file.domain).toBe('economy-config');
+  });
+
+  it('老备份兼容：economy-logs 文件按 logs 域导入（2026-12-06 改名；按年分片的旧行照常入库）', () => {
+    const legacy = { ...goodFile, domain: 'economy-logs', domainVer: 1, shard: { type: 'year', year: 2024, from: '2024', to: '2024', count: 2 } };
+    const v = validateBackupFile(legacy);
+    expect(v.ok).toBe(true);
+    if (v.ok) expect(v.file.domain).toBe('logs');
+  });
+
+  it('云端保留窗口：cloudCutoff 含当月共 N 个月（UTC 口径）；shardKeyFromFileName 是 davSegments 命名的逆运算', () => {
+    const logs = must(getDomain('logs'));
+    expect(cloudCutoff(logs, new Date(Date.UTC(2026, 11, 6, 7, 28)))).toBe('2026-10');   // N=3：2026-10/11/12
+    expect(cloudCutoff(logs, new Date(Date.UTC(2027, 0, 1)))).toBe('2026-11');           // 跨年回退
+    expect(cloudCutoff(settings)).toBeNull();                                            // 无窗口的域
+    expect(cloudCutoff({ ...logs, cloudMonths: undefined })).toBeNull();
+    // 文件名反解：未分组分片域 = `${shardKey}.json`；分组域 = `${短名}-${shardKey}.json`；单文件域 → null
+    expect(shardKeyFromFileName(logs, '2026-08.json')).toBe('2026-08');
+    expect(shardKeyFromFileName(logs, 'logs.json')).toBeNull();
+    expect(shardKeyFromFileName(finance, 'finance-2026.json')).toBe('2026');
+    expect(shardKeyFromFileName(finance, 'employee-notes.json')).toBeNull();
+    expect(shardKeyFromFileName(settings, 'settings.json')).toBeNull();
   });
 
   it('merge 判重：已有键跳过（先到先得），新键新增', () => {

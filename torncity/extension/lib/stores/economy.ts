@@ -8,7 +8,7 @@ import { DONATOR_ITEM_ID } from '../economy/types';
 import { DB } from '../core/db';
 import { getPointsUnitPrice } from '../economy/items';
 import { toast } from '../../components/toast';
-import { buildFlows, buildRecurring, buildReport, collectSnapshot, coverageGaps, coverageRatio, ensureLogs, parseLogEntries, readCoverage, readLogs, resolveQuotes, staleManualKeys, todayUtc } from '../economy';
+import { buildFlows, buildRecurring, buildReport, collectSnapshot, coverageGaps, coverageRatio, ensureLogs, parseLogEntries, readCoverage, readLogs, resolveQuotes, todayUtc } from '../economy';
 import type { Coverage, Flows, PropertyView, Recurring, RecurringOverrides, StockDividendView } from '../economy';
 import { POINTS_ITEM_ID, type CashCategory } from '../economy/types';
 import { buildRows, type FinanceRecord } from '../finance';
@@ -125,9 +125,16 @@ export const useEconomyStore = defineStore('economy', () => {
     return { from: start, to: end - 1 };
   }
 
+  /** DB v12 起配置与手动科目同表（econ_config），行以 kind 区分；
+   *  kind 缺省 = 老备份/老配置包（或 v12 迁移前写入）的行：id==='main' 是配置，其余按手动科目兜底 */
+  function isManualRow(r: { id?: unknown; kind?: unknown }): boolean {
+    return r.kind === 'manual' || (r.kind === undefined && r.id !== 'main');
+  }
+
   async function loadConfig() {
     await DB.init();
-    const row = await DB.get<{ id: string } & EconConfig>('econ_config', 'main');
+    const rows = await DB.getAll<{ id: string; kind?: 'config' | 'manual' } & Record<string, unknown>>('econ_config');
+    const row = rows.find((r) => !isManualRow(r)) as ({ id: string } & EconConfig) | undefined;
     if (row) {
       config.value = {
         includeCasino: row.includeCasino ?? true,
@@ -140,25 +147,25 @@ export const useEconomyStore = defineStore('economy', () => {
         watermarkTs: row.watermarkTs,
       };
     }
-    const rows = await DB.getAll<ManualEntry>('econ_manual');
-    manual.value = rows.filter((r) => r && r.id);
+    manual.value = rows.filter((r) => isManualRow(r) && r.id) as unknown as ManualEntry[];
   }
 
   async function saveConfig(patch: Partial<EconConfig>) {
     config.value = { ...config.value, ...patch };
     // 必须转成纯数据再落库：Vue 的响应式代理（数组 / 嵌套对象）不可结构化克隆，
     // 直接 put 会抛 DataCloneError，写入静默失败 → 刷新后配置回退
-    await DB.put('econ_config', JSON.parse(JSON.stringify({ id: 'main', ...config.value })));
+    await DB.put('econ_config', JSON.parse(JSON.stringify({ id: 'main', kind: 'config', ...config.value })));
   }
 
   async function saveManual(list: ManualEntry[]) {
     manual.value = list;
     await DB.init();
     // 列表即真相：先删掉用户移除的科目，再 upsert 剩下的——只 upsert 会让删掉的行在重开页面时复活
-    for (const k of staleManualKeys(list.map((m) => m.id), await DB.getAllKeys('econ_manual'))) {
-      await DB.remove('econ_manual', k);
+    const rows = await DB.getAll<{ id: string; kind?: 'config' | 'manual' } & Record<string, unknown>>('econ_config');
+    for (const r of rows) {
+      if (isManualRow(r) && !list.some((m) => m.id === r.id)) await DB.remove('econ_config', r.id);
     }
-    await DB.putMany('econ_manual', list.map((m) => JSON.parse(JSON.stringify(m))));
+    await DB.putMany('econ_config', list.map((m) => JSON.parse(JSON.stringify({ ...m, kind: 'manual' }))));
   }
 
   /** 打开页面：读配置/手动项/快照；当天没有快照就补一条；再按区间出报表 */

@@ -275,8 +275,10 @@ export interface EconSnapshot {
 }
 
 /** 手动科目：现在只手工录贷款利息（工资走日志、代持分成走经营数据的比例配置）。
- *  salary / share 是 v0.9.4 之前能建、现在只读的旧科目，留着是为了老数据照原样展示与删除。 */
+ *  salary / share 是 v0.9.4 之前能建、现在只读的旧科目，留着是为了老数据照原样展示与删除。
+ *  DB v12 起与配置同表（econ_config），行以 kind:'manual' 区分；kind 缺省 = 老备份/老配置包导入的行。 */
 export interface ManualEntry {
+  kind?: 'manual';
   id: string;
   type: 'loan' | 'salary' | 'share';
   label: string;
@@ -308,8 +310,9 @@ export interface RecurringOverrides {
   off?: string[];
 }
 
-/** 模块配置（settings 单行） */
+/** 模块配置（settings 单行；DB v12 起与手动科目同表 econ_config，行以 kind:'config' 区分） */
 export interface EconConfig {
+  kind?: 'config';
   /** 经常性覆盖的人工覆盖项（用量 / 单价 / 分摊 / 开关） */
   recurring?: RecurringOverrides;
   /** 点数单价（refill 折算用；为空则实时取点数市场价） */

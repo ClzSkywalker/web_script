@@ -154,10 +154,10 @@
     <div class="page-section card">
       <div class="panel-title">备份与恢复</div>
       <div class="dim" style="font-size:12px;margin-bottom:8px;line-height:1.8">
-        核心数据（经营数据 / 员工快照 / 员工备注 / 设置）自动备份到浏览器下载目录 <b>TornWorkbench/auto/</b>：
-        文件名固定原地覆盖，永远等于最新全量，无需清理；闭年分片不再重写。「完整备份」另存 manual/时间戳/ 供归档，自动保留最近 {{ bk.rounds }} 轮。<br>
-        恢复：选中该目录（或某轮 manual 目录）导入即可；恢复后需重新填写 API key（key 与凭据永不写入备份文件）。启用 WebDAV 后可「从云端恢复」（见下方云备份面板）。
+        备份去向由是否启用 WebDAV 决定：<b>已启用 → 只存网盘</b>（本地下载目录不再写入）；未启用 → 存浏览器下载目录 <b>TornWorkbench/auto/</b>。
+        备份文件为最新全量（同名原地覆盖，无需清理）；「完整备份」另存 manual/时间戳/ 归档轮次，自动保留最近 {{ bk.rounds }} 轮。恢复后需重新填写 API key（key 与凭据永不写入备份文件）。
       </div>
+      <div class="kv"><span class="k">备份去向</span><span>{{ bk.wdEnabled ? 'WebDAV 网盘（云备份模式）' : '浏览器下载目录 TornWorkbench/auto/' }}</span></div>
       <div class="kv"><span class="k">上次自动备份</span><span>{{ fmtTs(bk.lastAutoAt) }} <span v-if="bk.overdue" class="badge b-yellow">待备份</span></span></div>
       <div class="kv"><span class="k">上次完整备份</span><span>{{ fmtTs(bk.lastManualAt) }}</span></div>
       <div v-if="bk.lastError" class="kv"><span class="k">最近备份异常</span><span class="c-red">{{ bk.lastError }}</span></div>
@@ -176,12 +176,22 @@
         </label>
       </div>
       <div class="form-row" style="gap:8px;margin-top:8px">
-        <button class="btn btn-pri" :disabled="bk.running" @click="bk.autoNow()">立即自动备份</button>
+        <button class="btn btn-pri" :disabled="bk.running" @click="bk.autoNow()">立即备份</button>
         <button class="btn" :disabled="bk.running" @click="bk.manualNow()">完整备份（manual 轮次）</button>
       </div>
-      <div class="form-row" style="gap:8px;margin-top:8px;align-items:center">
-        <button class="btn" :disabled="bk.importing" @click="folderInput?.click()">恢复（选备份文件夹）</button>
-        <button class="btn" :disabled="bk.importing" @click="filesInput?.click()">恢复（选文件）</button>
+
+      <div class="panel-title" style="margin-top:16px">恢复</div>
+      <div class="dim" style="font-size:12px;margin-bottom:8px;line-height:1.8">
+        <b>换设备（主力路径）</b>：① 在下方「WebDAV 云备份」填好网盘、勾选启用并「保存并测试」→ ② 点「从云端恢复」。
+        本地文件恢复是无网盘时的兜底：选整个备份目录（auto 或某轮 manual），或选单个备份 json。
+      </div>
+      <div class="form-row" style="gap:8px;align-items:center">
+        <button v-if="bk.wdEnabled" class="btn btn-pri" :disabled="bk.importing" @click="onCloudRestore">从云端恢复</button>
+        <button v-else class="btn" disabled title="未启用云备份：在下方「WebDAV 云备份」配置并保存后可用">从云端恢复（未启用云备份）</button>
+        <button class="btn" :disabled="bk.importing" @click="folderInput?.click()">本地：选备份文件夹</button>
+        <button class="btn" :disabled="bk.importing" @click="filesInput?.click()">本地：选单个文件</button>
+      </div>
+      <div class="form-row" style="margin-top:6px;align-items:center">
         <label class="dim" style="display:flex;align-items:center;gap:6px">
           <input type="checkbox" v-model="overwriteMode"> 覆盖已有记录（默认先到先得保留本机）
         </label>
@@ -196,7 +206,7 @@
       <div class="panel-title">WebDAV 云备份（可选）</div>
       <div class="dim" style="font-size:12px;margin-bottom:8px;line-height:1.8">
         对接任意标准 WebDAV 服务（坚果云 / InfiniCloud / Nextcloud / 自建…），服务器地址从网盘服务商处获取。
-        启用后随自动备份上传：云端目录与本地 auto 完全同构、同名覆盖（云端永远=最新全量），换设备用「从云端恢复」。
+        启用后自动备份只存网盘：云端含 company/（公司数据）、logs/（日志按月，云端保留最近 3 个月）与其余单文件，云端永远=最新全量。
         凭据仅存本机 chrome.storage.local，不上传、不入备份文件；首次保存会弹一次浏览器授权（按填写的网盘地址）。
       </div>
       <div class="form-row">
@@ -221,8 +231,9 @@
           <input type="checkbox" v-model="bk.wdEnabled"> 启用云同步
         </label>
         <button class="btn btn-pri" :disabled="bk.wdBusy" @click="onWebdavSave">保存并测试</button>
-        <button class="btn" :disabled="bk.wdBusy || bk.running" title="上传云端分片（已启用 WebDAV 时不写本地下载目录；未启用时落盘到下载目录）" @click="bk.autoNow()">立即同步</button>
-        <button class="btn" :disabled="bk.wdBusy || bk.importing" @click="onCloudRestore">从云端恢复</button>
+      </div>
+      <div v-if="bk.wdEnabled" class="dim" style="font-size:12px;margin-top:6px">
+        ✓ 云备份已启用：换设备恢复请到上方「备份与恢复 → 恢复」点「从云端恢复」。
       </div>
       <div class="kv" style="margin-top:8px">
         <span class="k">上次云同步</span>

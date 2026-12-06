@@ -33,13 +33,13 @@ const TOWN_BADGE = `<span class="badge b-blue" title="在 Torn 城内（含城�
 /**
  * 位置徽标：飞行中官方不给落地时间，与已落地的海外分开摆；海外含海外住院（官方把海外医院也标成
  * state=Hospital，按状态文本判海外）。在飞 / 海外的悬停带上识别出的地区——与地区过滤同源
- * （regionOfRow），认不出国名时如实说明（这类成员地区过滤选不到），并附上官方原文便于排查。
+ * （regionOfRow），认不出国名时如实说明（这类成员归在地区分布单独的「认不出国家」一枚里，可点选），并附上官方原文便于排查。
  */
 function locBadge(r: FactionMemberRow): string {
   if (r.location !== 'flying' && r.location !== 'abroad') return TOWN_BADGE;
   const region = regionOfRow(r);
   const where = region == null
-    ? `认不出国家（地区过滤选不到）；官方文本：${esc(statusText(r.statusDesc, r.details).trim())}`
+    ? `认不出国家（归在地区分布的「认不出国家」里，可点选）；官方文本：${esc(statusText(r.statusDesc, r.details).trim())}`
     : region === 'Torn' ? 'Torn（飞回城内）' : REGION_LABEL[region];
   const tip = r.location === 'flying' ? `在飞机上（status.state = Traveling）；官方不给落地时间；飞往：${where}` : `已在海外：${where}`;
   return `<span class="badge b-purple" title="${tip}">${LOCATION_LABEL[r.location]}</span>`;

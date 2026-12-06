@@ -10,7 +10,7 @@ import {
 } from '../lib/core/backup/registry';import { must } from './must';
 
 
-const logs = must(getDomain('economy-logs'));
+const logs = must(getDomain('logs'));
 const settings = must(getDomain('settings'));
 const finance = must(getDomain('company-finance'));
 
@@ -41,16 +41,16 @@ beforeAll(async () => {
   await DB.put('finance_daily', { date: '2025-06-15', ts: 0, source: 'collect', raw: { dailyIncome: 2 } });
 });
 
-describe('备份导出 · 分年流式（F2）', () => {
-  it('econ_log 按 ts 索引分年：边界行各归各年，不串年、不丢行', async () => {
+describe('备份导出 · 分年 / 分月流式（F2）', () => {
+  it('econ_log 按 ts 索引按月分片（shardByMonth）：边界行各归各月，不串月、不丢行', async () => {
     const shards = await collect(logs);
-    expect(shards.map((s) => s.shardKey)).toEqual(['2023', '2024', '2025']);
-    expect(shards.map((s) => s.rows.length)).toEqual([2, 2, 2]);
-    const y2023 = shards[0].meta;
-    expect(y2023.type).toBe('year');
-    expect(y2023.year).toBe(2023);
-    expect(y2023.from).toBe('2023');          // economy-logs 的 dateKey 只给年份字符串
-    expect(y2023.to).toBe('2023');
+    expect(shards.map((s) => s.shardKey)).toEqual(['2023-06', '2023-12', '2024-06', '2024-12', '2025-01', '2025-12']);
+    expect(shards.map((s) => s.rows.length)).toEqual([1, 1, 1, 1, 1, 1]);
+    const first = shards[0].meta;
+    expect(first.type).toBe('year');         // meta 结构沿用 year（year 字段取分片键前 4 位）
+    expect(first.year).toBe(2023);
+    expect(first.from).toBe('2023-06');      // logs 的 dateKey 是 YYYY-MM
+    expect(first.to).toBe('2023-06');
   });
 
   it('date 键域（finance_daily）同样按年分片', async () => {
@@ -71,18 +71,18 @@ describe('备份导出 · 分年流式（F2）', () => {
 
   it('每个分片都能走 makeShardPlan → validateBackupFile（文件头自描述成立）', async () => {
     const shards = await collect(logs);
-    const plan = makeShardPlan(logs, shards[0], autoPath(logs.id, shards[0].shardKey), '0.9.11', 1_700_000_000_000);
-    expect(plan.filename).toBe('TornWorkbench/auto/economy-logs/2023.json');
+    const plan = makeShardPlan(logs, shards[0], autoPath(logs, shards[0].shardKey), '0.9.11', 1_700_000_000_000);
+    expect(plan.filename).toBe('TornWorkbench/auto/logs/2023-06.json');
     const v = validateBackupFile(JSON.parse(plan.json));
     expect(v.ok).toBe(true);
     if (v.ok) {
-      expect(v.file.domain).toBe('economy-logs');
-      expect(v.file.shard.count).toBe(2);
-      expect(v.file.rows).toHaveLength(2);
+      expect(v.file.domain).toBe('logs');
+      expect(v.file.shard.count).toBe(1);
+      expect(v.file.rows).toHaveLength(1);
     }
   });
 
-  it('水位线：首轮全写；同数据二轮零写入；只改 2024 一年的行 → 只有 2024 判变', async () => {
+  it('水位线：首轮全写；同数据二轮零写入；只改一个月的行 → 只有受影响的月份判变', async () => {
     const watermarks: Watermarks = {};
     const first: Shard[] = [];
     await forEachDomainShard(logs, (shard) => {
@@ -90,13 +90,15 @@ describe('备份导出 · 分年流式（F2）', () => {
       watermarks[logs.id] = { ...(watermarks[logs.id] ?? {}), [shard.shardKey]: { count: shard.rows.length, hash: rowsHash(shard.rows) } };
       return Promise.resolve();
     });
-    expect(first).toHaveLength(3);
+    expect(first).toHaveLength(6);
 
     const changed = (shard: Shard): boolean => shardChanged(watermarks[logs.id]?.[shard.shardKey], shard.rows);
     expect((await collect(logs)).filter(changed)).toHaveLength(0);
 
+    // 901_003 从 2024-06 挪到 2024-07：新月分片判变。旧月（2024-06）变空 → forEachDomainShard 不产出空分片、
+    // 无从判变——日志行只增不改（官方日志不可变），实际不会出现月份变空，这里只为锁住「跨月挪行」的语义
     await DB.put('econ_log', { id: 901_003, ts: tsOf(2024, 7, 1), title: 'Bazaar sell', category: 'Bazaars', data: { cost_total: 999 } });
     const after = await collect(logs);
-    expect(after.filter(changed).map((s) => s.shardKey)).toEqual(['2024']);
+    expect(after.filter(changed).map((s) => s.shardKey)).toEqual(['2024-07']);
   });
 });

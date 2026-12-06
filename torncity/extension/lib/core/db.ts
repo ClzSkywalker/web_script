@@ -7,6 +7,8 @@
 // v6：econ_log 增加 ts 索引（区间报表按时间扫，跨年 10 万行时不必全表读）
 // v7：新增 cache 表（公共缓存 L2，规范 docs/common/公共缓存模块.md）；同时清掉旧版塞在 settings 里的缓存键
 // v11：新增 industry_company_staff（岗位分布规划的逐公司岗位构成；7 天 TTL、可重建、不进备份）
+// v12：econ_manual 并入 econ_config（行加 kind:'config'|'manual'），迁完删旧表——备份域 economy-manual 同步并入
+//     economy-config（registry.ts；老备份/老配置包靠域别名兼容导入）
 // v10：新增监视两表（watch_target = 目标+快照+规则，keyPath xid；watch_event = 事件流，自增 id + by_xid/by_at）
 //    需求 docs/监视/需求文档.md §5
 // v9：新增挖人两表（headhunt_player = 按人存事实的池子，带 by_company/by_ws 索引；
@@ -15,7 +17,7 @@
 //     同时给 DB 补一个通用 getAllByIndex（此前只有 getAll，取"某类型全部行"无路可走）
 // （旧版还建过 employee_history，从未被读写——新装库不再创建；已有库中的残留 store 由 clearAll 动态遍历清理）
 
-export type StoreName = 'settings' | 'snapshots' | 'xan_cache' | 'positions_cache' | 'employee_notes' | 'finance_daily' | 'faction_targets' | 'training_daily' | 'econ_log' | 'econ_snapshot' | 'econ_manual' | 'econ_config' | 'cache'
+export type StoreName = 'settings' | 'snapshots' | 'xan_cache' | 'positions_cache' | 'employee_notes' | 'finance_daily' | 'faction_targets' | 'training_daily' | 'econ_log' | 'econ_snapshot' | 'econ_config' | 'cache'
   | 'industry_company' | 'industry_prev' | 'industry_week' | 'industry_meta' | 'industry_company_staff'
   | 'headhunt_player' | 'headhunt_run'
   | 'watch_target' | 'watch_event';
@@ -23,7 +25,7 @@ export type StoreName = 'settings' | 'snapshots' | 'xan_cache' | 'positions_cach
 export const DB = {
   db: null as IDBDatabase | null,
   NAME: 'torn-company-helper',
-  VERSION: 11,
+  VERSION: 12,
 
   init(): Promise<IDBDatabase> {
     if (this.db) return Promise.resolve(this.db);
@@ -59,11 +61,8 @@ export const DB = {
         if (!db.objectStoreNames.contains('econ_snapshot')) {
           db.createObjectStore('econ_snapshot', { keyPath: 'date' });      // {date, ts, money?, networth?, personalstats?}
         }
-        if (!db.objectStoreNames.contains('econ_manual')) {
-          db.createObjectStore('econ_manual', { keyPath: 'id' });          // {id, type, label, principal?, rate?, ...}
-        }
         if (!db.objectStoreNames.contains('econ_config')) {
-          db.createObjectStore('econ_config', { keyPath: 'id' });          // {id:'main', ...EconConfig}
+          db.createObjectStore('econ_config', { keyPath: 'id' });          // {id:'main', kind:'config', ...EconConfig} / {id, kind:'manual', ...ManualEntry}
         }
         // v6：日志按 ts 建索引（存量库同步补建）
         // 升级事务只在 onupgradeneeded 里存在；拿不到就直接跳过索引补建（下次升级再来）。
@@ -124,6 +123,26 @@ export const DB = {
         if (upgradeTx && db.objectStoreNames.contains('settings')) {
           const settings = upgradeTx.objectStore('settings');
           for (const legacy of ['prices:cache', 'econ:items', 'econ:quotes']) settings.delete(legacy);
+        }
+        // v12 迁移：econ_manual 并入 econ_config——config 行补 kind:'config'，手动科目行加 kind:'manual'，迁完删旧表。
+        // 读侧兼容无 kind 的行（stores/economy.ts 按 id==='main' 兜底分类），所以迁移中断/老备份导入都不会丢数据
+        if (upgradeTx && db.objectStoreNames.contains('econ_manual') && db.objectStoreNames.contains('econ_config')) {
+          const cfgStore = upgradeTx.objectStore('econ_config');
+          const cfgReq = cfgStore.openCursor();
+          cfgReq.onsuccess = () => {
+            const c = cfgReq.result;
+            if (!c) return;
+            if (!c.value?.kind) cfgStore.put({ ...c.value, kind: 'config' });
+            c.continue();
+          };
+          const manualStore = upgradeTx.objectStore('econ_manual');
+          const mReq = manualStore.openCursor();
+          mReq.onsuccess = () => {
+            const c = mReq.result;
+            if (!c) { db.deleteObjectStore('econ_manual'); return; }
+            cfgStore.put({ ...c.value, kind: 'manual' });
+            c.continue();
+          };
         }
       };
       req.onsuccess = (e) => { this.db = (e.target as IDBOpenDBRequest).result; resolve(this.db); };

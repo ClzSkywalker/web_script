@@ -17,7 +17,7 @@ export const REGIONS = [
 ] as const;
 export type Region = (typeof REGIONS)[number];
 
-/** 地区显示名（过滤条下拉 / 徽标悬停共用） */
+/** 地区显示名（分布条胶囊 / 徽标悬停共用） */
 export const REGION_LABEL: Record<Region, string> = {
   Torn: '城内（Torn）', Mexico: '墨西哥', 'Cayman Islands': '开曼群岛', Hawaii: '夏威夷', Japan: '日本', China: '中国',
   Argentina: '阿根廷', Switzerland: '瑞士', Canada: '加拿大', 'United Kingdom': '英国', UAE: '阿联酋', 'South Africa': '南非',
@@ -124,4 +124,17 @@ export function regionOfRow(r: { state: string; statusDesc: string; details: str
 /** 地区显示名；null（海外但认不出国家）也有个名字，统计条与分组标题行直接用 */
 export function regionName(region: Region | null): string {
   return region == null ? '认不出国家' : REGION_LABEL[region];
+}
+
+/** 地区筛选值里的「认不出国家」：只看 regionOf 认不出国名的那批成员（海外 / 在飞，文本里没有目的地） */
+export const REGION_UNKNOWN = 'unknown';
+/** 地区筛选值：某个目的地，或「认不出国家」；不限由 TargetsFilters.region = null 表达 */
+export type RegionFilter = Region | typeof REGION_UNKNOWN;
+
+/**
+ * 地区桶 → 筛选值（null 也成一个可选项）：过滤（filterMembers）与分布条的高亮 / 点选都用它比较，
+ * 「认不出国家」于是和 12 个目的地一样能被单选，不用再在调用方各写一遍 null 的特判。
+ */
+export function regionKey(region: Region | null): RegionFilter {
+  return region ?? REGION_UNKNOWN;
 }

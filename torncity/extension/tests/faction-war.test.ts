@@ -3,7 +3,7 @@
 //       地区解析、地区分组 / 分布统计、合并策略、过滤器各条件（含冰蛙语义的住院剩余过滤、地区过滤）、三态排序（空值靠后）、CSV
 // 状态文本夹具一律用官方原文（样例来源见 docs/帮派战目标看板/技术文档.md §8.7），不再手写臆测句式。
 import { describe, it, expect } from 'vitest';
-import { buildStatsUrl, chunkIds, parseStatsResponse, parseCheckKey, toMs, normalizeMember, normalizeMembers, parseBasic, mergeStats, statsFromSnapshot, filterMembers, sortMembers, defaultOrder, hospRemainingSec, buildCsvRows, regionOf, regionOfRow, regionName, regionGroups, regionDistribution, regionSummaryText, statusText, REGIONS, DEFAULT_FILTERS, COLS, type FactionMemberRow, type FactionSnapshot, type TargetsFilters } from '../lib/faction-war';import { must } from './must';
+import { buildStatsUrl, chunkIds, parseStatsResponse, parseCheckKey, toMs, normalizeMember, normalizeMembers, parseBasic, mergeStats, statsFromSnapshot, filterMembers, sortMembers, defaultOrder, hospRemainingSec, buildCsvRows, regionOf, regionOfRow, regionName, regionKey, REGION_UNKNOWN, regionGroups, regionDistribution, regionSummaryText, statusText, REGIONS, DEFAULT_FILTERS, COLS, type FactionMemberRow, type FactionSnapshot, type TargetsFilters } from '../lib/faction-war';import { must } from './must';
 
 
 const NOW_MS = 1_700_000_100_000;                    // 固定"当前时刻"（ms）
@@ -278,6 +278,12 @@ describe('region: regionOf', () => {
     expect(regionName('Cayman Islands')).toBe('开曼群岛');
     expect(regionName(null)).toBe('认不出国家');
   });
+
+  it('regionKey：12 个目的地原样、认不出国家（null）也有自己的筛选键', () => {
+    for (const rg of REGIONS) expect(regionKey(rg)).toBe(rg);
+    expect(regionKey(null)).toBe(REGION_UNKNOWN);
+    expect(REGIONS).not.toContain(REGION_UNKNOWN);                     // 哨兵不与任何目的地重名
+  });
 });
 
 // ── 地区分组 / 分布统计（统计条与分组标题行共用同一份汇总）──
@@ -423,6 +429,13 @@ describe('rows: filterMembers', () => {
     expect(filterMembers(rows, flt({ region: 'Torn' }), NOW_MS).map((r) => r.xid)).toEqual([5, 6]);      // 城内 + 城内医院
     // 与位置叠加：地区 + 「飞行中」= 只看飞往开曼的
     expect(filterMembers(rows, flt({ region: 'Cayman Islands', locations: ['flying'] }), NOW_MS).map((r) => r.xid)).toEqual([2]);
+    // 「认不出国家」也是一枚可单选的胶囊：只命中海外但认不出国名的，别国 / 城内都不命中
+    expect(filterMembers(rows, flt({ region: REGION_UNKNOWN }), NOW_MS).map((r) => r.xid)).toEqual([7]);
+    expect(filterMembers([mk(8, { location: 'town', state: 'Okay' })], flt({ region: REGION_UNKNOWN }), NOW_MS)).toEqual([]);
+    // 人数条与过滤同一个键：每枚胶囊的人数 = 点下去之后表格的行数
+    for (const d of regionDistribution(rows, NOW_MS)) {
+      expect(filterMembers(rows, flt({ region: regionKey(d.region) }), NOW_MS), regionName(d.region)).toHaveLength(d.summary.count);
+    }
   });
 
   it('用户实测场景（2026-12-05 截图）：选「墨西哥」= 已在墨西哥 + 在墨西哥医院；从墨西哥飞回 Torn 的不算墨西哥', () => {
@@ -564,6 +577,6 @@ describe('columns: locBadge 悬停文案', () => {
 
   it('认不出国家：如实说明并附官方原文（HTML 转义后再进 title）', () => {
     expect(tip({ location: 'abroad', state: 'Abroad', statusDesc: 'Abroad', details: 'Lost to <b>"X"</b>' }))
-      .toBe('已在海外：认不出国家（地区过滤选不到）；官方文本：Abroad Lost to &lt;b&gt;&quot;X&quot;&lt;/b&gt;');
+      .toBe('已在海外：认不出国家（归在地区分布的「认不出国家」里，可点选）；官方文本：Abroad Lost to &lt;b&gt;&quot;X&quot;&lt;/b&gt;');
   });
 });

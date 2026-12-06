@@ -12,6 +12,6 @@ export { buildCsvRows, defaultOrder, filterMembers, hospRemainingSec, regionDist
 export type { RegionGroup, RegionSummary } from './rows';
 export { clearSnapshot, listSnapshots, loadSnapshot, saveSnapshot } from './storage';
 export { DEFAULT_FILTERS, LOCATION_LABEL, LOCATION_OPTIONS, makeDefaultFilters } from './types';
-export { REGIONS, REGION_LABEL, regionName, regionOf, regionOfRow, statusText } from './region';
-export type { Region } from './region';
+export { REGIONS, REGION_LABEL, REGION_UNKNOWN, regionKey, regionName, regionOf, regionOfRow, statusText } from './region';
+export type { Region, RegionFilter } from './region';
 export type { FactionMemberRow, FactionSnapshot, Location, OnlineState, SortKey, TargetsFilters } from './types';

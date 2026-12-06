@@ -57,11 +57,11 @@ async function collectRange(domain: BackupDomainMeta, indexName: string | undefi
 }
 
 /**
- * 按分片遍历导出（审核 F2）：**一次只持有一年的行**，交给 onShard 落盘后即释放。
+ * 按分片遍历导出（审核 F2）：**一次只持有一年（按月域：一个月）的行**，交给 onShard 落盘后即释放。
  *
- * - `econ_log`：按 ts 索引分年（一天约 290 条，3 年 30 万行，整表读进内存是几十 MB 的峰值）；
+ * - `econ_log`：按 ts 索引分年 / 分月（一天约 290 条，3 年 30 万行，整表读进内存是几十 MB 的峰值）；
  * - `keyPath === 'date'` 的域：按日期字符串范围分年；
- * - 其余域（employee_notes / faction_targets / econ_manual / econ_config / settings / industry_week）：
+ * - 其余域（employee_notes / faction_targets / econ_config / settings / industry_week）：
  *   行数天然很小，整表读出后按原 partitionDomain 分片——语义与旧实现一致。
  */
 export async function forEachDomainShard(
@@ -79,9 +79,17 @@ export async function forEachDomainShard(
     const y0 = new Date(Number(bounds[0]) * 1000).getUTCFullYear();
     const y1 = new Date(Number(bounds[1]) * 1000).getUTCFullYear();
     for (let y = y0; y <= y1; y++) {
-      const range = IDBKeyRange.bound(Date.UTC(y, 0, 1) / 1000, Date.UTC(y + 1, 0, 1) / 1000, false, true);
-      const rows = await collectRange(domain, 'ts', range);
-      if (rows.length) await onShard(shardOf(domain, String(y), rows));
+      if (!domain.shardByMonth) {
+        const range = IDBKeyRange.bound(Date.UTC(y, 0, 1) / 1000, Date.UTC(y + 1, 0, 1) / 1000, false, true);
+        const rows = await collectRange(domain, 'ts', range);
+        if (rows.length) await onShard(shardOf(domain, String(y), rows));
+        continue;
+      }
+      for (let m = 0; m < 12; m++) {
+        const range = IDBKeyRange.bound(Date.UTC(y, m, 1) / 1000, Date.UTC(y, m + 1, 1) / 1000, false, true);
+        const rows = await collectRange(domain, 'ts', range);
+        if (rows.length) await onShard(shardOf(domain, `${y}-${String(m + 1).padStart(2, '0')}`, rows));
+      }
     }
     return;
   }

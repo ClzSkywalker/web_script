@@ -5,7 +5,8 @@
 //            所以 --http 下强制只监听 127.0.0.1，手机走明文是装不上的；该模式不开证书下载通道。
 //   证书下载通道（https 模式下自动开启）：手机在信任根证书之前访问不了本机的 https，所以根证书
 //     只能经明文 HTTP 给出去——一个独立监听，只有说明页和公开的根证书 ca.cer 两个东西，
-//     .certs/ 下的私钥与口令永远不经它提供。地址 http://<电脑局域网 IP>:<cert-port>/ 启动时会打印。
+//     .certs/ 下的私钥与口令永远不经它提供。说明页 = 根证书安装步骤 + 一条「装到桌面被带到应用信息页」的排查指引
+//     （安卓版 Edge + 小米澎湃 OS 真机，2026-12-05）。地址 http://<电脑局域网 IP>:<cert-port>/ 启动时会打印。
 // 缓存策略：sw.js / 清单 / popup.html / 注册脚本一律 no-cache（更新靠它们）；
 //   chunks/、assets/ 下带哈希的文件 immutable；其余 no-cache。带 ETag，未变化的文件回 304。
 // 设计与手机端步骤见 docs/common/PWA-技术文档.md §4。
@@ -129,6 +130,8 @@ function certPage(hostHeader, httpsPort, fallbackHost) {
   body { margin: 0; padding: 24px 18px 40px; background: #121417; color: #d7dbe0; font: 15px/1.7 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; }
   h1 { font-size: 20px; margin: 0 0 4px; }
   .dim { color: #8a8f98; margin: 0 0 18px; }
+  h2 { font-size: 16px; margin: 26px 0 0; }
+  .note { margin: 0; }
   .btn { display: block; box-sizing: border-box; padding: 14px 16px; margin: 12px 0; border-radius: 8px; background: #e94560; color: #fff; text-decoration: none; text-align: center; font-weight: 600; }
   .btn.secondary { background: #2e3339; font-weight: 400; }
   ol { padding-left: 22px; margin: 0; }
@@ -150,6 +153,8 @@ function certPage(hostHeader, httpsPort, fallbackHost) {
 <a class="btn" href="/ca.cer" download="ca.cer">下载根证书（ca.cer）</a>
 <a class="btn secondary" href="/ca.crt" download="ca.crt">上一步里选不到文件时，换这个（内容相同，扩展名是 .crt）</a>
 <a class="btn secondary" href="${appUrl}">打开 Torn 工作台</a>
+<h2>装到桌面时被带到了浏览器的「应用信息」页？</h2>
+<p class="note">那是手机系统没允许浏览器创建桌面快捷方式（小米、红米等默认如此），不是工作台的问题。长按桌面上的浏览器图标 → 应用信息 → 权限管理 → 桌面快捷方式 → 始终允许，再回到工作台重新点「安装到桌面」。</p>
 <p><small>这个页面只在你自己的局域网里提供，分发的只有公开的根证书（不含私钥）。请在家里的 Wi-Fi 下操作，不要在公共网络里安装。</small></p>
 </body>
 </html>

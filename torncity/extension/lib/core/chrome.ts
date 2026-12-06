@@ -35,6 +35,7 @@ export interface ChromeRuntime {
   id?: string;
   getURL(path?: string): string;
   getManifest?(): ChromeManifest;
+  sendMessage(message: unknown): Promise<unknown>;
 }
 
 export interface ChromeDownloads {

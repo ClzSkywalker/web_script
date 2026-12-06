@@ -29,8 +29,7 @@ const pcRows = {
     setting('tornSite.dmBridge', true), setting('econ:lastSync', 123), setting('headhunt.conditions.shared', { a: 1 }),
     setting('headhunt.hits', [1, 2]), setting('someFutureKey', 1),
   ],
-  'economy-config': [{ id: 'main', salary: 1000 }],
-  'economy-manual': [{ id: 'm1', label: '房租', amount: -500 }],
+  'economy-config': [{ id: 'main', salary: 1000 }, { id: 'm1', kind: 'manual', label: '房租', amount: -500 }],
   'watch-targets': [{
     xid: 1, name: '玩家一', level: 99, note: '', enabled: true, intervalOverride: null, rules: { bounty: true }, notify: 'inherit', addedAt: 1,
     snapshot: { online: true }, lastPollAt: 5, lastSlowAt: 6, failCount: 2, lastError: 'x',
@@ -55,7 +54,7 @@ function expectConfigError(fn: () => unknown, code: string, partOfMessage: strin
 }
 
 describe('配置包格式（需求 §4.1）', () => {
-  it('自描述文件头 + 一包多域；域顺序固定为 4 个配置域，domainVer 取自备份注册表', () => {
+  it('自描述文件头 + 一包多域；域顺序固定为 3 个配置域（economy-manual 已并入 economy-config），domainVer 取自备份注册表', () => {
     expect(pcPackage.format).toBe('torn-workbench-config');
     expect(pcPackage.containerVer).toBe(CONFIG_CONTAINER_VER);
     expect(CONFIG_SUPPORTED_VERS).toEqual([CONFIG_CONTAINER_VER]);
@@ -75,7 +74,7 @@ describe('配置包格式（需求 §4.1）', () => {
     expect(partial.exportedBy).toBe('pwa');
   });
 
-  it('4 个配置域都必须已在备份注册表登记（本模块不新增域定义）', () => {
+  it('3 个配置域都必须已在备份注册表登记（本模块不新增域定义）', () => {
     for (const id of CONFIG_DOMAIN_IDS) expect(getDomain(id), `备份注册表缺少 ${id}`).toBeDefined();
   });
 });
@@ -265,8 +264,8 @@ describe('导入计划 · 覆盖（需求 §5.2 / §5.3）', () => {
     expect(settings.overwritten).toBe(2);      // xanRed 99→20、cred.tornKey 换成 PC 的
     expect(settings.applied).toBe(4);          // training:params、oracleToken、staffing、planMode
     expect(settings.skipped).toBe(2);          // xanYellow 相同、ffKey 空
-    expect(plan.total).toEqual({ applied: 4, overwritten: 2, skipped: 2, unknown: 0, notSelected: 3 });   // econ-config 1 + econ-manual 1 + watch 1
-    for (const id of ['economy-config', 'economy-manual', 'watch-targets']) {
+    expect(plan.total).toEqual({ applied: 4, overwritten: 2, skipped: 2, unknown: 0, notSelected: 3 });   // econ-config 2 + watch 1
+    for (const id of ['economy-config', 'watch-targets']) {
       expect(must(plan.domains.find((d) => d.domain === id)).status).toBe('not-selected');
     }
     expect(plan.credentials).toEqual({ torn: 'change', ff: 'none', oracle: 'new' });
@@ -347,20 +346,33 @@ describe('版本校验与提醒（需求 §5.1 / §5.4）', () => {
 });
 
 describe('导入加固（代码审核 2026-12-05）', () => {
-  it('包里夹带别的已注册备份域（数据域）：整块不碰、计为无法识别——导入只认 4 个配置域（需求 §2.1 / D6）', () => {
-    expect(getDomain('faction-targets'), '前置：这是一个已注册的备份域，但不属于配置域').toBeTruthy();
+  it('包里夹带别的已注册备份域（数据域）：整块不碰、计为无法识别——导入只认 3 个配置域（需求 §2.1 / D6）', () => {
+    expect(getDomain('company-finance'), '前置：这是一个已注册的备份域，但不属于配置域').toBeTruthy();
     const pkg: ConfigPackage = {
       ...pcPackage,
-      domains: [...pcPackage.domains, { domain: 'faction-targets', domainVer: 1, shard: { type: 'all', count: 2 }, rows: [{ factionId: 1 }, { factionId: 2 }] }],
+      domains: [...pcPackage.domains, { domain: 'company-finance', domainVer: 2, shard: { type: 'all', count: 2 }, rows: [{ date: '2024-01-01' }, { date: '2024-01-02' }] }],
     };
     for (const strategy of ['fill', 'overwrite'] as const) {
       const plan = planOf(pkg, { strategy, selectedDomains: CONFIG_DOMAIN_IDS });
-      const extra = must(plan.domains.find((d) => d.domain === 'faction-targets'));
+      const extra = must(plan.domains.find((d) => d.domain === 'company-finance'));
       expect(extra.status, strategy).toBe('unknown');
       expect(extra.toWrite, strategy).toEqual([]);
       expect(plan.total.unknown, strategy).toBe(2);
     }
-    expect(planOf(pkg).total.applied).toBe(10);                      // 4 个配置域照常进计划
+    expect(planOf(pkg).total.applied).toBe(10);                      // 3 个配置域照常进计划
+  });
+
+  it('老包兼容：economy-manual 域块别名成 economy-config 导入（2026-12-06 合并，老包不丢手动科目）', () => {
+    const legacy = {
+      ...pcPackage,
+      domains: pcPackage.domains.map((d) => (d.domain === 'economy-config' ? { ...d, domain: 'economy-manual', domainVer: 1 } : d)),
+    };
+    const pkg = validateConfigPackage(JSON.parse(JSON.stringify(legacy)));
+    expect(pkg.domains.some((d) => d.domain === 'economy-manual')).toBe(false);   // 别名发生在 validate 层
+    const plan = planConfigImport({ pkg, localRows: {}, localCredentials: NO_CREDS, strategy: 'fill', now: NOW });
+    const econ = must(plan.domains.find((d) => d.domain === 'economy-config'));
+    expect(econ.status).toBe('ok');
+    expect(econ.applied).toBe(2);
   });
 
   it('解压炸弹：压缩输入很小、解出来是好几兆空白 → 拒绝，不进 JSON 解析（文件与粘贴两条通道）', () => {

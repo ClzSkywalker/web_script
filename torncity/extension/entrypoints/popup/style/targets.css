@@ -17,7 +17,8 @@ label.tgt-f {
   font-size: 12px;
 }
 
-/* 地区分布统计条（views/faction-war/RegionStats）：「地区名 + 人数」胶囊；0 人变暗、被「地区」筛选选中的描边 */
+/* 地区分布统计条（views/faction-war/RegionStats）：「地区名 + 人数」胶囊，兼作地区筛选的单选开关（v0.16.6 起代替
+   过滤条的「地区」下拉）——点一枚 = 只看该地区，再点一次 = 取消。0 人变暗、被选中的描边高亮 */
 .region-strip {
   display: flex;
   flex-wrap: wrap;
@@ -32,15 +33,21 @@ label.tgt-f {
   gap: 6px;
   padding: 1px 8px;
   border-radius: 10px;
+  font-family: inherit;
   font-size: 11px;
+  line-height: inherit;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  color: inherit;
   background: #0e1013;
   border: 1px solid #3d444d;
+  cursor: pointer;
 }
 .rchip b { font-weight: 600; }
+.rchip:hover { border-color: #6b7480; color: #fff; }
 .rchip.zero { opacity: .55; }
-.rchip.on { border-color: var(--c-accent); }
+.rchip.on { border-color: var(--c-accent); background: #2a1a1e; color: #fff; }
+.rchip.zero.on { opacity: 1; }   /* 选中的哪怕是 0 人也不变暗——得看得出选的是哪一枚 */
 
 /* 分组模式的地区标题行（TargetsTable grouped）：横跨整行；城内组蓝色、海外组紫色（与位置徽标同色） */
 table.emp tbody tr.grp-row td {

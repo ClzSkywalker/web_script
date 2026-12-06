@@ -1,7 +1,7 @@
 // 过滤 / 排序 / CSV（纯函数，Node 可测）
 // 排序默认序 = 出院时间升序（在院在前按出院时间、不在院在后）；无数据行在 bs/ff 排序时恒排最后。
 import { LOCATION_LABEL, type FactionMemberRow, type SortDir, type SortKey, type TargetsFilters } from './types';
-import { REGIONS, regionOfRow, type Region } from './region';
+import { REGIONS, regionKey, regionOfRow, type Region } from './region';
 
 const ONLINE_ORDER = ['Online', 'Idle', 'Offline'];
 
@@ -17,9 +17,9 @@ export function hospRemainingSec(r: FactionMemberRow, nowMs = Date.now()): numbe
  *   阅兵前全员都标记 noData，此时不做未收录隐藏，避免表格全空
  * - 住院剩余过滤（hospMin/hospMax 任一端非 null 启用）语义与冰蛙宝鉴一致：仅显示「住院中」
  *   且剩余分钟落在区间内的成员（含两端；只填一端 = 单边阈值）
- * - 地区过滤（region 非 null 启用）：成员「人在 / 正飞往 / 住院」的目的地 = 所选地区，
+ * - 地区过滤（region 非 null 启用；入口是分布条的胶囊单选）：成员「人在 / 正飞往 / 住院」的目的地 = 所选地区，
  *   即「开曼群岛」= 已在开曼 + 正飞往开曼 + 在开曼医院住院；与「位置」叠加
- *   （再勾「飞行中」= 只看飞往该地区的）。海外但状态文本认不出国名的成员不命中任何地区
+ *   （再勾「飞行中」= 只看飞往该地区的）。选「认不出国家」（REGION_UNKNOWN）= 只看海外但状态文本认不出国名的成员
  */
 export function filterMembers(rows: FactionMemberRow[], f: TargetsFilters, nowMs = Date.now(), scanned = true): FactionMemberRow[] {
   const q = f.q.trim().toLowerCase();
@@ -28,7 +28,7 @@ export function filterMembers(rows: FactionMemberRow[], f: TargetsFilters, nowMs
     if (q && !r.name.toLowerCase().includes(q) && !String(r.xid).includes(q)) return false;
     if (f.online.length && !f.online.some((v) => v === r.online)) return false;
     if (f.locations.length && !f.locations.includes(r.location)) return false;
-    if (f.region && regionOfRow(r) !== f.region) return false;
+    if (f.region != null && regionKey(regionOfRow(r)) !== f.region) return false;
     if (f.revivableOnly && !r.revivable) return false;
     if (f.levelMin != null && r.level < f.levelMin) return false;
     if (f.levelMax != null && r.level > f.levelMax) return false;

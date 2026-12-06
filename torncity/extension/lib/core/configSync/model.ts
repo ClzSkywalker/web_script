@@ -17,8 +17,10 @@ export const CONFIG_PASTE_LIMIT_BYTES = 30 * 1024;
 /** 包的导出时间距今超过这个值，预览顶部提示「导出于 N 天前」（需求 §5.4） */
 export const CONFIG_STALE_MS = 24 * 3600 * 1000;
 
-/** 参与同步的 4 个配置域（需求 §2.1）；域 id 与备份注册表一致，本模块不新增域定义 */
-export const CONFIG_DOMAIN_IDS = ['settings', 'economy-config', 'economy-manual', 'watch-targets'] as const;
+/** 参与同步的配置域（需求 §2.1）；域 id 与备份注册表一致，本模块不新增域定义。
+ *  economy-manual 已并入 economy-config（2026-12-06，DB v12），老包里的 economy-manual 块在
+ *  validateConfigPackage 里别名成 economy-config 导入。 */
+export const CONFIG_DOMAIN_IDS = ['settings', 'economy-config', 'watch-targets'] as const;
 export type ConfigDomainId = (typeof CONFIG_DOMAIN_IDS)[number];
 
 export type ConfigExportedBy = 'extension' | 'pwa';
@@ -313,7 +315,8 @@ export function validateConfigPackage(obj: unknown): ConfigPackage {
   const domains: ConfigDomainBlock[] = obj.domains.map((block) => {
     if (!isRecord(block) || typeof block.domain !== 'string' || !Array.isArray(block.rows)) throw invalid('domains 里有非法的域');
     return {
-      domain: block.domain,
+      // 老包兼容：economy-manual 域已并入 economy-config（2026-12-06），块别名后走同一套判重/落库
+      domain: block.domain === 'economy-manual' ? 'economy-config' : block.domain,
       domainVer: Number(block.domainVer ?? 0),
       shard: { type: 'all', count: block.rows.length },
       rows: block.rows.filter(isRecord),

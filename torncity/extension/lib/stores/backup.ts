@@ -4,7 +4,7 @@ import { computed, ref } from 'vue';
 import { browser } from '#imports';
 import { isOverdue } from '../core/backup/registry';
 import {
-  getBackupState, importFromFiles, maybeAutoBackup, restoreFromCloud, runAutoBackup, runManualBackup,
+  getBackupState, importFromFiles, manualBackupToast, maybeAutoBackup, restoreFromCloud, runAutoBackup, runManualBackup,
   setAutoEnabled, setRemindDays, testWebdav,
   type BackupRunResult, type BackupState, type FileImportResult, type ManualRunResult,
 } from '../core/backup/io';
@@ -104,13 +104,18 @@ export const useBackupStore = defineStore('backup', () => {
 
   /** 手动「立即自动备份」（不受节流限制；SW 执行）。
    *  WebDAV 启用 → 仅云同步（无下载 UI，弹窗开启时也立即执行）；未启用 → 本地下载目录落盘。
-   *  本地落盘路径在弹窗开启时 SW 返回 {deferred:true}（下载 UI 会顶掉弹窗）→ 排到弹窗关闭后执行。 */
+   *  本地落盘路径在弹窗开启时 SW 返回 {deferred:true}（下载 UI 会顶掉弹窗）→ 排到弹窗关闭后执行。
+   *  网页形态（PWA / 预览）未启用 WebDAV 时没有可写的地方：如实报错，不提示「已是最新」。 */
   async function autoNow() {
     running.value = true;
     try {
       const r = await runBackupInSW<BackupRunResult & { deferred?: boolean }>({ type: 'backup:run', kind: 'auto' }, () => runAutoBackup());
       if (r?.deferred) {
         toast('本地备份已排队：关闭本窗口后自动执行', 'info');
+        return;
+      }
+      if (r.localSkipped) {
+        toast('备份未执行：当前环境不支持写入下载目录，请先启用云同步（WebDAV）', 'error', 6000);
         return;
       }
       let msg: string;
@@ -130,7 +135,7 @@ export const useBackupStore = defineStore('backup', () => {
     }
   }
 
-  /** 手动完整备份（manual 时间戳轮次；SW 执行；云端镜像 + 远端滚窗；弹窗开启时同 autoNow 延迟执行） */
+  /** 手动完整备份（manual 时间戳轮次；云端在前、本地按能力降级；云端镜像 + 远端滚窗；弹窗开启时同 autoNow 延迟执行） */
   async function manualNow() {
     running.value = true;
     try {
@@ -139,9 +144,8 @@ export const useBackupStore = defineStore('backup', () => {
         toast('完整备份已排队：关闭本窗口后自动执行', 'info');
         return;
       }
-      let msg = `完整备份完成：TornWorkbench/manual/${r.stamp}/（${r.files} 个文件）`;
-      if (r.cloudError) msg += `；云同步失败：${r.cloudError}`;
-      toast(msg, r.cloudError ? 'warning' : 'success', 5000);
+      const { text, level } = manualBackupToast(r);
+      toast(text, level, 6000);
     } catch (e) {
       toast('完整备份失败：' + (e as Error).message, 'error', 5000);
     } finally {

@@ -9,11 +9,6 @@
     <label v-for="loc in LOCATION_OPTIONS" :key="loc" class="tgt-f" :title="LOC_TIP[loc]">
       <input type="checkbox" :checked="st.filters.locations.includes(loc)" @change="toggleLocation(loc)">{{ LOCATION_LABEL[loc] }}
     </label>
-    <span class="dim" :title="REGION_TIP">地区</span>
-    <select class="in" style="width:132px" :value="st.filters.region ?? ''" :title="REGION_TIP" @change="onRegion">
-      <option value="">不限</option>
-      <option v-for="rg in REGIONS" :key="rg" :value="rg">{{ REGION_LABEL[rg] }}</option>
-    </select>
     <label class="tgt-f" title="表格按地区分组：每个地区一行标题（人数 / 在飞 / 住院 / 在线 / FF≥2），下面是该地区的成员。已在某地、正飞往该地、在该地医院住院算同一地区">
       <input type="checkbox" :checked="st.groupByRegion" @change="st.groupByRegion = !st.groupByRegion">按地区分组
     </label>
@@ -59,9 +54,10 @@
 // 过滤工具条（需求 §4，条件全部可叠加；改动直接驱动 store.filtered，不分页）
 // 区间类过滤统一「下界 至 上界 + 单位」的写法：任一端留空 = 该侧不限，两端都空 = 不启用。
 // 住院剩余过滤语义见 lib/faction-war/rows.ts filterMembers 注释（冰蛙同款：启用后仅显示住院中的成员）。
+// 地区筛选不在这里：入口是下方分布条的胶囊单选（RegionStats.vue），两处都放会重复。
 import { useFactionWarStore } from '../../lib/stores/factionWar';
 import { debounce } from '../../lib/utils/async';
-import { LOCATION_LABEL, LOCATION_OPTIONS, REGIONS, REGION_LABEL, type Location, type OnlineState, type Region } from '../../lib/faction-war';
+import { LOCATION_LABEL, LOCATION_OPTIONS, type Location, type OnlineState } from '../../lib/faction-war';
 
 const st = useFactionWarStore();
 
@@ -71,8 +67,6 @@ const LOC_TIP: Record<Location, string> = {
   flying: '在飞机上（status.state = Traveling）；官方不给落地时间，落地后下一次刷新才变成本地状态',
   abroad: '已在海外国家（status.state = Abroad，或 state = Hospital 但状态文本指明海外医院）',
 };
-
-const REGION_TIP = '成员「人在 / 正飞往 / 住院」所在的目的地，按官方状态文本里的国家名识别。\n例：选「开曼群岛」= 已在开曼 + 正飞往开曼 + 在开曼医院住院的成员。\n与「位置」叠加：再勾「飞行中」就只剩飞往该地区的人。\n海外但状态文本认不出国家的成员，不会出现在任何地区下。';
 
 const HOSP_TIP = '住院剩余分钟区间（含两端，留空 = 该侧不限）。\n启用后只显示「住院中」且剩余时间落在区间内的成员（不在院成员会被本过滤隐藏）\n例：0 至 5 = 5 分钟内出院（可以直接打）；60 至 留空 = 还要躺 1 小时以上';
 const FF_TIP = 'FF Scouter 估算（上限 3）：≥3 = 满 FF 高尊重目标，低 FF = 弱目标；留空 = 不限';
@@ -90,10 +84,6 @@ function toggleLocation(v: Location) {
   const arr = st.filters.locations;
   const i = arr.indexOf(v);
   if (i >= 0) arr.splice(i, 1); else arr.push(v);
-}
-function onRegion(e: Event) {
-  const v = (e.target as HTMLSelectElement).value;
-  st.filters.region = v ? (v as Region) : null;
 }
 
 /** 可空数字过滤器统一处理：空/非法 → null（该侧不限） */

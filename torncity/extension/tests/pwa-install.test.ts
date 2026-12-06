@@ -2,9 +2,10 @@
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import {
-  CERT_CHANNEL_PORT, INSTALLED_EVENT, INSTALLABLE_EVENT, PWA_INSTALL_WAIT_MS,
-  classifyPwaInstall, pwaInstallHint, readAppInstalled, readInstallPrompt,
-  type PwaInstallEnv,
+  CERT_CHANNEL_PORT, INSTALLED_EVENT, INSTALLABLE_EVENT, PWA_INSTALL_STUCK_MS, PWA_INSTALL_WAIT_MS,
+  classifyPwaInstall, isAndroidBrowser, isInstallPromptSpent, pwaInstallHint, pwaInstallStuckHint,
+  readAppInstalled, readInstallPrompt, shouldHintInstallStuck,
+  type InstallPromptEvent, type PwaInstallEnv, type PwaInstallStuckEnv,
 } from '../lib/ui/pwaInstall';
 import {
   INSTALLED_EVENT as SCRIPT_INSTALLED_EVENT, INSTALLED_FLAG as SCRIPT_INSTALLED_FLAG, INSTALL_CAPTURE_SCRIPT,
@@ -28,7 +29,9 @@ function runCaptureScript() {
   const fire = (type: string, event?: unknown) => { for (const fn of listeners.get(type) ?? []) fn(event as Event); };
   return { win, listeners, dispatched, fire };
 }
-const fakePromptEvent = () => ({ prompt: () => Promise.resolve(), userChoice: Promise.resolve({ outcome: 'dismissed' }) });
+/** 只带提示条用到的两个方法；标成事件类型是为了能直接传给 isInstallPromptSpent */
+const fakePromptEvent = (): InstallPromptEvent => (
+  { prompt: () => Promise.resolve(), userChoice: Promise.resolve({ outcome: 'dismissed' }) } as unknown as InstallPromptEvent);
 
 describe('安装状态判定', () => {
   it('已以独立窗口运行、或刚装完 → installed（优先级最高：这时不该再提示）', () => {
@@ -73,6 +76,48 @@ describe('提示条文案', () => {
     expect(hint.body).toContain(`192.168.0.60:${CERT_CHANNEL_PORT}`);
     expect(hint.body).not.toMatch(/https?:\/\//);                                    // 提示文案不是请求面：不写带协议头的地址
     expect(hint.body.indexOf('根证书')).toBeLessThan(hint.body.indexOf('桌面图标'));   // 排查顺序：最可能的原因排最前
+  });
+});
+
+describe('点了「安装」却没装完（安卓版 Edge + 小米澎湃 OS 真机，2026-12-05）', () => {
+  const stuck = (overrides: Partial<PwaInstallStuckEnv> = {}): PwaInstallStuckEnv => (
+    { android: true, accepted: true, appInstalled: false, elapsedMs: PWA_INSTALL_STUCK_MS, ...overrides });
+
+  it('只在安卓、点了「安装」、过了宽限期、且没装完时才给指引', () => {
+    expect(shouldHintInstallStuck(stuck())).toBe(true);
+    expect(shouldHintInstallStuck(stuck({ android: false }))).toBe(false);     // 桌面浏览器没有这个权限
+    expect(shouldHintInstallStuck(stuck({ accepted: false }))).toBe(false);    // 用户在安装框里点了取消
+    expect(shouldHintInstallStuck(stuck({ appInstalled: true }))).toBe(false); // 装完了：受理后只是装得慢
+    expect(shouldHintInstallStuck(stuck({ elapsedMs: PWA_INSTALL_STUCK_MS - 1 }))).toBe(false);
+  });
+
+  it('isAndroidBrowser：安卓上的 Chrome / Edge / 三星认得出；桌面与 iOS 不算', () => {
+    expect(isAndroidBrowser('Mozilla/5.0 (Linux; Android 14; 23127PN0CC) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Mobile Safari/537.36 EdgA/138.0.0.0')).toBe(true);
+    expect(isAndroidBrowser('Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Mobile Safari/537.36')).toBe(true);
+    expect(isAndroidBrowser('Mozilla/5.0 (Linux; Android 13; SM-S918B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/27.0 Chrome/125.0.0.0 Mobile Safari/537.36')).toBe(true);
+    expect(isAndroidBrowser('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36 Edg/138.0.0.0')).toBe(false);
+    expect(isAndroidBrowser('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36')).toBe(false);
+    expect(isAndroidBrowser('Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1')).toBe(false);
+    expect(isAndroidBrowser('')).toBe(false);
+  });
+
+  it('文案：先说最可能的原因，再给权限路径，最后是下一步动作；不写带协议头的地址', () => {
+    const hint = pwaInstallStuckHint();
+    expect(hint.title).toContain('还没有完成');
+    expect(hint.body).toContain('桌面快捷方式');
+    expect(hint.body).toContain('始终允许');
+    expect(hint.body).not.toMatch(/https?:\/\//);
+    expect(hint.body.indexOf('应用信息')).toBeGreaterThan(-1);
+    expect(hint.body.indexOf('桌面快捷方式')).toBeLessThan(hint.body.indexOf('重新安装'));
+  });
+
+  it('isInstallPromptSpent：页面上还是刚才用过的那个事件就算用过；浏览器派发了新事件、或事件已清空，都不算', () => {
+    const used = fakePromptEvent();
+    expect(isInstallPromptSpent(used, used)).toBe(true);
+    expect(isInstallPromptSpent(fakePromptEvent(), used)).toBe(false);
+    expect(isInstallPromptSpent(null, used)).toBe(false);       // appinstalled 之后捕获脚本把事件清空
+    expect(isInstallPromptSpent(null, null)).toBe(false);
+    expect(isInstallPromptSpent(fakePromptEvent(), null)).toBe(false);   // 还没点过安装
   });
 });
 

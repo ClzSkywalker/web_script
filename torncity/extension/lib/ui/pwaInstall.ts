@@ -111,3 +111,59 @@ export function pwaInstallHint(status: 'ready' | 'blocked', env: { secureContext
       + '也可能是已经装过（请从桌面图标启动），或当前是微信等 App 的内置浏览器（请点右上角，在系统浏览器中打开）。',
   };
 }
+
+// ── 点了「安装」却没装完 ──
+// 为什么做（2026-12-05 真机，安卓版 Edge + 小米澎湃 OS，用户验证）：安装框正常弹出，点「安装」后系统直接把人带到浏览器的
+// 「应用信息」页，桌面没有图标，放开「桌面快捷方式」权限后才装上。页面读不到系统权限，也没法替用户开——只能从
+// 「浏览器受理了却迟迟不派发 appinstalled」反推，给出处置路径。
+// 依据：Microsoft Q&A「我无法在手机上的 Edge 浏览器添加网页至桌面」（2025-08，同症状）。
+
+/**
+ * 点了「安装」、浏览器也受理了之后，最多等这么久；还没派发 appinstalled 就按「卡在系统权限」给指引。
+ * 真机上受理后几秒内就装完；万一只是装得慢，appinstalled 一到指引会自动收起。
+ */
+export const PWA_INSTALL_STUCK_MS = 15_000;
+
+const ANDROID_UA = /\bAndroid\b/i;
+
+/** 这条指引针对的是手机系统的「桌面快捷方式」权限，只有安卓有；桌面浏览器不存在这个问题 */
+export function isAndroidBrowser(userAgent: string): boolean {
+  return ANDROID_UA.test(userAgent);
+}
+
+export interface PwaInstallStuckEnv {
+  /** 安卓浏览器 */
+  android: boolean;
+  /** 用户在原生安装框里点了「安装」（不是取消），浏览器已受理 */
+  accepted: boolean;
+  /** 浏览器派发过 appinstalled */
+  appInstalled: boolean;
+  /** 自用户点了「安装」起经过的毫秒数 */
+  elapsedMs: number;
+}
+
+/** 是否该给「没装完」的指引：安卓上点了「安装」、过了宽限期还没装完 */
+export function shouldHintInstallStuck(env: PwaInstallStuckEnv): boolean {
+  return env.android && env.accepted && !env.appInstalled && env.elapsedMs >= PWA_INSTALL_STUCK_MS;
+}
+
+/**
+ * 「没装完」的指引。先说最可能的原因，再给权限路径，最后是下一步动作。
+ * 路径是小米 / 红米（澎湃 OS / MIUI）的叫法；其它国产系统在浏览器的应用信息里找同名的权限即可。
+ */
+export function pwaInstallStuckHint(): PwaInstallHint {
+  return {
+    title: '安装还没有完成',
+    body: '桌面没有出现图标的话，多半是手机系统不允许浏览器创建桌面快捷方式（小米、红米等默认如此，点「安装」后会被带到浏览器的「应用信息」页）。'
+      + '长按桌面上的浏览器图标 → 应用信息 → 权限管理 → 桌面快捷方式 → 始终允许，再回到这里重新安装（按钮是「刷新页面」时先刷新）。',
+  };
+}
+
+/**
+ * 页面上这份安装事件是不是已经用过。一个事件只能调一次 prompt()，浏览器没派发新事件之前再调也不会弹安装框。
+ * 桌面版 Edge 158 在安装框关闭后会立刻再派发一个（本机实测 2026-12-05）；没有再派发的浏览器要等页面重新加载。
+ * 所以用过的那个不能再当「安装到桌面」的入口，按钮换成「刷新页面」。
+ */
+export function isInstallPromptSpent(current: InstallPromptEvent | null, lastUsed: InstallPromptEvent | null): boolean {
+  return lastUsed !== null && current === lastUsed;
+}

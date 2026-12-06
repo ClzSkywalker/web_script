@@ -56,8 +56,8 @@ async function seedPc(): Promise<void> {
     { key: 'backup.watermarks', value: { 'company-finance': {} } }, { key: 'watch.stats', value: { hits: 3 } },
     { key: 'training:focus', value: 'str' }, { key: 'tornSite.dmBridge', value: true }, { key: 'headhunt.hits', value: [1] },
   ]);
-  await DB.put('econ_config', { id: 'main', salary: 1000 });
-  await DB.put('econ_manual', { id: 'm1', label: '房租', amount: -500 });
+  await DB.put('econ_config', { id: 'main', kind: 'config', salary: 1000 });
+  await DB.put('econ_config', { id: 'm1', kind: 'manual', label: '房租', amount: -500 });
   await DB.put('watch_target', {
     xid: 1, name: '玩家一', level: 99, note: '', enabled: true, intervalOverride: null, rules: { bounty: true }, notify: 'inherit', addedAt: 1,
     snapshot: { online: true }, lastPollAt: 5, lastSlowAt: 6, failCount: 2, lastError: 'x',
@@ -160,8 +160,8 @@ describe('导入（手机 PWA）', () => {
     expect(await DB.get('settings', 'cred.tornKey')).toEqual({ key: 'cred.tornKey', value: 'KEY-PC' });
     expect(await DB.get('settings', 'phoneOnly')).toEqual({ key: 'phoneOnly', value: 'keep-me' }); // 本机独有的行保留
     expect(await DB.get('settings', 'backup.watermarks')).toBeUndefined();                        // 包里没有的不会凭空出现
-    expect(await DB.get('econ_config', 'main')).toEqual({ id: 'main', salary: 1000 });
-    expect(await DB.get('econ_manual', 'm1')).toEqual({ id: 'm1', label: '房租', amount: -500 });
+    expect(await DB.get('econ_config', 'main')).toEqual({ id: 'main', kind: 'config', salary: 1000 });
+    expect(await DB.get('econ_config', 'm1')).toEqual({ id: 'm1', kind: 'manual', label: '房租', amount: -500 });
     expect(await DB.get('watch_target', 1)).toMatchObject({ name: '玩家一', snapshot: null, lastPollAt: 0, lastSlowAt: 0, failCount: 0, lastError: null });
     expect(await DB.get('watch_target', 2)).toMatchObject({ name: '本机独有' });                   // 不整表清空
   });
@@ -226,7 +226,7 @@ describe('导入（手机 PWA）', () => {
     expect(result.failed).toEqual([{ domain: 'settings', error: '模拟：settings 事务中止' }]);
     expect(result.credentials).toEqual([]);
     expect(result.written).toBe(3);                                                        // econ-config + econ-manual + watch-targets
-    expect(await DB.get('econ_config', 'main')).toEqual({ id: 'main', salary: 1000 });
+    expect(await DB.get('econ_config', 'main')).toEqual({ id: 'main', kind: 'config', salary: 1000 });
     expect(await DB.get('settings', 'xanYellow')).toBeUndefined();                          // 单域单事务：settings 整域没落
   });
 
@@ -244,7 +244,7 @@ describe('导入（手机 PWA）', () => {
     expect(result.credentials).toEqual([]);
     expect(result.written).toBeGreaterThan(0);
     expect(result.reloadNeeded).toBe(true);
-    expect(await DB.get('econ_config', 'main')).toEqual({ id: 'main', salary: 1000 });      // 各域照常落库
+    expect(await DB.get('econ_config', 'main')).toEqual({ id: 'main', kind: 'config', salary: 1000 });      // 各域照常落库
   });
 
   it('不是配置文本 / 拿备份文件来导入：原样抛 ConfigTextError，由界面按文案提示', async () => {
