@@ -25,4 +25,8 @@ describe('扩展页 CSP 规约', () => {
   it('首帧有静态占位（脚本慢时窗口也不会被锁成 0×0）', () => {
     expect(html).toMatch(/<div id="app">\s*<div id="boot">/);
   });
+
+  it('带 viewport meta（移动端契约 §3：手机 fork 浏览器里没有它，整套 ≤719px 适配不生效）', () => {
+    expect(html).toContain('<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"');
+  });
 });

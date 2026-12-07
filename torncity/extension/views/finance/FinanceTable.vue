@@ -15,7 +15,7 @@
 import { computed } from 'vue';
 import ShellTable from '../../components/ShellTable.vue';
 import { tableShell, type TableCol } from '../../lib/ui/tableShell';
-import { fmtInt, fmtMoney } from '../../lib/utils/format';
+import { fmtDateTimeAuto, fmtInt, fmtMoney } from '../../lib/utils/format';
 import type { FinanceRow } from '../../lib/finance';
 
 const props = defineProps<{ rows: FinanceRow[]; sortKey?: string | null; sortDir?: 0 | 1 | 2 }>();
@@ -73,7 +73,7 @@ function rowTitle(r: FinanceRow): string {
   const extra = r.source === 'collect'
     ? ` · 客户 ${r.customers ?? '—'} · 员工 ${r.employeesHired ?? '—'}`
     : '';
-  return `${src} · 记录时间 ${new Date(r.ts).toLocaleString()}${extra}`;
+  return `${src} · 记录时间 ${fmtDateTimeAuto(r.ts)}${extra}`;
 }
 
 function onSort(key: string) { emit('sort', key); }

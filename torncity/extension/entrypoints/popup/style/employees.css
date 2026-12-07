@@ -13,10 +13,11 @@
 .kpi-row b { color: #fff; }
 
 /* ── 表格公共层（全站 table.emp 复用；v0.7.4 统一为「填满 + 精修」风格）──
-   契约：.tbl-wrap 是双向滚动容器（表头吸顶生效域），宽度不足→横向滚动，高度不足→纵向滚动；
-   宽度由 tableShell() 给出：min-width = Σ列宽（常量下界）+ width:100%（宽窗口按比例填满、不留右侧空白），
-   table-layout:fixed 让列宽按比例恒定缩放——仍然零 DOM 测量、零 resize 监听 */
-.tbl-wrap { overflow: auto; flex: 1 1 auto; min-height: 240px; border: 1px solid var(--c-border); border-radius: 8px; }
+契约：.tbl-wrap 是双向滚动容器（表头吸顶生效域），宽度不足→横向滚动，高度不足→纵向滚动；
+宽度和高度不足时 overscroll-behavior: contain 防滚动链（触屏上表内横滚不抢页面滚动手势）；
+宽度由 tableShell() 给出：min-width = Σ列宽（常量下界）+ width:100%（宽窗口按比例填满、不留右侧空白），
+table-layout:fixed 让列宽按比例恒定缩放——仍然零 DOM 测量、零 resize 监听 */
+.tbl-wrap { overflow: auto; flex: 1 1 auto; min-height: 240px; border: 1px solid var(--c-border); border-radius: 8px; overscroll-behavior: contain; }
 /* 嵌在 .card / .ind-card 内的小表：无外框、无最小高度，行底色跟随卡片 */
 .tbl-bare { min-height: 0; border: none; border-radius: 0; }
 .tbl-bare table.emp th { background: #1a1f24; }
@@ -59,8 +60,11 @@ table.emp th.g-ext { --gc: #8a63a8; color: #c3a6d8; }
 table.emp td { padding: 6px 9px; background: var(--c-bg); border-bottom: 1px solid #1f2429;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 table.emp tbody tr:last-child td { border-bottom: none; }
-table.emp tbody tr:hover td { background: #1b2128; }
-table.emp tbody tr:hover td.sticky-col { box-shadow: inset 2px 0 0 var(--c-accent); }
+/* 行悬停只在有 hover 的设备生效（触屏上是粘滞态，规范 §3.3-2） */
+@media (hover: hover) {
+  table.emp tbody tr:hover td { background: #1b2128; }
+  table.emp tbody tr:hover td.sticky-col { box-shadow: inset 2px 0 0 var(--c-accent); }
+}
 table.emp td.num { text-align: right; font-variant-numeric: tabular-nums; }
 /* num 列表头跟着右对齐（tableShell 把列 cls 写到 th；0,2,2 压过上面的 th 通用规则） */
 table.emp th.num { text-align: right; }
@@ -72,7 +76,7 @@ table.emp th .sort-ind { opacity: 1; margin-left: 4px; color: var(--c-accent); f
 .sticky-col { position: sticky; left: var(--sticky-left, 0px); z-index: 2; }
 th.sticky-col { z-index: 4; }
 a.user-link { color: var(--c-blue); text-decoration: none; }
-a.user-link:hover { text-decoration: underline; }
+@media (hover: hover) { a.user-link:hover { text-decoration: underline; } }
 tr.detail-row td { background: #171a1e; }
 .detail-card { padding: 8px 4px; }
 .detail-sec { margin-bottom: 10px; }
@@ -166,8 +170,88 @@ textarea.note-in { width: 100%; min-height: 52px; background: #0e1013; color: va
 .bench-ev th.wrap, .bench-ev td.wrap { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.5; }
 .bench-ev tr.main td { border-bottom: none; }
 .bench-ev tr.sub td { padding-top: 0; padding-bottom: 6px; background: var(--c-bg); }
-.bench-ev tbody tr.sub:hover td { background: #1b2128; }
+@media (hover: hover) { .bench-ev tbody tr.sub:hover td { background: #1b2128; } }
 @media (max-width: 719px) {
   .seat-tbl { display: none; }
   .seat-rows { display: block; }
+}
+
+/* ── 员工页移动档（≤719px）──────────
+   主表地板：桌面 700px（表头 + 22 行）在手机上会把主表顶出两屏、造成「整页滚 + 表内滚」双层滚动，
+   降到 440px（表头 + 12 行，数是 390×844 实机走查定的）。表格行触控目标 ≥36px。
+   （本块必须排在 .tbl-stack 之前：table.emp td 与 .tbl-stack td 同权重，堆叠 padding 要后写者赢） */
+@media (max-width: 719px) {
+  .emp-page > .page-primary { min-height: 440px; }
+  table.emp td { padding: 8px 9px; }
+}
+
+/* ── 移动档堆叠表（规范 §6「pop-in 模式」，2026-12-06 定稿；同日二版：flex-wrap → 2 列 Grid）──────────
+   用法：.tbl-wrap 加 .tbl-stack + 列声明 m（tableShell.mobileTdClass 输出 m-stay/m-hide 到 td，
+   popin 列的 td 带 data-label=列名）。≤719px 时：thead 隐藏、tr 变 2 列 Grid——
+   popin 列下沉为「标签/值对」且两列对齐（::before 读 data-label，纯 CSS、零测量契约不变），
+   stay 列按 data-td-key 排版（名字占整行、岗位+总效能一行、风险+态一行），
+   hide 列整体隐藏（信息必须可从行详情找回）。桌面端 .tbl-stack 无任何样式。
+   v1 教训：tr 用 flex-wrap + flex-basis 44% 时，标签值对多数一行一个（min-content 挤不进半行），
+   卡片被拉成一长条——Grid 的固定两列才是「对齐的密度」。 */
+@media (max-width: 719px) {
+  /* 堆叠模式下表格退为普通块盒：脱离 table-layout:fixed 的列分配与匿名行/单元格包装——
+     否则 Grid 行会被塞进第一列的匿名单元格里（帮派战 870px 表实测整卡只有 64px 宽） */
+  .tbl-stack > table.emp { display: block; min-width: 0 !important; }  /* inline 的 min-width(Σ列宽) 让位于堆叠布局 */
+  .tbl-stack > table.emp thead { display: none; }
+  .tbl-stack > table.emp tbody { display: block; }
+  .tbl-stack > table.emp tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px 14px; padding: 12px 4px; border-bottom: 1px solid #1f2429; cursor: pointer; }
+  .tbl-stack > table.emp tbody tr:last-child { border-bottom: none; }
+  .tbl-stack > table.emp tbody tr:hover td { background: transparent; }  /* 堆叠行无行悬停底色 */
+  .tbl-stack > table.emp td { display: flex; align-items: baseline; gap: 6px; min-width: 0;
+    padding: 2px 2px; background: transparent; border: none;
+    white-space: normal; overflow: visible; text-overflow: clip; }
+  /* popin 字段落进网格的次序（stay 列的次序在下方 per-key 块声明，权重更高） */
+  .tbl-stack > table.emp td.m-popin { order: 6; }
+  .tbl-stack > table.emp td::before { content: attr(data-label); color: var(--c-dim); font-size: 11px; flex-shrink: 0; }
+  /* 徽标/标签类内联元素不许收缩：窄格里被压成逐字竖排（帮派战「城内」实测） */
+  .tbl-stack > table.emp td .badge { flex-shrink: 0; white-space: nowrap; }
+  .tbl-stack > table.emp td.m-stay::before { display: none; }
+  .tbl-stack > table.emp td.m-hide { display: none; }
+  .tbl-stack > table.emp td.sticky-col { position: static; box-shadow: none; }  /* 冻结列在堆叠布局无意义 */
+  .tbl-stack > table.emp tr.detail-row td { grid-column: 1 / -1; cursor: default; }  /* 行展开详情独占整行 */
+}
+
+/* ── 员工表堆叠卡排版 v3「紧凑 + 展开」（data-td-key 定位，仅 ≤719px 生效，2026-12-06）──
+   紧凑卡三行（~100px/张，一屏 6+ 张；v2 全字段平铺 ~300px 只能看 2 张，用户反馈信息密度不足）：
+   名字|风险徽标 / 岗位|总效能(白字加大右对齐) / 薪|登。其余 popin（态/天/MAN/INT/END/属/参/
+   Xan/效薪比/训）紧凑档隐藏，点卡展开（tr.expanded，与详情分析卡同一 openId 状态）后按序回显——
+   信息零丢失：找回路径 = 点卡（行内回显 + 详情卡的效能分解/岗位拟合/TOP4/预测）。
+   薪/登虽是 popin 但进紧凑头部，display:flex 必须显式压过 .tbl-compact 隐藏规则（0,4,2 > 0,3,4）。
+   权重纪律：per-key 规则必须压过基础块（.tbl-stack > table.emp td = 0,2,2）与 .m-stay::before
+   （0,3,2）——带 .m-stay/.m-popin 类前缀（0,4,2）；popin 显隐统一走 .tbl-compact 作用域
+   （不进基础块：targets.css 的目标卡 popin 是常显的，作用域隔离防误伤）。 */
+@media (max-width: 719px) {
+  /* 紧凑档：popin 全部隐藏；点卡展开后回显。作用域 .tbl-compact（仅员工表带此类） */
+  .tbl-compact > table.emp tbody tr { gap: 5px 14px; padding: 10px 4px; }
+  .tbl-compact > table.emp tbody tr td.m-popin { display: none; }
+  .tbl-compact > table.emp tbody tr.expanded td.m-popin { display: flex; }
+  /* 头部三行落位（auto-placement 按 order 序进 2 列网格） */
+  .tbl-stack td[data-td-key="name"] { order: 0; font-size: 14px; }
+  .tbl-stack > table.emp td.m-stay[data-td-key="risk"] { order: 1; justify-content: flex-end; }
+  .tbl-stack > table.emp td.m-stay[data-td-key="risk"]::before { content: "风险"; display: inline; color: var(--c-dim); font-size: 11px; flex-shrink: 0; }
+  /* ▾ 展开提示缀在风险徽标后（卡片右上角），展开时旋转 */
+  .tbl-stack > table.emp td.m-stay[data-td-key="risk"]::after { content: "▾"; margin-left: 4px; color: var(--c-dim); font-size: 12px; transition: transform .2s ease; }
+  .tbl-compact > table.emp tbody tr.expanded td.m-stay[data-td-key="risk"]::after { transform: rotate(180deg); }
+  .tbl-stack > table.emp td.m-stay[data-td-key="position"] { order: 2; }
+  .tbl-stack > table.emp td.m-stay[data-td-key="position"]::before { content: "岗位"; display: inline; color: var(--c-dim); font-size: 11px; flex-shrink: 0; }
+  .tbl-stack > table.emp td.m-stay[data-td-key="total"] { order: 3; justify-content: flex-end; text-align: right; }
+  .tbl-stack > table.emp td.m-stay[data-td-key="total"]::before { content: "总效能"; display: inline; color: var(--c-dim); font-size: 11px; flex-shrink: 0; }
+  .tbl-stack td[data-td-key="total"] b { color: #fff; font-size: 15px; }
+  /* 薪/登：popin 但常显于紧凑头部（标签走 data-label 自动 ::before） */
+  .tbl-stack > table.emp td.m-popin[data-td-key="wage"] { display: flex; order: 4; }
+  .tbl-stack > table.emp td.m-popin[data-td-key="last"] { display: flex; order: 5; justify-content: flex-end; }
+}
+
+/* ── 详情卡移动档（≤719px）──────────
+   效能分解 comp-row 三段定宽（label 90 + bar 220 + val 70 + gap = 396px）超出 390 视口，
+   flex 默认压缩 label → 「工作属性」被压成逐字竖排。label 锁宽防收缩、bar 改弹性吃剩余空间。 */
+@media (max-width: 719px) {
+  .comp-label { width: 64px; flex-shrink: 0; }
+  .comp-bar { flex: 1 1 auto; min-width: 80px; }
 }

@@ -31,10 +31,13 @@ html.is-popup, html.is-popup body {
   border-radius: 6px; color: #9aa2ac; text-decoration: none; font-size: 13px; line-height: 20px; white-space: nowrap; }
 .nav-svg { width: 16px; height: 16px; flex-shrink: 0; fill: none; stroke: currentColor;
   stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; opacity: .85; }
-.nav-item:hover { color: var(--c-text); background: #21262b; }
-.nav-item:hover .nav-svg { opacity: 1; }
 .nav-item.active { color: #fff; background: #272d34; }
 .nav-item.active .nav-svg { opacity: 1; }
+/* 悬停只在有 hover 的设备生效（触屏上是粘滞态，规范 §3.3-2） */
+@media (hover: hover) {
+  .nav-item:hover { color: var(--c-text); background: #21262b; }
+  .nav-item:hover .nav-svg { opacity: 1; }
+}
 .nav-item.active::before { content: ''; position: absolute; left: 0; top: 50%; margin-top: -7px;
   width: 2px; height: 14px; border-radius: 2px; background: var(--c-accent); }
 /* 设置沉底：与业务页分开，侧栏再长也不会被挤进业务列表中间 */
@@ -90,9 +93,36 @@ body.is-full .sidebar { width: 150px; }
   /* 顶栏：信息行换到第二行（brand+按钮一行，key/用量/更新时间一行） */
   .topbar { height: auto; min-height: 46px; flex-wrap: wrap; row-gap: 2px; padding: 6px 10px; }
   .top-mid { order: 3; flex-basis: 100%; gap: 8px; }
+  /* 全屏按钮移动档隐藏：手机浏览器/PWA 自带全屏，「新标签页打开」在触屏上没有使用场景 */
+  .tb-full { display: none; }
 
-  /* 侧栏图标列：加大触控目标（条目行高 ≥44px），tab 多时纵向滚动（.sidebar 自带 overflow-y） */
+  /* 侧栏图标列：加大触控目标（条目行高 ≥44px），tab 多时纵向滚动（.sidebar 自带 overflow-y）
+     （抽屉模式下本块的部分规则被下方「抽屉导航」块覆盖：文字标签恢复、条目左对齐） */
   .sidebar .nav-item { padding: 13px 0; }
 
-  .content { padding: 10px 10px 14px; }
+  .content { padding: 10px 10px 14px; overscroll-behavior-y: contain; }
+}
+
+/* ── 移动端抽屉导航（§3.1 演进路径落地，2026-12-06）──────────
+   ≤719px 侧栏从 46px 图标列升级为 overlay 抽屉：图标辨识度不足（11 个 tab），
+   抽屉恢复文字标签与分组标题。DOM 不变、纯状态切换——还是同一个 .sidebar（App.vue 的 navOpen 状态），
+   桌面与 720–960 窄窗口不受影响。升级为按住 §3.1 的预设方案，零 JS 测量。 */
+.nav-toggle { display: none; background: none; border: 0; color: var(--c-text); font-size: 18px;
+  padding: 6px 8px; cursor: pointer; line-height: 1; flex-shrink: 0; }
+.nav-scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, .45); z-index: 65;
+  opacity: 0; pointer-events: none; transition: opacity .22s ease; }
+.nav-scrim.on { opacity: 1; pointer-events: auto; }
+@media (max-width: 719px) {
+  .nav-toggle { display: inline-block; }
+  .sidebar, body.is-full .sidebar {
+    position: fixed; left: 0; top: 0; bottom: 0; width: 240px; z-index: 66;
+    transform: translateX(-102%); transition: transform .25s ease;
+    box-shadow: 8px 0 30px rgba(0, 0, 0, .45); padding-top: 10px; }
+  /* 打开态必须带上 body.is-full 变体：body.is-full .sidebar（0,2,1）会压过 .sidebar.open（0,2,0），
+     layout=full 页面里抽屉会打不开——卡在 translate(-102%)（实机走查抓到的） */
+  .sidebar.open, body.is-full .sidebar.open { transform: translateX(0); }
+  /* 抽屉里恢复 ≤960 档收起的文字与分组标题；条目左对齐 + 44px 触控行高 */
+  .sidebar .nav-txt { display: inline; }
+  .sidebar .nav-grp-t { display: block; }
+  .sidebar .nav-item { justify-content: flex-start; gap: 9px; padding: 12px 12px; margin: 1px 8px; }
 }

@@ -1,5 +1,6 @@
 // 监视域 · 文案与格式化（纯函数）
 import type { WatchEvent, WatchRules } from './types';
+import { fmtTimeSecMs } from '../utils/format';
 import { DIM_LABEL, valueLabel, watchedOf, type Dim } from './states';
 
 export function money(v: number): string {
@@ -62,8 +63,8 @@ export function batchText(names: string[], count: number): string {
 export function eventSourceNote(e: WatchEvent): string | null {
   const ts = Number((e.data ?? {}).ts ?? 0);
   if (!ts) return null;
-  if (e.type === 'hit.bounty') return `悬赏数据来自 ${new Date(ts * 1000).toLocaleTimeString('zh-CN', { hour12: false })}（官方缓存 5–10 分钟）`;
-  if (e.type === 'hit.bazaar') return `摊位数据实时（${new Date(ts * 1000).toLocaleTimeString('zh-CN', { hour12: false })}）`;
+  if (e.type === 'hit.bounty') return `悬赏数据来自 ${fmtTimeSecMs(ts * 1000)}（官方缓存 5–10 分钟）`;
+  if (e.type === 'hit.bazaar') return `摊位数据实时（${fmtTimeSecMs(ts * 1000)}）`;
   return null;
 }
 

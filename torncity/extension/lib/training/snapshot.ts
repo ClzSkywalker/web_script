@@ -1,5 +1,5 @@
 // 训练快照管道（I/O 层：官方 API 只读 + IndexedDB；禁 DOM）—— 需求 docs/训练规划/需求文档.md §7
-// 每日 1 次合并请求：v1 user selections=battlestats,bars,personalstats,basic（todayKey UTC18:00 闸门）
+// 每日 1 次合并请求：v1 user selections=battlestats,bars,personalstats,basic（todayKey = Torn 日 UTC 00:00 闸门）
 // gym/perks 低频缓存（公共缓存 24h）：当前健身房 + perks 增益连乘
 // 合规：全部只读 selections；走 API 客户端 1000ms 串行限速
 import { API, type TornJson } from '../core/api';
@@ -26,6 +26,7 @@ const num = (v: unknown): number => {
  *   personalstats → 嵌套（j.personalstats.xantaken，员工 xan 缓存同源口径）
  */
 export function snapshotFromApi(j: TornJson, dateKey: string, now: number): TrainingSnapshot {
+  const ps = j?.personalstats ?? {};
   return {
     date: dateKey,
     ts: now,
@@ -40,7 +41,18 @@ export function snapshotFromApi(j: TornJson, dateKey: string, now: number): Trai
     exttaken: num(j?.personalstats?.exttaken),
     donator: num(j?.donator),
     gymId: null,
+    // ── 交叉校验字段（D17，docs/总仪表盘/需求文档.md §12.2）：字段缺失 → undefined（不造 0）。
+    // F2 实测（2026-12-06）：v1 personalstats 无 busts / offenses 键（bust / 犯罪次数交叉不可行）；
+    // refills = energy refill 累计、nerverefills = nerve refill 累计、traveltimes = 飞行累计
+    refills: psNum(ps.refills),
+    nerverefills: psNum(ps.nerverefills),
+    travels: psNum(ps.traveltimes),
   };
+}
+
+/** personalstats 字段防御：缺失 → undefined（保「老快照无此字段」语义，差值交叉时判 null）；有值 → Number */
+function psNum(v: unknown): number | undefined {
+  return v === undefined || v === null ? undefined : num(v);
 }
 
 /** 快照有效性门槛：四维全 0 = 解析/权限失败，绝不落库、绝不进入预测（需求 v2 §数据可信门槛） */

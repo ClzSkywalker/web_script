@@ -6,12 +6,16 @@ import { sweepCaches } from '../lib/core/cache';
 import { logger } from '../lib/core/log';
 import { collectFinance } from '../lib/finance';
 import { bindNotificationClick, pruneEvents, runTick as runWatchTick } from '../lib/watch';
+import { canSync, ensureDay } from '../lib/loghub';
+import { LOGHUB_POLICY } from '../lib/loghub/policy';
 
 const log = logger('background');
 
 // 经营数据每日采集（需求 docs/经营数据/需求文档.md §4）：
 // B1/B2 闹钟 18:25 / 19:30 UTC（TCT，日报 ~18:03 生成后）→ 闸门采集，每日至多 1 条先到先得；
 // A2 启动补采：浏览器启动时尝试一次（F1 实测 daily 字段保留至下次日报，窗口约 24h，可补昨日）。
+// 这两个闹钟时刻是「等日报出来再跑」的调度点，不是日界——内部算日统一按 Torn 日 UTC 00:00
+//（见 docs/common/时间口径与日归属规范.md §3.1），不要把它挪成 00:25，否则会采到旧日报。
 // 备份自动触发（需求 docs/common/备份模块-需求文档.md §6.1）：
 //   采集成功后顺带节流检查（'collect'，24h）+ 每周兜底闹钟（'alarm'，绕过节流）+ 启动补漏（'startup'，24h）。
 // 合规：仅定时调用官方 API 只读 selection（每日 ≤2 次闹钟 + ≤1 次启动），走 1000ms 串行限速客户端；
@@ -28,6 +32,11 @@ const BACKUP_ALARM = 'backup-weekly';
 const WATCH_ALARM = 'watch-tick';
 const WATCH_TICK_MS = 30_000;
 
+// 日志后台补采（docs/common/日志公共模块-技术方案.md §4，D1=5 分钟）：每轮缺口补采恰好 1–2 页
+// ≈288 条请求/天；只在浏览器运行时段发生，关浏览器零请求，下次启动/开页由缺口自愈补齐。
+// 失败静默 warn（SW 闹钟无 UI 可打扰）；无 key 跳过。
+const LOG_ALARM = 'log-sync-bg';
+
 /** 下一个 UTC HH:MM 的毫秒时间戳（chrome.alarms 的 when） */
 function nextUtcTime(hour: number, minute: number): number {
   const now = new Date();
@@ -42,6 +51,20 @@ function ensureAlarms() {
   // 备份周闹钟：装上 2h 后先跑一轮，此后每 7 天兜底（页面/采集通道平时 24h 节流覆盖日常）
   void browser.alarms.create(BACKUP_ALARM, { delayInMinutes: 120, periodInMinutes: 7 * 1440 });
   void browser.alarms.create(WATCH_ALARM, { delayInMinutes: 0.5, periodInMinutes: 0.5 });
+  // 日志后台补采：装上 1 分钟后先跑一轮，此后固定 5 分钟（D1）
+  void browser.alarms.create(LOG_ALARM, { delayInMinutes: 1, periodInMinutes: LOGHUB_POLICY.BG_ALARM_PERIOD_MIN });
+}
+
+/** 日志后台补采（log-sync-bg）：无 key 静默跳过；失败 warn 不重试（下个 tick 由 coverage 自然收敛） */
+async function runLogSync(tag: string) {
+  try {
+    if (!(await canSync())) return;
+    const r = await ensureDay({ reason: 'background' });
+    if (r.fetched > 0) log.info(`日志后台补采 ${tag}: ${r.fetched} 条 / ${r.pages} 页`);
+    if (r.stopped) log.warn(`日志后台补采 ${tag}: 未翻到底（页数上限），下轮续补`);
+  } catch (e) {
+    log.warn(`日志后台补采 ${tag} 异常`, e);
+  }
 }
 
 /** 清扫过期缓存行（L2 `cache` 的 exp 已过）：只在 SW 启动 / 周闹钟 / 采集成功后做，天然低频 */
@@ -83,6 +106,8 @@ export default defineBackground(() => {
     if (ALARMS.some((a) => a.name === alarm.name)) await runCollect(alarm.name);
     else if (alarm.name === WATCH_ALARM) {
       try { await runWatchTick(WATCH_TICK_MS); await pruneEvents(); } catch (e) { log.warn('监视 tick 异常', e); }
+    } else if (alarm.name === LOG_ALARM) {
+      await runLogSync('log-sync-bg');
     } else if (alarm.name === BACKUP_ALARM) {
       await maybeAutoBackup('alarm');
       await runSweep();                            // 周兜底：顺手清过期缓存行
@@ -149,5 +174,5 @@ export default defineBackground(() => {
     return true;                                   // 保持消息通道直到 sendResponse 被调用
   });
   // 就绪日志带构建标记：用于向用户确认运行的 SW 是否为最新代码（「备份门控v2」出现=门控+分片容错+DB.init 修复已生效）
-  log.info('background ready（经营数据采集闹钟 + 备份周闹钟 + 备份门控v2）');
+  log.info('background ready（经营数据采集闹钟 + 备份周闹钟 + 备份门控v2 + 日志后台补采 log-sync-bg）');
 });

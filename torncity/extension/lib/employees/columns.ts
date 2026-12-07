@@ -1,7 +1,7 @@
 // 26 列定义 + 表头释义 + 单元格渲染（自旧 employees.js COLS 移植；行为逐行等价）
 // 变更：render/sort 由 (row) 闭包页面态 S 改为 (row, ctx) 显式上下文（CellCtx），供 DataTable.vue 以 v-html 呈现。
 // 所有插值均经 esc/kfmt/fmtInt 转义（与旧版同一 XSS 纪律）。
-import { esc, fmtInt, fmtMoney, kfmt } from '../utils/format';
+import { esc, fmtInt, fmtMoney, kfmt, fmtTimeSecMs, fmtClockAuto } from '../utils/format';
 import type { EmpColumn } from './types';
 import type { XanRec } from './xan';
 import type { CellCtx, EmpRow } from './types';
@@ -36,14 +36,14 @@ export function renderXanCell(rec: XanRec | undefined | null, ctx: CellCtx): str
   if (rec.perDay == null) return '<span class="dim" title="账号天数缺失，无法计算日均">—</span>';
   const d = rec.perDay;
   const cls = d > ctx.xanRed ? 'c-red' : d > ctx.xanYellow ? 'c-yellow' : 'c-green';
-  const cached = new Date(rec.ts).toLocaleTimeString('zh-CN');
+  const cached = fmtTimeSecMs(rec.ts);
   return `<span class="${cls}" title="累计 ${fmtInt(rec.xantaken)} 颗 / 账号 ${fmtInt(rec.age)} 天 = ${d.toFixed(2)} 颗/日（缓存于 ${cached}，每日自动刷新）">${d.toFixed(2)}</span>`;
 }
 
-/** 结算前差值小字：绿 + / 红 − / ±0 灰；结算前快照无此人显示 —（§8.8） */
+/** 跨天前差值小字：绿 + / 红 − / ±0 灰；跨天前快照无此人显示 —（§8.8） */
 export function renderDelta(r: EmpRow, key: string, ctx: CellCtx): string {
   const y = ctx.yEmp?.get(r.id);
-  if (!y) return '<span class="y-delta" title="结算前快照中无此人（结算后才入职）">—</span>';
+  if (!y) return '<span class="y-delta" title="跨天前快照中无此人（跨天后才入职）">—</span>';
   const yv = key === 'man' ? Number(y.manual_labor) || 0
     : key === 'int' ? Number(y.intelligence) || 0
     : key === 'end' ? Number(y.endurance) || 0
@@ -55,7 +55,7 @@ export function renderDelta(r: EmpRow, key: string, ctx: CellCtx): string {
   if (!d) return '<span class="y-delta dim">±0</span>';
   const abs = Math.abs(d);
   const txt = abs >= 10000 ? kfmt(abs) : fmtInt(abs);
-  return `<span class="y-delta ${d > 0 ? 'c-green' : 'c-red'}" title="结算前 ${fmtInt(yv)} → 现在 ${fmtInt(cur)}">${d > 0 ? '+' : '−'}${txt}</span>`;
+  return `<span class="y-delta ${d > 0 ? 'c-green' : 'c-red'}" title="跨天前 ${fmtInt(yv)} → 现在 ${fmtInt(cur)}">${d > 0 ? '+' : '−'}${txt}</span>`;
 }
 
 /* ── 表头字段释义（? 标识，需求 §5.1）：统一「含义 / 用途」两段式，\n 在悬停提示中换行 ── */
@@ -90,73 +90,76 @@ export const COL_TIPS: Record<string, string> = {
 
 /* ── 26 列定义 ──
    布局契约：每列必须声明定宽 w(px)（table-layout:fixed 下列宽恒定，窗口缩放→容器横滚而非重分配；
-   超宽内容由 td 的 ellipsis 兜底）。新增列时同步给出 w。 */
+   超宽内容由 td 的 ellipsis 兜底）。新增列时同步给出 w。
+   移动档契约（规范 §6）：每列声明 m（stay=主行 / popin=下沉标签值对 / hide=手机隐藏）——
+   stay 只留 4 个决策列（岗位/名字/总/风险），popin 是「点开能看」的常用读数，hide 必须在行详情可找回
+   （效能分解/岗位拟合/预测卡覆盖全部 hide 列）。新增列时同步给 m。 */
 export const COLS: EmpColumn[] = [
-  { key: 'position', label: '岗位', w: 140, group: 'basic', sort: (r) => r.posOrder, render: (r) => {
+  { key: 'position', label: '岗位', w: 140, group: 'basic', m: 'stay', sort: (r) => r.posOrder, render: (r) => {
     const flagTitle = '⚑ 特效岗：该岗位自带特殊效果（如 Site Manager 的 Manager 特效为全员补效、Secretary 的 Secretary 特效）；没有哪一类岗位被锁定，名额一律按头部共识分';
     const flag = r.special ? `<span class="flag" title="${flagTitle}">⚑</span> ` : '';
     const title = [r.posNote, r.special ? `特效: ${r.special}` : ''].filter(Boolean).join('\n');
     return `${flag}<span title="${esc(title)}">${esc(r.position)}</span>`;
   } },
-  { key: 'days', label: '天', w: 60, group: 'basic', cls: 'num', sort: (r) => r.days, render: (r) =>
+  { key: 'days', label: '天', w: 60, group: 'basic', cls: 'num', m: 'popin', sort: (r) => r.days, render: (r) =>
     `<span title="${r.recruit ? 'Recruit 期（入职不足 72h）：不能被训练、不能用特效；调岗照常参与' : '在司天数'}">${r.days}${r.recruit ? ' <span class="c-blue" title="Recruit 期">新</span>' : ''}</span>` },
-  { key: 'man', label: 'MAN', w: 100, group: 'ws', cls: 'num', sort: (r) => r.stats.MAN, render: (r) => statCell(r, 'MAN') },
-  { key: 'int', label: 'INT', w: 100, group: 'ws', cls: 'num', sort: (r) => r.stats.INT, render: (r) => statCell(r, 'INT') },
-  { key: 'end', label: 'END', w: 100, group: 'ws', cls: 'num', sort: (r) => r.stats.END, render: (r) => statCell(r, 'END') },
-  { key: 'wsEff', label: '属', w: 60, group: 'eff', cls: 'num', sort: (r) => r.wsEff, render: (r) =>
+  { key: 'man', label: 'MAN', w: 100, group: 'ws', cls: 'num', m: 'popin', sort: (r) => r.stats.MAN, render: (r) => statCell(r, 'MAN') },
+  { key: 'int', label: 'INT', w: 100, group: 'ws', cls: 'num', m: 'popin', sort: (r) => r.stats.INT, render: (r) => statCell(r, 'INT') },
+  { key: 'end', label: 'END', w: 100, group: 'ws', cls: 'num', m: 'popin', sort: (r) => r.stats.END, render: (r) => statCell(r, 'END') },
+  { key: 'wsEff', label: '属', w: 60, group: 'eff', cls: 'num', m: 'popin', sort: (r) => r.wsEff, render: (r) =>
     `<span title="当前岗位工作属性贡献的效能（恰好达标=90）">${fmtInt(r.wsEff)}</span>` },
-  { key: 'pred', label: '估', w: 64, group: 'eff', cls: 'num', sort: (r) => r.pred ?? -1, render: (r) =>
+  { key: 'pred', label: '估', w: 64, group: 'eff', cls: 'num', m: 'hide', sort: (r) => r.pred ?? -1, render: (r) =>
     `<span title="预测效能（按 BUS2110 +20% 估算）；与“属”的差值即成长空间">${r.pred == null ? '—' : fmtInt(r.pred)}</span>` },
-  { key: 'last', label: '登', w: 52, group: 'act', sort: (r) => r.lastSec, render: (r) => {
+  { key: 'last', label: '登', w: 52, group: 'act', m: 'popin', sort: (r) => r.lastSec, render: (r) => {
     const cls = r.lastSec >= 172800 ? 'c-red' : r.lastSec >= 86400 ? 'c-yellow' : '';
-    return `<span class="${cls}" title="${r.lastTs ? new Date(r.lastTs * 1000).toLocaleString('zh-CN') : '未知'}">${esc(r.lastRel)}</span>`;
+    return `<span class="${cls}" title="${r.lastTs ? fmtClockAuto(r.lastTs) : '未知'}">${esc(r.lastRel)}</span>`;
   } },
-  { key: 'name', label: '名字', w: 120, group: 'basic', sticky: true, sort: (r) => r.name, render: (r) =>
+  { key: 'name', label: '名字', w: 120, group: 'basic', sticky: true, m: 'stay', sort: (r) => r.name, render: (r) =>
     `<a class="user-link" href="https://www.torn.com/profiles.php?XID=${r.id}" target="_blank" rel="noopener">${esc(r.name)}</a>` },
-  { key: 'settled', label: '安', w: 44, group: 'eff', cls: 'num', sort: (r) => r.settled, render: (r) =>
+  { key: 'settled', label: '安', w: 44, group: 'eff', cls: 'num', m: 'hide', sort: (r) => r.settled, render: (r) =>
     `<span title="安定值：每在司满 24h +1，上限 10">${r.settled}</span>` },
-  { key: 'merits', label: '点', w: 44, group: 'eff', cls: 'num', sort: (r) => r.merits, render: (r) => {
+  { key: 'merits', label: '点', w: 44, group: 'eff', cls: 'num', m: 'hide', sort: (r) => r.merits, render: (r) => {
     const cls = r.merits <= 2 ? 'c-red' : r.merits <= 4 ? 'c-yellow' : '';
     return `<span class="${cls}" title="公司 Merit「Employee Effectiveness」每点 +1 效能">${r.merits}</span>`;
   } },
-  { key: 'dirEdu', label: '课', w: 44, group: 'eff', cls: 'num', sort: (r) => r.dirEdu, render: (r) =>
+  { key: 'dirEdu', label: '课', w: 44, group: 'eff', cls: 'num', m: 'hide', sort: (r) => r.dirEdu, render: (r) =>
     `<span title="Director 教育加成（BUS2110 +20% 等）">${r.dirEdu}</span>` },
-  { key: 'mgmt', label: '理', w: 44, group: 'eff', cls: 'num', sort: (r) => r.mgmt, render: (r) =>
+  { key: 'mgmt', label: '理', w: 44, group: 'eff', cls: 'num', m: 'hide', sort: (r) => r.mgmt, render: (r) =>
     `<span title="Management 分量：Site Manager（⚑Manager 特效）为表现欠佳员工补足缺失效能——每位有效 Manager 补 25%（多个可叠加，收益递减）；员工属性已达标时收益≈0">${r.mgmt}</span>` },
-  { key: 'addiction', label: '药', w: 48, group: 'eff', cls: 'num', sort: (r) => r.addiction, render: (r) => {
+  { key: 'addiction', label: '药', w: 48, group: 'eff', cls: 'num', m: 'hide', sort: (r) => r.addiction, render: (r) => {
     const cls = r.addiction <= -10 ? 'c-red' : r.addiction <= -5 ? 'c-yellow' : (r.addiction < 0 ? 'c-yellow' : '');
     return `<span class="${cls}" title="毒瘾惩罚（负值）">${r.addiction || 0}</span>`;
   } },
-  { key: 'inactivity', label: '离', w: 48, group: 'eff', cls: 'num', sort: (r) => r.inactivity, render: (r) => {
+  { key: 'inactivity', label: '离', w: 48, group: 'eff', cls: 'num', m: 'hide', sort: (r) => r.inactivity, render: (r) => {
     const cls = r.inactivity < 0 ? 'c-red' : '';
     return `<span class="${cls}" title="不活跃惩罚（负值，连续不活跃 10 天内降到 0）">${r.inactivity || 0}</span>`;
   } },
-  { key: 'total', label: '总', w: 64, group: 'eff', cls: 'num', sort: (r) => r.total, render: (r) =>
+  { key: 'total', label: '总', w: 64, group: 'eff', cls: 'num', m: 'stay', sort: (r) => r.total, render: (r) =>
     `<b title="总效能 = 各分量之和">${fmtInt(r.total)}</b>` },
-  { key: 'wage', label: '薪', w: 88, group: 'act', cls: 'num', sort: (r) => r.wage, render: (r) => fmtMoney(r.wage) },
-  { key: 'fit', label: '参', w: 60, group: 'act', cls: 'num', sort: (r) => r.cf ?? -1, render: (r) => {
+  { key: 'wage', label: '薪', w: 88, group: 'act', cls: 'num', m: 'popin', sort: (r) => r.wage, render: (r) => fmtMoney(r.wage) },
+  { key: 'fit', label: '参', w: 60, group: 'act', cls: 'num', m: 'popin', sort: (r) => r.cf ?? -1, render: (r) => {
     if (r.cf == null) return '—';
     const pct = (r.cf * 100).toFixed(0);
     const cls = r.cf < 1 ? 'c-red' : r.cf < 1.5 ? 'c-yellow' : 'c-green';
     return `<span class="${cls}" title="综合拟合度 = 0.67×主 + 0.33×副（超出需求按半价计权）">${pct}%</span>`;
   } },
-  { key: 'book', label: '书', w: 44, group: 'ext', cls: 'num', sort: (r) => r.book, render: (r) =>
+  { key: 'book', label: '书', w: 44, group: 'ext', cls: 'num', m: 'hide', sort: (r) => r.book, render: (r) =>
     `<span title="读书 perk 加成（如 BNTB：31 天满效能）">${r.book || 0}</span>` },
-  { key: 'gender', label: '性', w: 48, group: 'ext', cls: 'num', sort: (r) => r.wrongGender, render: (r) => {
+  { key: 'gender', label: '性', w: 48, group: 'ext', cls: 'num', m: 'hide', sort: (r) => r.wrongGender, render: (r) => {
     const cls = r.wrongGender < 0 ? 'c-red' : '';
     return `<span class="${cls}" title="岗位性别不匹配惩罚">${r.wrongGender || 0}</span>`;
   } },
-  { key: 'state', label: '态', w: 96, group: 'ext', sort: (r) => r.state, render: (r) => {
+  { key: 'state', label: '态', w: 96, group: 'ext', m: 'popin', sort: (r) => r.state, render: (r) => {
     const map: Record<string, string> = { Okay: 'b-green', Hospital: 'b-red', Traveling: 'b-blue', Abroad: 'b-blue', Jail: 'b-yellow', Federal: 'b-yellow' };
     return `<span class="badge ${map[r.state] || 'b-gray'}" title="${esc(r.stateDesc)}">${esc(r.state)}</span>`;
   } },
-  { key: 'xan', label: 'Xan/日', w: 80, group: 'ext', cls: 'num', sort: (r, ctx) => ctx.xan.get(r.id)?.perDay ?? -1, render: (r, ctx) => renderXanCell(ctx.xan.get(r.id), ctx) },
-  { key: 'gap', label: '潜力', w: 60, group: 'ext', cls: 'num', sort: (r) => (r.pred ?? 0) - r.wsEff, render: (r) => {
+  { key: 'xan', label: 'Xan/日', w: 80, group: 'ext', cls: 'num', m: 'popin', sort: (r, ctx) => ctx.xan.get(r.id)?.perDay ?? -1, render: (r, ctx) => renderXanCell(ctx.xan.get(r.id), ctx) },
+  { key: 'gap', label: '潜力', w: 60, group: 'ext', cls: 'num', m: 'hide', sort: (r) => (r.pred ?? 0) - r.wsEff, render: (r) => {
     if (r.pred == null) return '—';
     const gap = r.pred - r.wsEff;
     return `<span class="${gap > 0 ? 'c-green' : 'dim'}" title="潜力 = 预测属效（属性按 1.2× 计） − 当前实际属效。${gap > 0 ? `+${gap}：教育加成吃满后还能再涨 ${gap} 点属效` : `${gap}：已吃满${gap < 0 ? '（实际效能已含教育以外的加成）' : '（教育已生效或属性已封顶）'}`}。与「点/安/书」无关，只看属性侧成长">${gap > 0 ? '+' + gap : gap}</span>`;
   } },
-  { key: 'epm', label: '效薪比', w: 72, group: 'ext', cls: 'num', sort: (r) => r.epm ?? -1, render: (r, ctx) => {
+  { key: 'epm', label: '效薪比', w: 72, group: 'ext', cls: 'num', m: 'popin', sort: (r) => r.epm ?? -1, render: (r, ctx) => {
     if (r.epm == null) return '—';
     const avg = ctx.avgEpm;
     let cls = '';
@@ -168,10 +171,10 @@ export const COLS: EmpColumn[] = [
     }
     return `<span class="${cls}" title="总效能 ÷ 百万日薪。数值越高性价比越好：同样薪水换到的效能更高${cmp}。低于均值 = 偏贵，加薪/开除决策参考">${r.epm.toFixed(2)}</span>`;
   } },
-  { key: 'risk', label: '风险', w: 60, group: 'ext', sort: (r) => r.riskScore, render: (r) => {
+  { key: 'risk', label: '风险', w: 60, group: 'ext', m: 'stay', sort: (r) => r.riskScore, render: (r) => {
     const cls = r.riskLevel === '高' ? 'b-red' : r.riskLevel === '中' ? 'b-yellow' : 'b-green';
     return `<span class="badge ${cls}" title="${esc(r.riskBits.join('；') || '无风险项')}">${r.riskLevel}</span>`;
   } },
-  { key: 'train', label: '训', w: 64, group: 'ext', sort: (r) => r.trainTs, render: (r) =>
+  { key: 'train', label: '训', w: 64, group: 'ext', m: 'popin', sort: (r) => r.trainTs, render: (r) =>
     `<span title="上次训练时间（解析公司新闻）">${esc(r.trainRel)}</span>` },
 ];

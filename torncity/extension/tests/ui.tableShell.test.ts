@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { tableShell, type TableCol } from '../lib/ui/tableShell';
+import { tableShell, mobileTdClass, type TableCol } from '../lib/ui/tableShell';
 
 const COLS: TableCol[] = [
   { key: 'name', label: '行业', w: 230, group: 'basic', sticky: true },
@@ -56,5 +56,27 @@ describe('tableShell · 定宽契约', () => {
   it('tips 走 HTML 转义（释义里出现尖括号不会破坏表头）', () => {
     const s = tableShell(COLS, { tips: { name: 'a<b>&"c' } });
     expect(s.ths).toContain('a&lt;b&gt;&amp;&quot;c');
+  });
+});
+
+describe('tableShell · 移动档列行为（规范 §6 表格移动档分型）', () => {
+  const MCOLS: TableCol[] = [
+    { key: 'name', label: '名字', w: 120, group: 'basic', m: 'stay' },
+    { key: 'man', label: 'MAN', w: 100, group: 'ws', m: 'popin' },
+    { key: 'book', label: '书', w: 44, group: 'ext', m: 'hide' },
+    { key: 'wage', label: '薪', w: 88, group: 'act' },  // 不声明 m = stay（桌面行为完全不变）
+  ];
+
+  it('mobileTdClass：popin → m-popin，hide → m-hide，显式 stay → m-stay，未声明 → 空串', () => {
+    expect(mobileTdClass(MCOLS[0])).toBe('m-stay');
+    expect(mobileTdClass(MCOLS[3])).toBe('');
+    expect(mobileTdClass(MCOLS[1])).toBe('m-popin');
+    expect(mobileTdClass(MCOLS[2])).toBe('m-hide');
+  });
+
+  it('? 释义同时带 data-tip（TapTip 全站点击委托，触屏可看）与 title（桌面原生提示）', () => {
+    const s = tableShell(MCOLS, { tips: { man: '手工劳动' } });
+    expect(s.ths).toContain('data-tip="手工劳动"');
+    expect(s.ths).toContain('title="手工劳动"');
   });
 });

@@ -1,0 +1,164 @@
+/* 荣誉奖项页（docs/荣誉奖项/技术文档.md §8.2；UI 契约见 docs/common/UI布局规范.md）
+   卡片网格 auto-fill 零测量；稀有度 8 档色阶；滚动条皮肤由全局 scrollbar.css 承担，本文件不自带 */
+
+/* ── 汇总条（精简版，D8） ── */
+.aw-summary { cursor: pointer; user-select: none; }
+.aw-summary .panel-title { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--c-dim); }
+.aw-caret { color: var(--c-dim); font-size: 10px; }
+.aw-fold-line { margin-left: auto; font-size: 11px; }
+.aw-sum-row { display: flex; align-items: center; gap: 26px; flex-wrap: wrap; }
+.aw-kpi .num { font-size: 22px; font-weight: 700; color: var(--c-accent); }
+.aw-kpi .num small { font-size: 12px; color: var(--c-dim); font-weight: 400; }
+.aw-kpi .lbl { font-size: 11px; color: var(--c-dim); }
+.aw-kpi.green .num { color: var(--c-green); }
+.aw-kpi.blue .num { color: var(--c-blue); }
+.aw-recent { margin-left: auto; text-align: right; font-size: 12px; }
+.aw-recent .t { color: var(--c-dim); font-size: 11px; }
+
+/* ── 工具条（sticky） ── */
+.aw-toolbar { position: sticky; top: -14px; z-index: 5; background: var(--c-bg); padding: 8px 0 8px;
+  border-bottom: 1px solid var(--c-border); margin-bottom: 12px; }
+.aw-toolbar .tb-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.aw-toolbar .tabs { display: flex; background: var(--c-surface); border: 1px solid var(--c-border); border-radius: 6px; overflow: hidden; }
+.aw-toolbar .tabs button { padding: 6px 14px; font-size: 12px; color: var(--c-dim); cursor: pointer; border: 0; background: transparent; }
+.aw-toolbar .tabs button.active { background: #272d34; color: #fff; font-weight: 600; }
+.aw-toolbar .cnt { font-size: 11px; color: var(--c-accent); margin-left: 4px; }
+.aw-toolbar .search { flex: 1 1 180px; max-width: 260px; }
+.aw-toolbar .search input { width: 100%; background: var(--c-surface); border: 1px solid var(--c-border);
+  color: var(--c-text); border-radius: 5px; padding: 6px 10px; font-size: 13px; }
+.aw-toolbar .search input:focus { outline: none; border-color: var(--c-accent); }
+.aw-toolbar .spacer { flex: 1; }
+.aw-toolbar .sortseg { display: flex; border: 1px solid var(--c-border); border-radius: 5px; overflow: hidden; }
+.aw-toolbar .sortseg button { background: transparent; border: 0; color: var(--c-dim); font-size: 11px; padding: 6px 9px; cursor: pointer; }
+.aw-toolbar .sortseg button.active { background: #272d34; color: #fff; }
+.aw-toolbar .caret { color: var(--c-dim); font-size: 10px; margin-left: 2px; }
+
+/* 状态/稀有度多选下拉（点击外部关闭由组件层 document 监听处理） */
+.aw-toolbar .dd { position: relative; }
+.aw-toolbar .dd > button { background: #2a2f36; color: var(--c-text); border: 1px solid #3d444d;
+  border-radius: 5px; padding: 6px 10px; font-size: 12px; cursor: pointer; }
+.aw-toolbar .dd > button:hover { background: #333a42; }
+.aw-toolbar .dd > button.on { border-color: var(--c-accent); color: #fff; }
+.aw-toolbar .dd-menu { display: none; position: absolute; top: calc(100% + 4px); left: 0; min-width: 150px; z-index: 30;
+  background: var(--c-card); border: 1px solid var(--c-border); border-radius: 6px; padding: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .45); max-height: 300px; overflow: auto; }
+.aw-toolbar .dd.open .dd-menu { display: block; }
+.aw-toolbar .dd-menu label { display: flex; align-items: center; gap: 8px; padding: 5px 8px;
+  border-radius: 4px; font-size: 12px; cursor: pointer; white-space: nowrap; }
+.aw-toolbar .dd-menu label:hover { background: #262b31; }
+
+/* ── 类别按钮条（D8：一级导航） ── */
+.aw-catbar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.aw-catbar button { background: transparent; border: 1px solid var(--c-border); color: var(--c-dim);
+  border-radius: 5px; padding: 4px 10px; font-size: 12px; cursor: pointer; }
+.aw-catbar button:hover { border-color: #46525f; color: var(--c-text); }
+.aw-catbar button.active { background: #272d34; border-color: var(--c-accent); color: #fff; font-weight: 600; }
+.aw-catbar button .c { font-size: 10px; color: var(--c-dim); margin-left: 4px; font-weight: 400; }
+.aw-catbar button.active .c { color: var(--c-accent); }
+
+/* chips（状态/稀有度已选 + 失败类别重试） */
+.aw-toolbar .chipbar { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+.aw-toolbar .chip { display: inline-flex; align-items: center; gap: 5px; font-size: 11px;
+  background: #272d34; border: 1px solid var(--c-border); border-radius: 10px; padding: 1px 8px; }
+.aw-toolbar .chip.warn { border-color: rgba(250, 204, 21, .5); color: var(--c-yellow); }
+.aw-toolbar .chip b { color: var(--c-accent); cursor: pointer; font-weight: 700; }
+.aw-retry { margin-left: 4px; padding: 1px 8px; font-size: 11px; }
+
+/* ── 类别区块 ── */
+.aw-cat { margin-bottom: 16px; }
+.aw-cat-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.aw-cat-head .name { font-size: 14px; font-weight: 700; }
+.aw-cat-head .en { font-size: 11px; color: var(--c-dim); }
+.aw-cat-head .ratio { font-size: 12px; color: var(--c-dim); }
+.aw-cat-head .ratio b { color: var(--c-text); }
+.aw-cat-head .mini-track { width: 120px; height: 6px; background: #262b31; border-radius: 4px; overflow: hidden; }
+.aw-cat-head .mini-track i { display: block; height: 100%; background: var(--c-accent); border-radius: 4px; }
+.aw-cat-head .full { color: var(--c-green); font-size: 11px; }
+.aw-grp-head { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--c-dim);
+  letter-spacing: .06em; margin: 12px 0 8px; }
+.aw-grp-head::after { content: ""; flex: 1; height: 1px; background: var(--c-border); }
+.aw-grp-head .cnt { font-size: 11px; color: var(--c-dim); }
+.aw-grp-head .cnt b { color: var(--c-text); }
+.aw-grp-head.unlocked .cnt b { color: var(--c-green); }
+.aw-grp-head.inprog .cnt b { color: var(--c-blue); }
+
+/* ── 卡片网格（auto-fill：纯 CSS 零测量，对齐布局规范 §3.2 不变量） ── */
+.aw-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px; }
+.aw-empty { text-align: center; }
+.aw-empty .big { font-size: 15px; margin-bottom: 8px; }
+
+/* ── 奖项卡片 ── */
+.aw-card { position: relative; background: var(--c-card); border: 1px solid var(--c-border); border-radius: 8px;
+  padding: 12px; cursor: pointer; transition: transform .12s ease, border-color .12s ease;
+  display: flex; flex-direction: column; gap: 7px; }
+@media (hover: hover) {
+  .aw-card:hover { transform: translateY(-2px); border-color: #46525f; }
+}
+.aw-card.locked { opacity: .55; }
+.aw-card .meta { min-width: 0; padding-right: 64px; }   /* 右侧留稀有度/无进度徽标位 */
+.aw-card .name { font-size: 14px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aw-card .name-en { font-size: 11px; color: var(--c-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aw-card .desc { font-size: 12px; color: var(--c-dim); display: -webkit-box;
+  -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 34px; }
+.aw-card .desc-en { font-size: 11px; color: var(--c-dim); opacity: .75; display: -webkit-box;
+  -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
+.aw-card .aw-rar { position: absolute; top: 8px; right: 8px; font-size: 10px; font-weight: 600;
+  border-radius: 8px; padding: 1px 7px; }
+.aw-card .aw-check { position: absolute; top: -6px; left: -6px; width: 20px; height: 20px; border-radius: 50%;
+  background: var(--c-yellow); color: #14161a; font-size: 12px; font-weight: 800;
+  display: flex; align-items: center; justify-content: center; box-shadow: 0 1px 4px rgba(0, 0, 0, .5); }
+.aw-card .track { height: 8px; border-radius: 5px; background: #262b31; overflow: hidden; }
+.aw-card .track i { display: block; height: 100%; border-radius: 5px;
+  background: linear-gradient(90deg, #b83247, var(--c-accent)); }
+.aw-card .track i.hot { background: linear-gradient(90deg, var(--c-accent), #ffd166); }
+.aw-card .pnum { display: flex; justify-content: space-between; font-size: 11px; color: var(--c-dim); }
+.aw-card .pnum b { color: var(--c-text); font-weight: 600; }
+.aw-card .got { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--c-green); }
+.aw-card .got .when { color: var(--c-dim); }
+.aw-card .noprog { font-size: 11px; color: var(--c-dim); font-style: italic; }
+.aw-card .aw-np-badge { position: absolute; top: 8px; right: 8px; font-size: 10px; color: var(--c-dim);
+  border: 1px solid var(--c-border); border-radius: 8px; padding: 1px 7px; }
+
+/* 稀有度 8 档色阶（0 未知 → 1 极其稀有 … 7 非常常见；色值如需调整走 tokens.css 增补） */
+.aw-rar.r0 { background: #2c3138; color: #6d757f; }
+.aw-rar.r1 { background: #5a3038; color: #ffb3c0; }
+.aw-rar.r2 { background: #54374a; color: #f2b8e4; }
+.aw-rar.r3 { background: #3e3a55; color: #c9b8ff; }
+.aw-rar.r4 { background: #35455c; color: #a8c6f0; }
+.aw-rar.r5 { background: #2f4a4d; color: #7fd8d0; }
+.aw-rar.r6 { background: #2f4a38; color: #86e2a5; }
+.aw-rar.r7 { background: #33383f; color: #9aa2ac; }
+
+/* ── 详情弹窗（AppModal 全局壳 modal-overlay/modal-card，这里只写内容层） ── */
+.aw-modal { position: relative; }
+.aw-m-close { position: absolute; top: 0; right: 0; background: transparent; border: 0;
+  color: var(--c-dim); font-size: 18px; cursor: pointer; }
+.aw-m-close:hover { color: #fff; }
+.aw-modal .m-head { margin-bottom: 4px; }
+.aw-modal .m-meta { min-width: 0; padding-right: 32px; }
+.aw-modal .m-title { font-size: 17px; font-weight: 700; }
+.aw-modal .m-sub { font-size: 12px; color: var(--c-dim); margin-top: 2px; }
+.aw-modal .m-badges { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; align-items: center; }
+.aw-modal .m-chip { font-size: 11px; background: #272d34; border: 1px solid var(--c-border);
+  border-radius: 8px; padding: 1px 8px; }
+.aw-modal hr { border: 0; border-top: 1px solid var(--c-border); margin: 12px 0; }
+.aw-modal .sec-t { font-size: 11px; color: var(--c-dim); letter-spacing: .06em; margin-bottom: 4px; }
+.aw-modal .desc-zh { font-size: 13px; }
+.aw-modal .desc-en { font-size: 12px; color: var(--c-dim); margin-top: 4px; }
+.aw-modal .m-state { font-size: 13px; }
+.aw-modal .m-state b { font-size: 15px; }
+.aw-modal .m-state b.ok { color: var(--c-green); }
+.aw-modal .m-state b.run { color: var(--c-blue); }
+.aw-modal .m-state b.warn { color: var(--c-yellow); }
+.aw-modal .circ { font-size: 12px; color: var(--c-dim); margin-top: 8px; }
+.aw-modal .circ b { color: var(--c-text); }
+.aw-modal .track { height: 10px; border-radius: 6px; background: #262b31; overflow: hidden; margin: 8px 0 4px; }
+.aw-modal .track i { display: block; height: 100%; border-radius: 6px;
+  background: linear-gradient(90deg, #b83247, var(--c-accent)); }
+
+/* ── 移动档（≤719px，布局规范 §3：纯 CSS 断点，零测量） ── */
+@media (max-width: 719px) {
+  .aw-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+  .aw-toolbar .search { max-width: none; }
+  .aw-recent { margin-left: 0; text-align: left; width: 100%; }
+}

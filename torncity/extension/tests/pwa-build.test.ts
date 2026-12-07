@@ -45,6 +45,11 @@ describe('PWA：入口页改写', () => {
     expect(patched).not.toContain('尺寸钳制');
   });
 
+  it('源页已带 viewport meta 时不再注入（2026-12-06 起源页自带，产物恰好 1 个）', () => {
+    const count = (patched.match(/name="viewport"/g) ?? []).length;
+    expect(count, 'viewport meta 应恰好 1 个').toBe(1);
+  });
+
   it('只删钳制脚本那一段：首帧占位的注释与样式原样保留', () => {
     expect(patched).toContain('<!-- 首帧占位');
     expect(patched).toContain('#boot {');

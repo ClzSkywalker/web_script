@@ -247,7 +247,7 @@ import EconManualModal from './economy/EconManualModal.vue';
 import EconCoverageCard from './economy/EconCoverageCard.vue';
 import { useEconomyStore } from '../lib/stores/economy';
 import { API } from '../lib/core/api';
-import { fmtShort } from '../lib/utils/format';
+import { fmtShort, fmtClockAuto } from '../lib/utils/format';
 import { toast } from '../components/toast';
 import { buildAccounts, type ManualEntry } from '../lib/economy';
 
@@ -326,8 +326,7 @@ const rangeLine = computed(() => {
 });
 
 function shortDate(ts: number): string {
-  const d = new Date(ts * 1000);
-  return `${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')} ${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
+  return fmtClockAuto(ts);   // 统一展示时区（此前手写 getUTC* = UTC，与页面其它时间不一致）
 }
 
 /** 未归类样本贴给 AI 补规则用：类别 · 标题 × 次数 */

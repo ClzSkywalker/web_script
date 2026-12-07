@@ -1,7 +1,7 @@
 // 列定义与单元格渲染（输出受控 HTML，插值全部经 esc/fmtShort/fmtInt —— XSS 纪律同 lib/employees/columns.ts）
 // 操作列：私聊为 data-chat 委托按钮（TargetsTable 事件委托 → store.chat），打 = 跳转链接（用户手点非请求）。
 // 不分页：全量行交给 .tbl-wrap 内部滚动（需求 v1.1 用户要求）。
-import { esc, fmtInt, fmtShort, ago } from '../utils/format';
+import { esc, fmtInt, fmtShort, ago, fmtTimeMs, fmtClockAuto } from '../utils/format';
 import type { TableCol } from '../ui/tableShell';
 import { hospRemainingSec } from './rows';
 import { CONFIG } from '../core/config';
@@ -65,14 +65,14 @@ function dischargeCell(r: FactionMemberRow, ctx: TargetCtx): string {
   if (!r.hospitalUntil) return '<span class="dim">—</span>';
   const rem = r.hospitalUntil - ctx.now / 1000;
   if (rem <= 0) return '<span class="c-green">已出院</span>';
-  const abs = new Date(r.hospitalUntil * 1000).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+  const abs = fmtTimeMs(r.hospitalUntil * 1000);
   return `<span title="出院时刻 ${esc(abs)}">${esc(dur(rem))}</span>`;
 }
 
 function bsCell(r: FactionMemberRow): string {
   if (r.bs == null) return '<span class="badge b-gray" title="未阅兵或 ffscouter 未收录该玩家">未收录</span>';
   const stale = r.ffUpdatedAt != null && Date.now() - r.ffUpdatedAt > CONFIG.FF_STALE_MS;
-  const updated = r.ffUpdatedAt ? ` · 更新于 ${new Date(r.ffUpdatedAt).toLocaleString('zh-CN')}` : '';
+  const updated = r.ffUpdatedAt ? ` · 更新于 ${fmtClockAuto(r.ffUpdatedAt)}` : '';
   // 单位随量级走：≥1e9 → b、≥1e6 → m（Torn 紧凑口径）；完整值保留在悬停里
   return `<span class="${stale ? 'dim' : ''}" title="${esc(fmtInt(r.bs))}（${esc(r.bsHuman ?? '')}估算）${updated}${stale ? '（超 14 天，建议重扫）' : ''}">${fmtShort(r.bs)}</span>`;
 }
@@ -91,15 +91,18 @@ function actionsCell(r: FactionMemberRow): string {
 }
 
 export const COLS: TargetColumn[] = [
-  { key: 'online', label: '在线', w: 64, group: 'basic', sticky: true, render: (r) => ONLINE_BADGE[r.online] ?? `<span class="badge b-gray">${esc(r.online || '—')}</span>` },
-  { key: 'level', label: 'Lv', w: 52, group: 'basic', cls: 'num', render: (r) => fmtInt(r.level) },
-  { key: 'name', label: '名字', w: 158, group: 'basic', render: (r) => `<a class="user-link" href="https://www.torn.com/profiles.php?XID=${r.xid}" target="_blank" rel="noopener">${esc(r.name)}</a><span class="dim" style="margin-left:4px">[${r.xid}]</span>` },
-  { key: 'state', label: '状态', w: 168, group: 'act', render: statusCell },
-  { key: 'hospitalUntil', label: '出院', w: 84, group: 'act', cls: 'num', render: dischargeCell },
-  { key: 'lastActionTs', label: '最后行动', w: 84, group: 'act', cls: 'num', render: (r) => esc(ago(r.lastActionTs)) },
-  { key: 'bs', label: 'BS 估算', w: 92, group: 'ext', cls: 'num', render: (r) => bsCell(r) },
-  { key: 'ff', label: 'FF', w: 64, group: 'ext', cls: 'num', render: (r) => ffCell(r) },
-  { key: 'act', label: '操作', w: 104, group: 'ext', render: actionsCell },
+  // 移动档分型（规范 §6，2026-12-06）：目标看板是「记录型」表——手机上由 targets.css 的
+  // .tbl-stack Grid 排版接管（名字整行 → 在线+Lv → 状态整行 → 出院+最后行动 → BS+FF → 操作按钮行），
+  // stay 列 = 名字/在线/操作（身份与动作），其余下沉为标签值对
+  { key: 'online', label: '在线', w: 64, group: 'basic', sticky: true, m: 'stay', render: (r) => ONLINE_BADGE[r.online] ?? `<span class="badge b-gray">${esc(r.online || '—')}</span>` },
+  { key: 'level', label: 'Lv', w: 52, group: 'basic', cls: 'num', m: 'popin', render: (r) => fmtInt(r.level) },
+  { key: 'name', label: '名字', w: 158, group: 'basic', m: 'stay', render: (r) => `<a class="user-link" href="https://www.torn.com/profiles.php?XID=${r.xid}" target="_blank" rel="noopener">${esc(r.name)}</a><span class="dim" style="margin-left:4px">[${r.xid}]</span>` },
+  { key: 'state', label: '状态', w: 168, group: 'act', m: 'popin', render: statusCell },
+  { key: 'hospitalUntil', label: '出院', w: 84, group: 'act', cls: 'num', m: 'popin', render: dischargeCell },
+  { key: 'lastActionTs', label: '最后行动', w: 84, group: 'act', cls: 'num', m: 'popin', render: (r) => esc(ago(r.lastActionTs)) },
+  { key: 'bs', label: 'BS 估算', w: 92, group: 'ext', cls: 'num', m: 'popin', render: (r) => bsCell(r) },
+  { key: 'ff', label: 'FF', w: 64, group: 'ext', cls: 'num', m: 'popin', render: (r) => ffCell(r) },
+  { key: 'act', label: '操作', w: 104, group: 'ext', m: 'stay', render: actionsCell },
 ];
 
 /** 表头 ? 释义（key → 文案） */

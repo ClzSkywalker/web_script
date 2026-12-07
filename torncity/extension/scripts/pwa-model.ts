@@ -111,7 +111,12 @@ export function patchPopupHtml(html: string): string {
     throw new Error(`${PWA_ENTRY_HTML} 里找不到弹窗尺寸钳制脚本（/popup-boot.js），入口页结构可能已变`);
   }
   const withoutBoot = html.replace(POPUP_BOOT_BLOCK, '');
-  return withoutBoot.replace('</head>', `${HEAD_TAGS.join('\n    ')}\n  </head>`);
+  // 源页已带 viewport meta（2026-12-06 起为移动端契约的一部分，见 entrypoints/popup/index.html）就不再注入，
+  // 否则产物出现重复 meta；verify-pwa.mjs 按「恰好 1 个」断言兜底
+  const tags = html.includes('name="viewport"')
+    ? HEAD_TAGS.filter((tag) => !tag.includes('name="viewport"'))
+    : HEAD_TAGS;
+  return withoutBoot.replace('</head>', `${tags.join('\n    ')}\n  </head>`);
 }
 
 /**

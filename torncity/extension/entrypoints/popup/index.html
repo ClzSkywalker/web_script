@@ -2,6 +2,11 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
+    <!-- 移动端契约（docs/common/UI布局规范.md §3）：手机 Chromium fork（Lemur/Mises/Edge Android）里扩展页
+         开成普通标签页，没有这行 meta 布局视口默认 980px——所有 ≤719/≤779/≤960 媒体查询永远不触发，
+         整套移动端适配失效。桌面弹窗/全屏标签页忽略此标签，无副作用。
+         PWA 构建会改写产物 head（scripts/pwa-model.ts patchPopupHtml），检测到已有 viewport 就不再注入。 -->
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>Torn 工作台</title>
     <!-- 尺寸钳制必须是「外部脚本」：MV3 默认 CSP（script-src 'self'）会拦截内联脚本，
          被拦掉时 action popup 只剩一个白窗口。见 public/popup-boot.js 的说明。 -->

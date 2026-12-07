@@ -105,6 +105,9 @@ if (!existsSync(htmlPath)) {
     if (!html.includes(tag)) fail(`入口页缺少标签：${tag}`);
   }
   if (html.includes('popup-boot')) fail('入口页仍在引用 popup-boot.js（弹窗尺寸钳制会把页面锁成 780×600）');
+  // viewport 恰好 1 个：源页（2026-12-06 起）自带 + PWA 构建检测到已有就不再注入；出现 0 个或 2 个都是接线坏了
+  const viewportCount = (html.match(/name="viewport"/g) ?? []).length;
+  if (viewportCount !== 1) fail(`入口页 viewport meta 应恰好 1 个，实际 ${viewportCount} 个`);
   const inline = [...html.matchAll(/<script\b[^>]*>/gi)].map((m) => m[0]).filter((tag) => !/\bsrc\s*=/.test(tag));
   if (inline.length) fail(`入口页出现内联脚本：${inline.join(' ')}`);
   for (const [, ref] of html.matchAll(/\b(?:src|href)="(\/[^"]+)"/g)) {

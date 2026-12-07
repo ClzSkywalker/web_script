@@ -125,7 +125,7 @@
 import { computed, ref } from 'vue';
 import { fmtDelta, sortRows, type ResultRow } from '../../lib/headhunt';
 import StatusIcon from './StatusIcon.vue';
-import { kfmt, ago } from '../../lib/utils/format';
+import { kfmt, ago, fmtClockAuto } from '../../lib/utils/format';
 
 const props = defineProps<{
   rows: ResultRow[]; isSearch: boolean; coverText: string; emptyTitle: string; emptyHint: string;
@@ -238,9 +238,7 @@ function activeSource(r: ResultRow): string {
 }
 function activeTitle(r: ResultRow): string {
   if (r.lastActiveTs == null) return '这轮没拿到最后活跃（搜索接口不返回该字段）';
-  const at = new Date(r.lastActiveTs * 1000);
-  const p2 = (n: number) => String(n).padStart(2, '0');
-  const clock = `${p2(at.getUTCMonth() + 1)}-${p2(at.getUTCDate())} ${p2(at.getUTCHours())}:${p2(at.getUTCMinutes())} UTC`;
+  const clock = fmtClockAuto(r.lastActiveTs);   // 统一展示时区（此前手写 UTC 并带 " UTC" 后缀）
   return `最后活跃：${clock}
 ${activeSource(r)}（活跃不跨轮复用，显示带数据时点）`;
 }

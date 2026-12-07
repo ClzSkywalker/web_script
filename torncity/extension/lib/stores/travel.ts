@@ -5,6 +5,7 @@
 // 刷新节奏（§8）：商店 15 s、预测 30 s（api 层缓存）、出口排行 60 s；页面不可见时不轮询。
 import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
+import { fmtTimeMs } from '../utils/format';
 import {
   Oracle, capacityFor, candidatesAt, exportRows, groupByCountry, marginPerItem, MAX_ONE_OPTIONS, MAX_ONE_POOL, ONE_SORTS,
   oneOptions, planDay, prepareFromShops, rankCandidates, roundTripMs, shopRows, totals, unitSell,
@@ -83,7 +84,7 @@ export interface TravelLeg {
 const plain = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
 const clock = (t: number | null): string => (t
-  ? new Date(t).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
+  ? fmtTimeMs(t)
   : '—');
 
 export const useTravelStore = defineStore('travel', () => {

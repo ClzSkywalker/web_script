@@ -213,7 +213,7 @@ import {
 import type { SeatingSample } from '../../lib/employees';
 import type { StaffingSurvey } from '../../lib/app/staffing';
 import type { SeatingSurvey } from '../../lib/app/peerSeating';
-import { fmtPct, fmtShort, fmtInt } from '../../lib/utils/format';
+import { fmtPct, fmtShort, fmtInt, fmtClockAuto } from '../../lib/utils/format';
 
 const props = withDefaults(defineProps<{
   survey: StaffingSurvey | null;
@@ -374,9 +374,7 @@ const changedText = computed(() => {
 const asOfText = computed(() => {
   const ts = props.survey?.asOf ?? 0;
   if (!ts) return '';
-  const d = new Date(ts);
-  const p2 = (n: number) => String(n).padStart(2, '0');
-  return `${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())} ${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}`;
+  return fmtClockAuto(ts);   // 统一展示时区（此前手写 getUTC* = UTC）
 });
 const stale = computed(() => {
   const ts = props.survey?.asOf ?? 0;

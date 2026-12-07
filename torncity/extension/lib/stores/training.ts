@@ -1,11 +1,16 @@
 // 训练规划页状态与动作（需求 docs/训练规划/需求文档.md §4/§6；计算推导走 lib/training 纯函数，视图层 computed）
 import { defineStore } from 'pinia';
-import { ref } from 'vue';
+import { ref, watch } from 'vue';
 import { CONFIG } from '../core/config';
 import { DB, getSetting, setSetting } from '../core/db';
 import { getItemPrice, getPointsPrice, XAN_ITEM_ID, type PriceRec } from '../core/prices';
 import { toast } from '../../components/toast';
-import { ensureDailySnapshot, fetchGymPerkInfo, lastKnownGymId, loadSnapshots, type GymPerkInfo, STAT_KEYS, type StatKey, type TrainingSnapshot, type BonusOverrides } from '../training';
+import { onLogUpdated, readRange } from '../loghub';
+import {
+  ensureDailySnapshot, fetchGymPerkInfo, lastKnownGymId, loadSnapshots,
+  aggregateGymDays, gymLogWindowOf,
+  type GymDayView, type GymPerkInfo, STAT_KEYS, type StatKey, type TrainingSnapshot, type BonusOverrides,
+} from '../training';
 
 const PARAMS_KEY = 'training:params';
 
@@ -49,7 +54,12 @@ export const useTrainingStore = defineStore('training', () => {
   const loading = ref(false);
   const collecting = ref(false);
   const focus = ref<StatKey>('strength');           // 聚焦属性（切换即时持久化）
+  /** 实际锻炼记录：只读本地已采集的官方日志，不触发任何补采 API */
+  const gymLogDays = ref<7 | 14 | 30>(7);
+  const gymLogView = ref<GymDayView | null>(null);
+  const gymLogLoading = ref(false);
   let lastAutoCollect = 0;
+  let gymLogSeq = 0;
 
   async function loadParams() {
     const saved = await getSetting<Partial<TrainingParams>>(PARAMS_KEY);
@@ -66,6 +76,20 @@ export const useTrainingStore = defineStore('training', () => {
   async function load() {
     await DB.init();
     snapshots.value = await loadSnapshots();
+  }
+
+  /** 近 N 天实际锻炼量：只读 loghub 已落库的日志行；任何模块补采到新日志后自动重算 */
+  async function loadGymLogs(): Promise<void> {
+    const seq = ++gymLogSeq;
+    gymLogLoading.value = true;
+    try {
+      const { from, to } = gymLogWindowOf(gymLogDays.value);
+      const rows = await readRange(from, to);
+      if (seq !== gymLogSeq) return;               // 切换天数/重复触发时丢弃旧结果
+      gymLogView.value = aggregateGymDays(rows, gymLogDays.value);
+    } finally {
+      if (seq === gymLogSeq) gymLogLoading.value = false;
+    }
   }
 
   /** 每日闸门快照（自动路径 5 分钟节流；结果 toast 口径与经营数据采集一致） */
@@ -125,6 +149,7 @@ export const useTrainingStore = defineStore('training', () => {
       const savedFocus = await getSetting<StatKey>('training:focus');
       if (savedFocus && STAT_KEYS.includes(savedFocus)) focus.value = savedFocus;
       await load();
+      void loadGymLogs();
       await lastKnownGymId().then((id) => { if (id && !params.value.gymId) gymInfo.value = { ...gymInfo.value, gymId: id }; });
       if (Date.now() - lastAutoCollect > 5 * 60_000) {
         lastAutoCollect = Date.now();
@@ -163,13 +188,19 @@ export const useTrainingStore = defineStore('training', () => {
   /** 顶栏刷新按钮（App.vue onRefresh 转发） */
   async function refresh() {
     await load();
+    void loadGymLogs();
     await tryCollect(false);
     void maybeRefreshGymInfo(true);
     void loadPrices();
   }
 
+  // 天数切换即时重算；其他模块（经济页 / 后台闹钟）抓到新日志后此表同步刷新
+  watch(gymLogDays, () => { void loadGymLogs(); });
+  onLogUpdated(() => { void loadGymLogs(); });
+
   return {
     snapshots, params, gymInfo, xanPrice, pointPrice, loading, collecting, focus,
-    init, refresh, saveParams, tryCollect, recollectToday, setFocus, loadPrices,
+    gymLogDays, gymLogView, gymLogLoading,
+    init, refresh, saveParams, tryCollect, recollectToday, setFocus, loadPrices, loadGymLogs,
   };
 });

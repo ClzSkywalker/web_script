@@ -8,7 +8,8 @@ import type { IndustryWeekRow } from './types';
 
 const log = logger('industry-sync');
 
-/** 官方日结点（UTC 18:15，对齐 Torn 公司日 18:00 + 15 分钟结算延迟） */
+/** 官方行业数据更新点（UTC 18:15）：官方在 18:00 TCT 结算 + 15 分钟延迟。
+ *  这是「等数据出来再跑」的调度时刻，与内部算日（Torn 日 UTC 00:00）无关，见 docs/common/时间口径与日归属规范.md §3.1 */
 const SETTLE_H = 18;
 const SETTLE_M = 15;
 

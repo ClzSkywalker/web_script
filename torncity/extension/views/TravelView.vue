@@ -449,6 +449,7 @@ import TravelConfigModal from './travel/TravelConfigModal.vue';
 import { tableShell, type TableCol } from '../lib/ui/tableShell';
 import { useTravelStore, type LandMode } from '../lib/stores/travel';
 import { fmtInt, fmtMoney, fmtShort, fmtPct, fmtClock, fmtDuration } from '../lib/utils/format';
+import { localInputOf, parseLocalInput } from '../lib/utils/timezone';
 import { toast } from '../components/toast';
 import { cashFor, type ShopRow, type ShopSort } from '../lib/travel';
 import { itemIconUrl } from '../lib/economy';
@@ -501,27 +502,23 @@ const ageText = computed(() => {
 const endAt = computed(() => st.now + (st.oracleCfg?.end_hours || 8) * 3600_000);
 const overridden = computed(() => !!(st.overrides.capacity || st.overrides.travelType || st.overrides.sellTo || st.overrides.haircutPct));
 
-const customLocal = computed(() => {
-  const at = st.customAt;
-  if (!at) return '';
-  return new Date(at - new Date(at).getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-});
+/** datetime-local 的值按「展示时区」写，不按浏览器本地时区——否则配置北京时区但浏览器在 UTC 时会差 8 小时 */
+const customLocal = computed(() => (st.customAt ? localInputOf(st.customAt) : ''));
 
 /** 单趟推荐的大卡片：就是下方列表的第 1 条（store 里同源，页面不再自己挑一次） */
 const hero = computed(() => st.oneHero);
 const planCash = computed(() => cashFor(st.plan.legs));
 
 /**
- * 页面一律按浏览器本地时区显示（东八区 = +480 分钟）。
- * 服务端给的都是 UTC 秒/毫秒，Torn 自己的日志也按 UTC 写，但这里看的是「我几点飞」。
+ * 时间展示统一走 format.ts（默认按设置里的 IANA 时区，北京时间），不在页面自己算偏移。
+ * 服务端给的都是 UTC 秒/毫秒，fmtClock 按秒收。
  */
-const TZ_OFFSET = -new Date().getTimezoneOffset();
-const hm = (t: number | null): string => (t ? fmtClock(Math.floor(t / 1000), TZ_OFFSET).slice(6) : '—');
+const hm = (t: number | null): string => (t ? fmtClock(Math.floor(t / 1000)).slice(6) : '—');
 /** 跨天就把日期带上，免得「02:15 起飞 · 23:40 落地」被读成同一趟当天 */
 function clock(t: number | null): string {
   if (!t) return '—';
-  const full = fmtClock(Math.floor(t / 1000), TZ_OFFSET);
-  const today = fmtClock(Math.floor(st.now / 1000), TZ_OFFSET).slice(0, 5);
+  const full = fmtClock(Math.floor(t / 1000));
+  const today = fmtClock(Math.floor(st.now / 1000)).slice(0, 5);
   return full.slice(0, 5) === today ? full.slice(6) : full;
 }
 const countdown = (ms: number): string => fmtDuration(Math.ceil(Math.max(0, ms) / 1000));
@@ -573,8 +570,8 @@ function toggleCountry(code: string): void {
 
 function onLandMode(e: Event): void { st.setLandMode((e.target as HTMLSelectElement).value as LandMode); }
 function onCustomAt(e: Event): void {
-  const at = Date.parse((e.target as HTMLInputElement).value);
-  st.setCustomAt(Number.isFinite(at) ? at : null);
+  const at = parseLocalInput((e.target as HTMLInputElement).value);
+  st.setCustomAt(at);
 }
 function onCapacity(e: Event): void {
   const n = Math.round(Number((e.target as HTMLInputElement).value));

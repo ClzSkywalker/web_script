@@ -4,6 +4,9 @@
 // 窄窗口退回 min-width 并由容器横向滚动（仍零测量）。sticky 偏移 = 前置定宽列之和（常量）。
 import { esc } from '../utils/format';
 
+/** 移动档列行为（规范 §6 表格移动档分型）：stay=主行保留 · popin=下沉为标签/值对 · hide=手机隐藏（须可从详情找回） */
+export type MobileCol = 'stay' | 'popin' | 'hide';
+
 export interface TableCol {
   key: string;
   label: string;
@@ -15,6 +18,8 @@ export interface TableCol {
   sticky?: boolean;
   /** 单元格附加类（如 num = 右对齐 + 表格数字） */
   cls?: string;
+  /** 移动档列行为（≤719px）。不声明 = stay。声明了 popin/hide 的表需在 .tbl-wrap 上加 .tbl-stack 才生效 */
+  m?: MobileCol;
 }
 
 export interface TableShellOpts {
@@ -53,14 +58,29 @@ export function tableShell(cols: TableCol[], { sortKey = '', sortDir = 0, tips =
     const ind = sortable && sortKey === c.key && sortDir ? (sortDir === 1 ? '▲' : '▼') : '';
     const tip = tips[c.key] || '';
     // 列的 cls（如 num）同时写到 th：表头与列内容同侧对齐（td.num 右对齐 → th.num 右对齐），
-    // 否则窄列数字贴在右边缘、表头却居中，看着像"字段与数据没对上"（v0.15.9）
+    // 否则窄列数字贴在右边缘、表头却居中，看着像"字段与数据没对上"（v0.15.9）。
+    // ? 释义同时带 title（桌面 hover）与 data-tip（全站 TapTip 委托，触屏点按可看——规范 §3.3-2）
     const cls = `g-${c.group}${c.cls ? ` ${c.cls}` : ''}${c.sticky ? ' sticky-col' : ''}${sortable ? '' : ' no-sort'}`;
     const sortAttr = sortable ? `data-key="${c.key}" title="点击排序（升→降→默认）"` : '';
     const stickyAttr = c.sticky ? 'data-sticky="1"' : '';
-    return `<th class="${cls}" ${sortAttr} ${stickyAttr}>${c.label}${tip ? `<span class="th-q" title="${esc(tip)}">?</span>` : ''}${ind ? ` <span class="sort-ind">${ind}</span>` : ''}</th>`;
+    const tipAttr = tip ? `data-tip="${esc(tip)}"` : '';
+    return `<th class="${cls}" ${sortAttr} ${stickyAttr}>${c.label}${tip ? `<span class="th-q" title="${esc(tip)}" ${tipAttr}>?</span>` : ''}${ind ? ` <span class="sort-ind">${ind}</span>` : ''}</th>`;
   }).join('');
 
   // min-width 是常量下界、width:100% 让宽窗口填满（不留右侧空白），窄窗口容器横滚——零测量契约不变
   const style = `min-width:${width}px;width:100%;table-layout:fixed;--sticky-left:${stickyLeft}px`;
   return { colgroup, ths, width, stickyLeft, style };
+}
+
+/**
+ * 移动档列行为 → 注入到 <td> 的类名（规范 §6）。popin 列同时要把列名写进 td 的 data-label
+ * （CSS ::before 显示，标签来源 = 列标题，调用方用 :data-label="c.m === 'popin' ? c.label : undefined"）。
+ * 显式声明 m:'stay' → 'm-stay'（堆叠布局里排主行、不显示标签）；m 未声明 → 空串（未启用分型的表零影响）。
+ * 桌面端这些类无样式、无副作用；≤719px 且 .tbl-wrap 带 .tbl-stack 时才参与堆叠布局。
+ */
+export function mobileTdClass(c: TableCol): string {
+  if (c.m === 'popin') return 'm-popin';
+  if (c.m === 'hide') return 'm-hide';
+  if (c.m === 'stay') return 'm-stay';
+  return '';
 }

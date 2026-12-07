@@ -7,12 +7,12 @@
     <label style="cursor:pointer" :title="RED_FLAG_TIP">
       <input v-model="st.filters.red" type="checkbox"> 只看红旗
     </label>
-    <span class="th-q" :title="RED_FLAG_TIP">?</span>
+    <span class="th-q" :data-tip="RED_FLAG_TIP" :title="RED_FLAG_TIP">?</span>
     <label v-if="st.diff" style="cursor:pointer"
-      title="在 MAN/INT/END/总/薪 单元格下方显示与「结算前快照」（上个公司日最后一次加载）的差值（绿 + / 红 −，±0 灰色）；= 结算效果 + 结算后你在游戏里做的调整">
-      <input v-model="st.diffOn" type="checkbox"> 对比结算前 ±
+      title="在 MAN/INT/END/总/薪 单元格下方显示与「跨天前快照」（上一天最后一次加载）的差值（绿 + / 红 −，±0 灰色）；= 跨天效果 + 跨天后你在游戏里做的调整">
+      <input v-model="st.diffOn" type="checkbox"> 对比跨天前 ±
     </label>
-    <span v-else class="dim" title="每个公司日（Torn 时间 18:00 结算）打开页面即留存快照；下一次结算后再打开即可用">对比结算前 —</span>
+    <span v-else class="dim" title="每个 Torn 日（UTC 00:00 切 / 北京 08:00）打开页面即留存快照；跨天后打开即可用">对比跨天前 —</span>
     <span class="spacer"></span>
     <button class="btn" :disabled="st.xanLoading" @click="st.backfillXan()"
       :title="'Xan/日 数据按人逐个请求官方 API（每人 1 次、1000ms 串行）；当天已缓存的员工不发请求'">
@@ -23,7 +23,7 @@
 </template>
 
 <script setup lang="ts">
-// 工具条：搜索（300ms 防抖）/ 岗位下拉 / 岗位说明（弹性截断）/ 只看红旗 / 对比结算前 ± / CSV
+// 工具条：搜索（300ms 防抖）/ 岗位下拉 / 岗位说明（弹性截断）/ 只看红旗 / 对比跨天前 ± / CSV
 import { computed, ref, watch } from 'vue';
 import { useEmployeesStore } from '../../lib/stores/employees';
 import { esc, kfmt, fmtInt } from '../../lib/utils/format';

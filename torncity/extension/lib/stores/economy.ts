@@ -8,7 +8,8 @@ import { DONATOR_ITEM_ID } from '../economy/types';
 import { DB } from '../core/db';
 import { getPointsUnitPrice } from '../economy/items';
 import { toast } from '../../components/toast';
-import { buildFlows, buildRecurring, buildReport, collectSnapshot, coverageGaps, coverageRatio, ensureLogs, parseLogEntries, readCoverage, readLogs, resolveQuotes, todayUtc } from '../economy';
+import { buildFlows, buildRecurring, buildReport, collectSnapshot, coverageGaps, coverageRatio, parseLogEntries, readCoverage, readLogs, resolveQuotes, todayUtc } from '../economy';
+import { ensureRange } from '../loghub';
 import type { Coverage, Flows, PropertyView, Recurring, RecurringOverrides, StockDividendView } from '../economy';
 import { POINTS_ITEM_ID, type CashCategory } from '../economy/types';
 import { buildRows, type FinanceRecord } from '../finance';
@@ -218,7 +219,10 @@ export const useEconomyStore = defineStore('economy', () => {
     error.value = null;
     syncInfo.value = null;
     try {
-      const r = await ensureLogs(from, to, {
+      // 日志公共模块统一编排（docs/common/日志公共模块-技术方案.md §3）：coverage / 单飞 / 事件广播收敛在 hub；
+      // 本 store 保留自己的取消语义（切区间 abort 上一轮，signal 经 hub 透传给引擎）
+      const r = await ensureRange(from, to, {
+        reason: 'page',
         force,
         signal: ctl.signal,
         onProgress: (info) => { if (current()) syncInfo.value = { ...info, range: key }; },
@@ -565,7 +569,7 @@ export const useEconomyStore = defineStore('economy', () => {
     const now = Math.floor(Date.now() / 1000);
     syncing.value = true;
     try {
-      const r = await ensureLogs(now - 31 * DAY, now, { force: false });
+      const r = await ensureRange(now - 31 * DAY, now, { reason: 'page', force: false });
       if (r.fetched > 0) toast(`已补抓 ${r.fetched} 条日志`, 'success');
       await refreshCoverage();
       await refreshRecurringLogs();

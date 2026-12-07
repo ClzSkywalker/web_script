@@ -1,10 +1,10 @@
-// 结算前后对比（纯函数，Node 可测）：结算前 vs 结算后的 company_employees → 结构化 diff
-// 口径（v0.15.10，用户 2026-12-05 裁定「对比时间改成公司结算前后」）：
-//   公司日 = Torn 时间 18:00 结算划分（lib/utils/date.ts todayKey，与经营数据的日报归属是同一条线）
-//   结算前 = 上个公司日结算前的最后一次加载 —— 能拿到的最贴近结算的状态
-//   结算后 = 本公司日结算后的首次加载，落盘即冻结 —— 同日再加载只刷新「最后一次」，不改写它
+// 跨天前后对比（纯函数，Node 可测）：跨天前 vs 跨天后的 company_employees → 结构化 diff
+// 口径（2026-12-07 用户拍板统一为 Torn 日）：
+//   Torn 日 = UTC 00:00 切（lib/utils/date.ts todayKey），内部算日与「是否跨天」只认这一条线
+//   跨天前 = 上一天的最后一次加载 —— 能拿到的最贴近日界的状态
+//   跨天后 = 当天首次加载，落盘即冻结 —— 同日再加载只刷新「最后一次」，不改写它
 // 与旧 js/modules/snapshot.js 逐行为等价的只有 diffEmployees 的总量口径；分量归因（compDelta）与取数为新增。
-import { todayKey } from '../utils/date';
+import { tornDayKey } from '../utils/date';
 
 // 快照差值只消费这几个字段：用域内最小契约，避免与 types.ts 的同名 SnapshotEmployee 撞车（已发布接口只留后者）
 export interface SnapshotEmployee {
@@ -16,7 +16,7 @@ export interface SnapshotEmployee {
   effectiveness?: Record<string, unknown> | null;
 }
 
-/** 冻结的「结算后」快照：本公司日首次加载 */
+/** 冻结的「跨天后」快照：当天首次加载 */
 export interface SettledCapture {
   ts?: number;
   employees?: SnapshotEmployee[];
@@ -30,7 +30,7 @@ export interface SnapshotLike {
   [k: string]: unknown;
 }
 
-/** 从快照记录里取最近一条早于今天的（快照按公司日键存储）；泛型保留调用方的行类型 */
+/** 从快照记录里取最近一条早于今天的（快照按 Torn 日键存储）；泛型保留调用方的行类型 */
 export function pickYesterday<T extends SnapshotLike>(snapshots: T[] | null | undefined, todayKeyStr: string): T | null {
   const older = (snapshots || [])
     .filter((s) => s && s.date && s.date < todayKeyStr && Array.isArray(s.employees))
@@ -159,35 +159,35 @@ export function diffEmployees(today: SnapshotEmployee[] | null, yesterday: Snaps
 
 const DAY_MS = 86_400_000;
 
-/** 公司日 key（= 下次结算日）→ 那次结算的时刻：当日 UTC 18:00 */
+/** Torn 日 key → 该日结束（次日 00:00 UTC）的时刻；函数名保留兼容 */
 export function settleEndOf(dayKey: string): number {
-  return Date.parse(`${dayKey}T18:00:00Z`);
+  return Date.parse(`${dayKey}T00:00:00Z`) + DAY_MS;
 }
 
 /**
- * (from, to] 内跨过的结算次数与最近一次结算时刻。
- * from 之后（不含）的第一次结算 = from 所在公司日的收尾结算；to 早于它则一次也没跨过。
+ * (from, to] 内跨过的 Torn 日界次数与最近一次日界时刻。
+ * from 之后（不含）的第一个日界 = from 所在日的结束；to 早于它则一次也没跨过。
  */
 export function settlementsBetween(from: number | null, to: number | null): { count: number; last: number | null } {
   if (from == null || to == null || !(to > from)) return { count: 0, last: null };
-  const first = settleEndOf(todayKey(new Date(from)));
+  const first = settleEndOf(tornDayKey(new Date(from)));
   if (to < first) return { count: 0, last: null };
   const count = Math.floor((to - first) / DAY_MS) + 1;
   return { count, last: first + (count - 1) * DAY_MS };
 }
 
 export interface SettlePair<T extends SnapshotLike = SnapshotLike> {
-  /** 结算前：上个公司日的最后一次加载（没有更早的快照时 null）；泛型保留调用方的行类型 */
+  /** 跨天前：上一天的最后一次加载（没有更早的快照时 null）；泛型保留调用方的行类型 */
   before: T | null;
-  /** 结算前 / 结算后两端时刻（ms） */
+  /** 跨天前 / 跨天后两端时刻（ms） */
   beforeTs: number | null;
   afterTs: number | null;
-  /** 结算前 → 结算后 跨过的结算次数与最近一次结算时刻 */
+  /** 跨天前 → 跨天后 跨过的日界次数与最近一次日界时刻 */
   settleCount: number;
   settledAt: number | null;
-  /** 结算前 → 结算后 */
+  /** 跨天前 → 跨天后 */
   diff: (EmployeeDiff & { date: string }) | null;
-  /** 结算后 → 现在；无可见变化或没有冻结快照时 null */
+  /** 跨天后 → 现在；无可见变化或没有冻结快照时 null */
   live: EmployeeDiff | null;
 }
 
@@ -198,8 +198,8 @@ function hasChange(d: EmployeeDiff): boolean {
 }
 
 /**
- * 结算前后对比取数：curKey = 当前数据所属公司日（按抓取时刻归属）。
- * 「结算后」取本公司日已冻结的首次加载；旧行没有冻结快照时退回当前数据（升级当天的降级口径）。
+ * 跨天前后对比取数：curKey = 当前数据所属 Torn 日（按抓取时刻归属）。
+ * 「跨天后」取当天已冻结的首次加载；旧行没有冻结快照时退回当前数据（升级当天的降级口径）。
  */
 export function settlePair<T extends SnapshotLike>(
   snaps: T[] | null | undefined,
@@ -212,7 +212,7 @@ export function settlePair<T extends SnapshotLike>(
   const frozen = cur?.settled && Array.isArray(cur.settled.employees) ? cur.settled : null;
   const afterEmps: SnapshotEmployee[] = frozen?.employees ?? live;
   const afterTs = frozen?.ts ?? liveTs;
-  // 旧快照缺 ts：按该公司日收尾结算的前一刻计（那是它最晚可能的时刻，且仍算在结算之前）
+  // 旧快照缺 ts：按该日结束（次日 00:00 UTC）的前一刻计（最晚可能时刻，仍算在跨天之前）
   const beforeTs = before
     ? (typeof before.ts === 'number' && Number.isFinite(before.ts) ? before.ts : settleEndOf(before.date) - 1)
     : null;

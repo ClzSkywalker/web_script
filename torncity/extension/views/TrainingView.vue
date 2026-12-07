@@ -330,6 +330,77 @@
           </details>
         </div>
       </div>
+
+      <!-- ⑦ 实际锻炼记录：按 Torn 日聚合本地已采集的官方日志（只读，不触发补采） -->
+      <div class="card tr-card tr-log">
+        <div class="sec-head">
+          <h2>实际锻炼记录</h2>
+          <div class="row">
+            <button v-for="n in LOG_DAYS" :key="n" class="btn tl-btn"
+              :class="{ 'btn-pri': t.gymLogDays === n }" @click="setLogDays(n)">{{ n }}天</button>
+          </div>
+        </div>
+        <div class="hint tl-note">按 Torn 日（UTC 00:00 切 / 北京 08:00）统计本地已采集日志；「—」= 当天无 gym 记录或日志未采集。</div>
+        <div v-if="t.gymLogLoading && !t.gymLogView" class="dim" style="font-size:12px;margin-top:6px">⏳ 读取本地日志…</div>
+        <template v-else-if="t.gymLogView">
+          <div class="tl-sum">
+            <span>日均能量 <b class="num">{{ fmtInt(avg(t.gymLogView.total.energy)) }}</b></span>
+            <span>日均 Happy <b class="num">{{ fmtInt(avg(t.gymLogView.total.happy)) }}</b></span>
+            <span>日均属性
+              <b v-for="s in STAT_KEYS" :key="s" class="num">+{{ fmtInt(avg(t.gymLogView.total[s])) }} {{ STAT_LABELS[s] }}</b>
+            </span>
+            <span class="hint">共 {{ fmtInt(t.gymLogView.total.trains) }} 枪 / {{ fmtInt(t.gymLogView.total.logCount) }} 条日志</span>
+          </div>
+          <div class="tl-wrap">
+            <table class="tl-table">
+              <thead>
+                <tr>
+                  <th>日期</th><th>枪数</th><th>能量</th><th>Happy</th>
+                  <th>力量+</th><th>防御+</th><th>速度+</th><th>敏捷+</th><th class="tl-gym">健身房</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="r in logRows" :key="r.date">
+                  <td>{{ r.date }}</td>
+                  <td class="num">{{ cell(r.trains, r.logCount) }}</td>
+                  <td class="num">{{ cell(r.energy, r.logCount) }}</td>
+                  <td class="num">{{ cell(r.happy, r.logCount) }}</td>
+                  <td class="num">{{ cell(r.strength, r.logCount) }}</td>
+                  <td class="num">{{ cell(r.defense, r.logCount) }}</td>
+                  <td class="num">{{ cell(r.speed, r.logCount) }}</td>
+                  <td class="num">{{ cell(r.dexterity, r.logCount) }}</td>
+                  <td class="tl-gym">{{ gymNamesOf(r.gyms) }}</td>
+                </tr>
+              </tbody>
+              <tfoot>
+                <tr>
+                  <td>合计</td>
+                  <td class="num">{{ fmtInt(t.gymLogView.total.trains) }}</td>
+                  <td class="num">{{ fmtInt(t.gymLogView.total.energy) }}</td>
+                  <td class="num">{{ fmtInt(t.gymLogView.total.happy) }}</td>
+                  <td class="num">{{ fmtInt(t.gymLogView.total.strength) }}</td>
+                  <td class="num">{{ fmtInt(t.gymLogView.total.defense) }}</td>
+                  <td class="num">{{ fmtInt(t.gymLogView.total.speed) }}</td>
+                  <td class="num">{{ fmtInt(t.gymLogView.total.dexterity) }}</td>
+                  <td></td>
+                </tr>
+                <tr>
+                  <td>日均</td>
+                  <td class="num">{{ fmtInt(avg(t.gymLogView.total.trains)) }}</td>
+                  <td class="num">{{ fmtInt(avg(t.gymLogView.total.energy)) }}</td>
+                  <td class="num">{{ fmtInt(avg(t.gymLogView.total.happy)) }}</td>
+                  <td class="num">{{ fmtInt(avg(t.gymLogView.total.strength)) }}</td>
+                  <td class="num">{{ fmtInt(avg(t.gymLogView.total.defense)) }}</td>
+                  <td class="num">{{ fmtInt(avg(t.gymLogView.total.speed)) }}</td>
+                  <td class="num">{{ fmtInt(avg(t.gymLogView.total.dexterity)) }}</td>
+                  <td></td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </template>
+        <div v-else class="dim" style="font-size:12px;margin-top:6px">暂无日志数据。</div>
+      </div>
     </template>
   </div>
 </template>
@@ -346,7 +417,7 @@ import { fmtInt, fmtMoney, fmtShort } from '../lib/utils/format';
 // 全部经已发布 barrel 导入（eslint 规则 A）；派生逻辑在 lib/training/viewModel.ts（纯函数，有单测），
 // 视图只转发，不再自己算天数/费用/门槛（审核 R2）
 import {
-  STAT_KEYS, STAT_LABELS, gymConditionText, gymDots, gymRequirementText, xanBudget, buildBonusRows,
+  STAT_KEYS, STAT_LABELS, gymById, gymConditionText, gymDots, gymRequirementText, xanBudget, buildBonusRows,
   latestOf, validOf, statsOf, effectiveGymOf, autoGymNameOf, simGymOf,
   bonusRowsOf, bonusByStatOf, happyNextOf, happyPlanOf, happySrcOf, happySensitivityOf,
   nextPerTrainOf, focusBandOf, plansOf, focusPlanOf, fastestOf, progressOf as progressOfView,
@@ -520,6 +591,18 @@ const issues = computed(() => issuesOf({
 
 // ── 历史（近 30 条，含聚焦属性 Δ） ──
 const histRows = computed(() => histRowsOf(t.snapshots, t.focus));
+
+// ── 实际锻炼记录（近 N 天日志聚合，只读本地） ──
+const LOG_DAYS = [7, 14, 30] as const;
+/** 时间倒序：最新一天排最上面（聚合函数仍保持升序，便于按日期对账） */
+const logRows = computed(() => (t.gymLogView ? [...t.gymLogView.rows].reverse() : []));
+function setLogDays(n: 7 | 14 | 30): void { t.gymLogDays = n; }
+/** 无 gym 记录的日期显示「—」，不把「没采集」伪装成 0 */
+function cell(v: number, hasLog: number): string { return hasLog > 0 ? fmtInt(Math.round(v)) : '—'; }
+function avg(v: number): number { return v / t.gymLogDays; }
+function gymNamesOf(ids: number[]): string {
+  return ids.map((id) => gymById(id)?.name ?? `馆 ${id}`).join(' / ') || '—';
+}
 </script>
 
 <style scoped>
@@ -666,4 +749,21 @@ table.hist th, table.hist td { text-align: right; padding: 3px 6px; border-botto
 table.hist th:first-child, table.hist td:first-child { text-align: left; }
 table.hist thead th { color: var(--c-dim); font-weight: 600; }
 .caliber { line-height: 1.6; }
+
+/* ⑦ 实际锻炼记录 */
+.tr-log { margin-top: 10px; }
+.tl-btn { padding: 2px 8px; font-size: 11px; }
+.tl-note { margin-top: 4px; }
+.tl-sum { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 8px; font-size: 11px; color: var(--c-dim); }
+.tl-sum b { color: var(--c-text); font-weight: 600; margin-right: 5px; }
+.tl-wrap { overflow-x: auto; margin-top: 8px; }
+table.tl-table { width: 100%; min-width: 620px; border-collapse: collapse; table-layout: fixed; font-size: 11px; }
+table.tl-table th, table.tl-table td { text-align: right; padding: 4px 6px; border-bottom: 1px solid #262b31;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+table.tl-table th:first-child, table.tl-table td:first-child { text-align: left; width: 82px; }
+table.tl-table thead th { color: var(--c-dim); font-weight: 600; }
+table.tl-table tbody tr:hover td { background: #23272d; }
+table.tl-table .tl-gym { width: 116px; text-align: left; font-size: 10px; color: var(--c-dim); }
+table.tl-table tfoot td { color: var(--c-dim); border-top: 1px solid var(--c-border); border-bottom: none; }
+table.tl-table tfoot tr:last-child td { color: var(--c-text); }
 </style>

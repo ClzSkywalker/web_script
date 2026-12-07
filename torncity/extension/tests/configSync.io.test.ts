@@ -18,11 +18,17 @@ import { must } from './must';
 
 type Creds = Record<ConfigCredentialName, string>;
 const ORACLE = 'orc_TOKEN_0123456789abcdefghijklmn';
-const NOW = Date.UTC(2026, 11, 5, 12, 0, 0);
+const WEBDAV = { url: 'https://dav.example.com/dav/', username: 'user', password: 'PASS-PC', dir: 'TornWorkbench', enabled: true };
+// 夹具导出时间必须「相对当前」而非固定值：planImport 不传 now 时按真实时钟判陈旧
+// （包龄 >24h 会多出「此包导出于 N 天前」提示，CONFIG_STALE_MS）——固定时间戳的包龄随真实
+// 时间增长，24h 阈值一过断言就炸（2026-12-06 20:00 实炸：NOW 定在 12-05 20:00，恰跨 24h）。
+// 取 1h 前：恒低于阈值、单次运行内数值恒定，roundtrip 断言（createdAt === NOW）不受影响。
+const NOW = Date.now() - 3_600_000;
 
-/** 一台「设备」：真实 IndexedDB + 假的凭据存储 / 剪贴板 / 落盘 */
+/** 一台「设备」：真实 IndexedDB + 假的凭据存储 / WebDAV 配置存储 / 剪贴板 / 落盘 */
 function fakeDevice(appVersion: string) {
   const creds: Creds = { torn: '', ff: '', oracle: '' };
+  let webdav: BackupRow | null = null;
   const copied: string[] = [];
   const saved: string[] = [];
   const exportedBy: ConfigExportedBy = appVersion === 'dev' ? 'pwa' : 'extension';
@@ -41,10 +47,15 @@ function fakeDevice(appVersion: string) {
       }
       return Promise.resolve();
     },
+    readWebdav: () => Promise.resolve(webdav ? { ...webdav } : null),
+    writeWebdav: (row) => {
+      webdav = { ...row };
+      return Promise.resolve();
+    },
     copyText: (text) => { copied.push(text); return Promise.resolve(true); },
     saveFile: (json) => { saved.push(json); return Promise.resolve(); },
   };
-  return { creds, copied, saved, sync: createConfigSync(ports) };
+  return { creds, webdav: () => webdav, setWebdav: (row: BackupRow | null) => { webdav = row ? { ...row } : null; }, copied, saved, sync: createConfigSync(ports) };
 }
 
 /** 电脑上的数据：阈值、参数、凭据镜像、编制目标、飞花偏好、经济收益配置、一个带运行态的监视目标，外加几条不该同步的键 */
@@ -64,7 +75,7 @@ async function seedPc(): Promise<void> {
   });
 }
 
-/** 电脑导出一次（凭据已重镜像），返回粘贴文本与文件内容 */
+/** 电脑导出一次（凭据已重镜像 + 已配 WebDAV 云备份），返回粘贴文本与文件内容 */
 async function exportFromPc(): Promise<{ text: string; json: string }> {
   await DB.init();
   await DB.clearAll();
@@ -72,6 +83,7 @@ async function exportFromPc(): Promise<{ text: string; json: string }> {
   const pc = fakeDevice('0.16.1');
   pc.creds.torn = 'KEY-PC';
   pc.creds.oracle = ORACLE;
+  pc.setWebdav(WEBDAV);                         // 用户 2026-12-06 定：导出并复制要含 WebDAV 配置
   const r = await pc.sync.exportConfig({ now: NOW });
   return { text: r.text, json: r.json };
 }
@@ -145,16 +157,17 @@ describe('导出（电脑扩展）', () => {
 });
 
 describe('导入（手机 PWA）', () => {
-  it('粘贴通道 · 补缺：本机已有的不动、缺的补上；key 与飞花 token 经正规入口写回；监视目标的运行态复位', async () => {
+  it('粘贴通道 · 补缺：本机已有的不动、缺的补上；key 与飞花 token 经正规入口写回；WebDAV 配置随包写入；监视目标的运行态复位', async () => {
     const { text } = await exportFromPc();
     const phone = await becomePhone();
     const plan = await phone.sync.planImport(text, { strategy: 'fill' });
-    expect(plan.total).toEqual({ applied: 9, overwritten: 0, skipped: 2, unknown: 0, notSelected: 0 });
+    expect(plan.total).toEqual({ applied: 10, overwritten: 0, skipped: 2, unknown: 0, notSelected: 0 });
     expect(plan.credentials).toEqual({ torn: 'new', ff: 'none', oracle: 'new' });
 
     const result = await phone.sync.apply(plan);
-    expect(result).toEqual({ written: 9, failed: [], credentials: ['torn', 'oracle'], reloadNeeded: true });
+    expect(result).toEqual({ written: 10, failed: [], credentials: ['torn', 'oracle'], webdav: true, reloadNeeded: true });
     expect(phone.creds).toEqual({ torn: 'KEY-PC', ff: '', oracle: ORACLE });
+    expect(phone.webdav()).toEqual(WEBDAV);
     expect(await DB.get('settings', 'xanRed')).toEqual({ key: 'xanRed', value: 99 });              // 已有的不动
     expect(await DB.get('settings', 'xanYellow')).toEqual({ key: 'xanYellow', value: 10 });
     expect(await DB.get('settings', 'cred.tornKey')).toEqual({ key: 'cred.tornKey', value: 'KEY-PC' });
@@ -177,28 +190,30 @@ describe('导入（手机 PWA）', () => {
     expect(fromJson.appVersion).toBe('0.16.1');
   });
 
-  it('本机已有不同的 key：补缺不换（预览里提醒），覆盖才换', async () => {
+  it('凭据随包走（用户 2026-12-06 定）：本机已有不同的 key，补缺也换成本包的；预览不再提醒「未覆盖」', async () => {
     const { text } = await exportFromPc();
     const phone = await becomePhone();
     phone.creds.torn = 'KEY-PHONE';
 
     const fill = await phone.sync.planImport(text, { strategy: 'fill' });
-    expect(fill.credentials.torn).toBe('none');
-    expect(fill.notices).toEqual(['本机已有不同的 Torn API key，未覆盖（要换成本包的，请用覆盖模式）']);
+    expect(fill.credentials.torn).toBe('change');
+    expect(fill.notices).toEqual([]);
     await phone.sync.apply(fill);
-    expect(phone.creds.torn).toBe('KEY-PHONE');
+    expect(phone.creds.torn).toBe('KEY-PC');
 
     await becomePhone();
     const phone2 = fakeDevice('dev');
     phone2.creds.torn = 'KEY-PHONE';
-    const overwrite = await phone2.sync.planImport(text, { strategy: 'overwrite' });     // 默认只覆盖 settings
+    const overwrite = await phone2.sync.planImport(text, { strategy: 'overwrite' });     // 默认只覆盖 settings（webdav 未勾选）
     expect(overwrite.credentials.torn).toBe('change');
-    expect(overwrite.total).toEqual({ applied: 5, overwritten: 2, skipped: 1, unknown: 0, notSelected: 3 });
+    expect(overwrite.total).toEqual({ applied: 5, overwritten: 2, skipped: 1, unknown: 0, notSelected: 4 });
     const result = await phone2.sync.apply(overwrite);
     expect(result.credentials).toEqual(['torn', 'oracle']);
+    expect(result.webdav).toBe(false);                                                   // 覆盖模式未勾选 webdav：不写
     expect(phone2.creds.torn).toBe('KEY-PC');
     expect(await DB.get('settings', 'xanRed')).toEqual({ key: 'xanRed', value: 20 });
     expect(await DB.get('econ_config', 'main')).toBeUndefined();                          // 未勾选的域整域不碰
+    expect(phone2.webdav()).toBeNull();
   });
 
   it('没有需要写入的内容：不算失败，也不需要重载', async () => {
@@ -207,10 +222,10 @@ describe('导入（手机 PWA）', () => {
     await phone.sync.apply(await phone.sync.planImport(text, { strategy: 'fill' }));
     const again = await phone.sync.planImport(text, { strategy: 'fill' });
     expect(again.total.applied + again.total.overwritten).toBe(0);
-    expect(await phone.sync.apply(again)).toEqual({ written: 0, failed: [], credentials: [], reloadNeeded: false });
+    expect(await phone.sync.apply(again)).toEqual({ written: 0, failed: [], credentials: [], webdav: false, reloadNeeded: false });
   });
 
-  it('settings 域写入失败：不写回凭据（两边保持一致），其他域照常落库，失败单独列出', async () => {
+  it('settings 域写入失败：不写回凭据（两边保持一致），其他域与 WebDAV 配置照常写入，失败单独列出', async () => {
     const { text } = await exportFromPc();
     const phone = await becomePhone();
     const plan = await phone.sync.planImport(text, { strategy: 'fill' });
@@ -221,11 +236,14 @@ describe('导入（手机 PWA）', () => {
         if (domainId === 'settings') throw new Error('模拟：settings 事务中止');
         await base.writeRows(domainId, rows);
       },
+      readWebdav: () => Promise.resolve(null),
+      writeWebdav: () => Promise.resolve(),
     });
     const result = await broken.apply(plan);
     expect(result.failed).toEqual([{ domain: 'settings', error: '模拟：settings 事务中止' }]);
     expect(result.credentials).toEqual([]);
-    expect(result.written).toBe(3);                                                        // econ-config + econ-manual + watch-targets
+    expect(result.written).toBe(4);                                                        // econ-config 2 + watch-targets 1 + webdav 1
+    expect(result.webdav).toBe(true);
     expect(await DB.get('econ_config', 'main')).toEqual({ id: 'main', kind: 'config', salary: 1000 });
     expect(await DB.get('settings', 'xanYellow')).toBeUndefined();                          // 单域单事务：settings 整域没落
   });

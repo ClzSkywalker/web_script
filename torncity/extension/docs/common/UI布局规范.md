@@ -1,6 +1,6 @@
 # Torn 工作台 · UI 布局规范
 
-> 版本 v0.5（2026-12-04） · 状态：**骨架已立，随实现演进补充** · 实现依据：`lib/ui/tableShell.ts`、`components/ShellTable.vue`、`views/employees/EmployeesTable.vue`、`entrypoints/popup/style/employees.css`（表格公共层）、`entrypoints/popup/style/layout.css`（移动端档与侧栏）、`lib/ui/nav.ts` + `components/NavIcon.vue`（侧栏导航）
+> 版本 v0.6（2026-12-06） · 状态：**骨架已立，随实现演进补充** · 实现依据：`lib/ui/tableShell.ts`、`components/ShellTable.vue`、`views/employees/EmployeesTable.vue`、`entrypoints/popup/style/employees.css`（表格公共层 + 移动档堆叠表）、`entrypoints/popup/style/layout.css`（移动端档/抽屉导航/侧栏）、`lib/ui/nav.ts` + `components/NavIcon.vue`（侧栏导航）、`lib/ui/taptip.ts`（TapTip 释义浮层）
 
 本文档是跨页面 UI 布局的「契约」：算法层（tableShell.ts）与组件层（EmployeesTable.vue）都以此为准。代码注释中引用本文时，路径为 `docs/common/UI布局规范.md`。
 
@@ -148,11 +148,13 @@
 |---|---|---|
 | ≤960px | 侧栏收窄为图标列 | `layout.css`（既有） |
 | <780px | popup 780×600 钳制放开 → 铺满窗口 | `layout.css`（is-popup 覆盖块） |
-| ≤719px | 移动端档：导航保持左侧图标栏、顶栏两行、触控目标加大 | `layout.css` / `ui.css` / `dashboard.css` |
+| ≤719px | 移动端档：抽屉导航、顶栏两行、触控目标加大、表格按 §6 分型接管 | `layout.css` / `ui.css` / `employees.css` |
 
-> **导航决策（2026-11-29 修订）**：移动端导航**保持左侧图标栏**，否决底部 tab——tab 未来会陆续增加到十几个，
-> 底部栏放不下；纵向侧栏靠 `overflow-y` 滚动可无限扩展（tab 条目行高 ≥44px，超出视口即内部滚动）。
-> 演进路径预留：当 tab 数量多到图标辨识度不足时，升级为 ☰ 抽屉式侧栏（overlay + 文字标签，DOM 不变、纯状态切换）。
+> **导航决策（2026-11-29 定，2026-12-06 演进落地）**：≤719px 已升级为**抽屉式侧栏**（§3.1 预留的方案）——
+> `layout.css`「抽屉导航」块 + `App.vue` 的 `navOpen` 状态：同一个 `.sidebar`，手机档变 240px overlay 并恢复
+> 文字标签与分组标题（图标辨识度不足是升级动因）；顶栏左侧 ☰ 打开，选页 / 点遮罩自动收起。
+> DOM 不变、纯状态切换，零 JS 测量；桌面与 720–960 窄窗口仍是常驻图标列。
+> 底部 tab 仍被否决：tab 会到十几个，纵向侧栏可无限扩展。
 
 ### 3.2 不变量（§1 与布局原语在移动端原样生效）
 
@@ -162,12 +164,14 @@
 
 ### 3.3 新增 UI 的强制要求
 
-1. **触控目标**：侧栏导航条目行高 ≥44px（移动档已实现）；普通按钮/输入移动档 ≥40px（`.btn` / `input.in` 已统一处理，新控件沿用即自动获得）
-2. **禁止仅 hover 承载信息**：触屏无 hover——表头释义（`.th-q` title）、岗位说明（`.pos-info` title）在手机上不可触发（**存量待办**：tap 切换 popover）；新增信息一律自带可视展示或点击展开
-3. **浮层宽度必须钳制**：任何弹窗/下拉带 `max-width` 约束（modal `min(560px,92vw)`，AppModal 的 width 属性统一再钳 `92vw`；下拉参照 PosDropdown `420px + max-width:90vw`）
+1. **触控目标**：侧栏导航条目行高 ≥44px（移动档已实现）；普通按钮/输入移动档 ≥40px（`.btn` / `input.in` 已统一处理，新控件沿用即自动获得）。**输入字号 16px**（2026-12-06 起）：iOS 上聚焦 <16px 的输入会自动放大页面
+2. **禁止仅 hover 承载信息**：触屏无 hover——**字段释义用 TapTip**（`lib/ui/taptip.ts`，2026-12-06 落地）：元素写 `data-tip="…"`，点按出浮层；`tableShell` 的表头 `?` 已自动接线（`data-tip` + `title` 双写）。**存量待办**：帮派战/员工筛选条的口径 title、顶栏徽标 title、单元格省略号全文仍走 hover（筛选拟随 G5 筛选抽屉改造一并处理）；新增信息一律自带可视展示或点击展开。`:hover` 微交互（按钮/行/卡片浮起）必须包进 `@media (hover: hover)`
+3. **浮层宽度必须钳制**：任何弹窗/下拉带 `max-width` 约束（modal `min(560px,92vw)`，AppModal 的 width 属性统一再钳 `92vw`；下拉参照 PosDropdown `420px + max-width:90vw`）。**modal ≤719px 自动变底部 sheet**（`ui.css`：贴底全宽 + 顶部圆角 + safe-area 兜底），调用方无需分叉
 4. **栅格用 auto-fit/minmax**（参照 `.dash-two` minmax(300px,1fr)）；确需固定列数（`.dash-kpis`）必须补 ≤719px 覆盖块
 5. **顶栏**：flex-wrap 两行策略已定（信息行 `order:3; flex-basis:100%`），新增 topbar 元素自动继承；toast 移动档在底部横贯（`env(safe-area-inset-bottom)` 兜底）
-6. **侧栏导航**：新增页面 = 往 `lib/ui/nav.ts` 的 `NAV_GROUPS` 里加一条（`to` / `label` / `icon`）+ 在 `components/NavIcon.vue` 的 `ICON_PATHS` 里补一条 16px 图标（≤960px 与移动端仅显示图标，桌面 >960px 显示图标+文字）——图标形状必须可区分；**不再使用 emoji**（§5）；tab 显著增多后按 §3.1 演进路径升级抽屉
+6. **侧栏导航**：新增页面 = 往 `lib/ui/nav.ts` 的 `NAV_GROUPS` 里加一条（`to` / `label` / `icon`）+ 在 `components/NavIcon.vue` 的 `ICON_PATHS` 里补一条 16px 图标（桌面 >960px 显示图标+文字；≤960 图标列；≤719 抽屉内显示图标+文字）——图标形状必须可区分；**不再使用 emoji**（§5）
+7. **表格移动档先分型**（§6，2026-12-06 起）：新增表格必须先判定「记录型 / 比较型」，记录型给列声明 `m` 并在 `.tbl-wrap` 加 `.tbl-stack`，比较型保持横滚 + 冻结关键列——别把桌面表格原样塞给手机
+8. **viewport meta 是前提**：`entrypoints/popup/index.html` 已带 viewport（2026-12-06），PWA 构建检测到已有就不再注入（`pwa-model.ts`，verify-pwa 按「恰好 1 个」断言）。没有它，本节全部移动档媒体查询在手机上不会生效
 
 ### 3.4 测试约定
 
@@ -196,3 +200,60 @@
 - **设置沉底**：`.nav-bottom { margin-top: auto }` + 顶部 1px 分隔线。业务页再多也不会把设置顶到列表中间
 - **窄屏（≤960px，46px 图标列）**：隐藏文字与分组标题，**分组改由细线分隔**（`.nav-grp + .nav-grp` 的上边框）——十个 tab 也不至于退化成一串无意义的图形；移动档（≤719px）条目内距 13px 保证 ≥44px 触控目标
 - **侧栏宽度**：140px（`body.is-full` 150px）；文字最长 4 字，16px 图标 + 9px 间距足够，不需要再宽
+
+## 6. 表格移动档分型（2026-12-06 定稿）
+
+> 背景：§3 契约解决了「手机上不破版」（横滚、触控目标、viewport），但没回答「哪张表该怎么在手机上呈现」。
+> 业界调研（SAP Fiori pop-in / Shopify Polaris 窄屏列表 / Salesforce SLDS stacked / AntD Vue 列优先级，
+> 详见 `docs/common/移动端适配方案清单.md`）的共识：**按移动端任务给每张表选型**，而不是机械缩放或一律横滚。
+> 交互原型：`tmp/2026-12-06-mobile-proto/mobile-proto.html`（三型可切换演示）。
+
+### 6.1 分型判定（新增表格第一步）
+
+| 表型 | 判定标准 | 移动端任务 | 采用模式 |
+|---|---|---|---|
+| **记录型** | 用户逐行浏览、定位单条记录后操作/查看详情 | 找到那条记录 | **卡片列表**（帮派战目标，G4 待实施）或 **pop-in 堆叠**（员工表，已实施） |
+| **比较型** | 跨行跨列比较数值（每日财务、价格矩阵） | 对比数值 | **保持横滚** + 冻结关键列（首列须带背景与阴影提示）；列多时给次要列声明 `m:'hide'` |
+| **混合** | 以行为主、偶尔要看次要字段 | 扫描 + 偶尔深入 | **pop-in 堆叠** + 行展开详情 |
+
+### 6.2 列级声明（算法层：`lib/ui/tableShell.ts`）
+
+- `TableCol.m?: 'stay' | 'popin' | 'hide'`（不声明 = stay，桌面行为完全不变）
+- `stay`：主行保留——**只留给识别与决策列**（身份列 + 1~3 个决策字段），其余一律下沉或隐藏
+- `popin`：≤719px 下沉为「标签/值对」，标签来自 `data-label`（= 列标题，`::before` 读出，纯 CSS 零测量）
+- `hide`：手机隐藏。**隐藏必须可找回**：列信息必须在行展开详情 / 详情抽屉中可见（员工表：详情卡覆盖全部 hide 列）
+- 组件层接线：`tableShell.mobileTdClass(c)` 输出 `m-stay` / `m-hide` 到 td 的 class；popin 列调用方再写
+  `:data-label="c.m === 'popin' ? c.label : undefined"`。容器 `.tbl-wrap` 加 `.tbl-stack` 类启用堆叠布局
+
+### 6.3 堆叠布局（CSS 层：`employees.css`「移动档堆叠表」块）
+
+- 生效条件：≤719px 且 `.tbl-stack`——thead 隐藏、**table 退为 block 盒**、tr 变 2 列 Grid、stay 列按
+  per-key 排版、popin 下沉、hide 隐藏
+- **table 必须 display:block**（2026-12-06 走查抓到）：Grid 行留在 table 格式上下文里会被塞进
+  第一列的匿名单元格（帮派战 870px 表实测整卡只有 64px 宽）——display:block 一刀切掉列分配
+- per-key 排版用 `td[data-td-key=…]` 定位（组件层往 td 写 `data-td-key="c.key"`），**规则必须带
+  m-stay/m-popin 类前缀**压过基础块（权重教训见 employees.css / targets.css 注释：`.tbl-stack > table.emp td`
+  是 0,2,2、`.m-stay::before` 是 0,3,2、`.m-popin{order}` 是 0,3,2——per-key 全部要 ≥ 对应值）
+- 徽标不收缩：`.tbl-stack td .badge { flex-shrink: 0; white-space: nowrap }`（窄格里会被压成逐字竖排）
+- 行展开详情（`tr.detail-row td`）与分组标题行（`tr.grp-row td`）各自 `grid-column: 1/-1` 独占整行
+- **首例**：员工表（`lib/employees/columns.ts` 26 列已标注；stay = 岗位/名字/总/风险）、
+  帮派战目标表（`lib/faction-war/columns.ts` 9 列；stay = 名字/在线/操作，操作行 私聊/打 变整行按钮）
+- 已知缺口（后续迭代）：堆叠档排序控件（thead 隐藏后无排序入口）；CSS 顺序契约——页面级 `table.emp td`
+  覆盖块必须排在 `.tbl-stack` 块之前（同权重规则后写者赢，见 employees.css 注释）
+
+### 6.4 待实施（按 `移动端适配方案清单.md` §2.3 顺序）
+
+- ~~G4 卡片列表（帮派战目标）~~ **已实施（2026-12-06，同日 v2 紧凑化）**：`.tbl-stack` Grid 变形 +
+  targets.css per-key。**v2（一屏只看得到 2 张的反馈）**：3 列网格 `minmax(0,1fr) auto auto` 把 6 行压成
+  4 行（名字|在线|Lv / 状态|最后行动 / BS|FF / 按钮 36px）——隐藏列必须有找回入口：出院列紧凑档隐藏，
+  点卡片展开补行（`tr.expanded`，Grid 按 order+grid-column 自动落位，`▾` 提示在操作行尾）。
+  非方形 3 列卡排版要点：右列都是 `auto` 定宽右对齐（`justify-self: end`），主列吃剩余宽度
+- ~~G5 筛选抽屉（帮派战）~~ **已实施（2026-12-06，同日 G5+ 地区入抽屉）**：`TargetsFilterBar` 双 DOM +
+  CSS 断点切换——桌面工具条（`.fw-desk`）原样，≤719 显示 `.fw-mob` 筛选行（按钮带激活数徽标 + 搜索 +
+  导出）+ 可移除 chips（区间文案 ≥x/≤x/x~y，点 × 清两端）+ AppModal 底部抽屉（控件直接绑 store
+  无草稿态，重置只清 filters）。**地区分布条（RegionStats）桌面保留、≤719 隐藏，入口收敛到抽屉
+  「地区」区**（同一 `filters.region` 字段、同源 regionStats 数据带人数）；表格图例拆 `.fw-legend-help`
+  移动档隐藏（长帮助文字省 ~90px，「N 人」计数保留；`.page-footer` 是共享原语不能整块藏）。
+  **新页面照此模式抄**：双 DOM + `.fw-desk/.fw-mob` 类名
+- G9 补充：横滚表格右缘阴影提示（原型已验证 background-attachment / 外层遮罩两种做法）
+- 候选：堆叠档排序控件（thead 隐藏后无排序入口）；帮派战「目标看板」面板（帮派选择+阅兵按钮群）移动档收纳

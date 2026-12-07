@@ -305,7 +305,7 @@
       <select class="in" style="width:280px" :value="viewRunId" @change="onViewRun">
         <option value="current">本次（{{ st.results.length }} 人）</option>
         <option v-for="r in st.runs" :key="r.id" :value="r.id">
-          {{ new Date(r.ts).toLocaleString('zh-CN') }} · {{ r.source === 'search' ? '搜索' : '公司' }} · {{ r.results.length }} 人 · {{ stopText(r.stats.stopReason) }}
+          {{ fmtClockAuto(r.ts) }} · {{ r.source === 'search' ? '搜索' : '公司' }} · {{ r.results.length }} 人 · {{ stopText(r.stats.stopReason) }}
         </option>
       </select>
     </div>
@@ -315,7 +315,7 @@
       <select v-model="st.diffBaseId" class="in" style="width:280px">
         <option :value="null">不对比</option>
         <option v-for="r in st.diffCandidates" :key="r.id" :value="r.id">
-          {{ new Date(r.ts).toLocaleString('zh-CN') }} · {{ r.source === 'search' ? '搜索' : '公司' }} · {{ r.results.length }} 人
+          {{ fmtClockAuto(r.ts) }} · {{ r.source === 'search' ? '搜索' : '公司' }} · {{ r.results.length }} 人
         </option>
       </select>
       <template v-if="st.diff">
@@ -346,6 +346,7 @@
 // 挖人页：条件（两档）→ 扫描 → 结果；算全部在 lib/headhunt
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { browser } from '#imports';
+import { fmtClockAuto, fmtTimeSecMs } from '../lib/utils/format';
 import { DURATIONS, useHeadhuntStore } from '../lib/stores/headhunt';
 import { buildPitch, impliedRequestCap, pagesScanned, type ResultRow } from '../lib/headhunt';
 import { toast } from '../components/toast';
@@ -400,9 +401,7 @@ const shownRows = computed<ResultRow[]>(() => (viewRunId.value === 'current'
   : (st.runs.find((r) => r.id === viewRunId.value)?.results ?? [])));
 
 function clock(ts: number): string {
-  const d = new Date(ts);
-  const p2 = (n: number) => String(n).padStart(2, '0');
-  return `${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`;
+  return fmtTimeSecMs(ts);   // 统一展示时区（此前手写 getHours = 浏览器本地时区）
 }
 function fromNow(ts: number): string {
   const m = Math.max(0, Math.round((Date.now() - ts) / 60000));

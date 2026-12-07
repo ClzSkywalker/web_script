@@ -102,9 +102,9 @@ export async function loadStaffing(pos: PosBundle | null, capacity: number | nul
 }
 
 /**
- * snapshots 表的一行：每个公司日一条（键 = 公司日，Torn 时间 18:00 结算划分）。
- * employees / ts = 该公司日最后一次加载（= 下次结算前能拿到的最新状态，对比卡当作「结算前」）；
- * settled = 本公司日结算后首次加载的冻结快照（对比卡当作「结算后」）。
+ * snapshots 表的一行：每个 Torn 日一条（键 = Torn 日，UTC 00:00 切）。
+ * employees / ts = 该日最后一次加载（= 下次跨天前能拿到的最新状态，对比卡当作「跨天前」）；
+ * settled = 当天跨天后首次加载的冻结快照（对比卡当作「跨天后」）。
  */
 export interface SnapshotRecord {
   date: string;
@@ -116,8 +116,8 @@ export interface SnapshotRecord {
 }
 
 /**
- * 快照行合并（纯函数，Node 可测）：每次加载都刷新「最后一次」，但 settled 只在公司日第一次出现时写入。
- * 旧行没有 settled 时以旧行自身为准 —— 它比这次加载更早、更贴近结算，升级当天的「结算后」不会错记成升级之后的状态。
+ * 快照行合并（纯函数，Node 可测）：每次加载都刷新「最后一次」，但 settled 只在当天第一次出现时写入。
+ * 旧行没有 settled 时以旧行自身为准 —— 它比这次加载更早、更贴近日界，升级当天的「跨天后」不会错记成升级之后的状态。
  */
 export function mergeSnapshotRow(
   prev: Partial<SnapshotRecord> | null | undefined,
@@ -129,11 +129,11 @@ export function mergeSnapshotRow(
   };
 }
 
-/** 每日快照（供结算前后对比）：公司日按数据抓取时刻归属，而不是落盘时刻 */
+/** 每日快照（供跨天前后对比）：按 Torn 日（UTC 00:00 切）的数据抓取时刻归属，而不是落盘时刻 */
 export async function saveSnapshot(data: CompanyData): Promise<void> {
   try {
-    // 页面常驻时 24h 内存缓存可能跨过一次结算：按落盘时刻归属会把结算前的旧数据记到新公司日名下，
-    // 结算效果就要晚一天才出现在对比里。抓取时刻才是这份数据真实所属的公司日。
+    // 页面常驻时 24h 内存缓存可能跨过一次日界：按落盘时刻归属会把跨天前的旧数据记到新 Torn 日名下，
+    // 对比效果就要晚一天才出现。抓取时刻才是这份数据真实所属的 Torn 日。
     const at = Number(data.fetchedAt) || Date.now();
     const date = todayKey(new Date(at));
     const prev = await DB.get<Partial<SnapshotRecord>>('snapshots', date);

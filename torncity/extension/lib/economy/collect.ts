@@ -1,6 +1,8 @@
 // 经济收益模块 · 采集（需求 §5.2 / §9）
-// 日志走「日志专用 key」（user → log 是 Full Access 级选择，与主 key 解耦）；
-// 快照（钱/净资产/累计量）走主 key。两条都经 core/api 的串行限速客户端，只访问 api.torn.com。
+// 本文件 = 日志通道的 L0 引擎（fetch / save / read / coverage）；何时抓、抓哪段、抓完通知谁的
+// 编排已收敛到日志公共模块 lib/loghub（docs/common/日志公共模块-技术方案.md）。
+// key = 主 key（fetchLogs 走 API.getKey()；读日志须 Full Access 且勾选 user → log），
+// 快照（钱/净资产/累计量）同为业务 key。两条都经 core/api 的串行限速客户端，只访问 api.torn.com。
 import { API, ApiError } from '../core/api';
 import { CONFIG } from '../core/config';
 import { DB, getSetting, setSetting } from '../core/db';

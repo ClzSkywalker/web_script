@@ -12,6 +12,7 @@ import {
   ensureWebdavPermission, getWebdavConfig, getWebdavState, saveWebdavConfig,
 } from '../core/backup/webdavConfig';
 import { toast } from '../../components/toast';
+import { fmtDateTimeAuto } from '../utils/format';
 
 /** 是否运行在真实扩展环境（决定备份执行走 SW 转发还是本地直跑） */
 function inExtension(): boolean {
@@ -204,7 +205,7 @@ export const useBackupStore = defineStore('backup', () => {
   };
 });
 
-/** 时间戳显示（ms；0=从未） */
+/** 时间戳显示（ms；0=从未），按设置里的展示时区 */
 export function fmtTs(ts: number): string {
-  return ts > 0 ? new Date(ts).toLocaleString() : '从未';
+  return ts > 0 ? fmtDateTimeAuto(ts) : '从未';
 }

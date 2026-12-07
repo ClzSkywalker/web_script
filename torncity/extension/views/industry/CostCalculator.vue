@@ -97,7 +97,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { fmtMoney } from '../../lib/utils/format';
+import { fmtMoney, fmtClockAuto } from '../../lib/utils/format';
 import {
   EDU_GATED, STOCK_SHARES, costBreakdown, fullCost, tierCost, tierEmployees,
   type CostConfig, type IndustryType, type StockPrices,
@@ -123,8 +123,7 @@ const allStocks = computed(() => {
 const pricesLabel = computed(() => {
   const p = props.prices;
   if (!p || (!p.TGP && !p.TCP && !p.SYS)) return '股价未取到（点击刷新）';
-  const d = new Date(p.ts);
-  return `股价截至 ${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  return `股价截至 ${fmtClockAuto(p.ts)}`;   // 统一展示时区（此前手写 getHours = 浏览器本地时区）
 });
 
 const parts = computed(() => [

@@ -74,7 +74,7 @@
 // console --kinds nav：页面是怎么跳的。「为什么停在了别的页面」看这里
 //   导航参数 → …/popup.html?mode=full#/targets   工具让浏览器打开的地址
 //   整页 → …/popup.html?mode=full                浏览器加载了新文档（这个事件不带 # 后面的路由，属正常）
-//   页内 → …/popup.html?mode=full#/dashboard     应用自己改了路由（路由重定向、无 key 跳设置页、点了菜单…）
+//   页内 → …/popup.html?mode=full#/company-dashboard  应用自己改了路由（路由重定向、无 key 跳设置页、点了菜单…）
 // 记录类别（kinds）：exception 未捕获异常 · log 浏览器报的错/警告 · console 页面自己的输出（可写级别 console.error）·
 //   blocked 被请求闸拦下的请求 · mocked 被伪造规则接住的请求 · daemon 工具自己的异常 · nav 导航
 //
@@ -478,7 +478,7 @@ class Agent {
 
   /** 打开页面。默认整页重启应用（先去 about:blank 再回来）；soft = 只切路由（同文档，应用状态保留） */
   async navigate(target, { layout = 'full', wait = 1500, until, timeout = 10000, soft = false } = {}) {
-    const url = /^(chrome-extension:|https?:|about:)/.test(target ?? '') ? target : this.pageUrl(target ?? 'dashboard', layout);
+    const url = /^(chrome-extension:|https?:|about:)/.test(target ?? '') ? target : this.pageUrl(target ?? 'company-dashboard', layout);
     const prefix = url.startsWith('about:') ? 'about:blank' : url.split('#')[0];   // 应用启动后可能改写 # 路由（如无 key 跳设置页），所以只比 # 之前
     /** 浏览器可能不执行这次导航而直接回一个失败原因（errorText），这时后面只会莫名其妙地超时，所以当场报出来 */
     const go = async (to) => {
@@ -771,7 +771,7 @@ async function launch(opts, out) {
   // 首屏：让应用启动一遍，把本地数据库建出来（之后 seed 才有表可写）。伪造规则要先就位，启动期的请求才接得住
   try {
     if (opts.mocks) agent.setMocks(await loadData(opts.mocks), opts.mocks === '-' ? process.cwd() : dirname(resolve(opts.mocks)));
-    await agent.navigate(opts.route ?? 'dashboard', { layout: opts.layout, wait: 1500 });
+    await agent.navigate(opts.route ?? 'company-dashboard', { layout: opts.layout, wait: 1500 });
     if (opts.seed) await agent.seed(await loadData(opts.seed));
   } catch (e) {
     // 真凭据的形态不能只当警告：浏览器照常留着，容易被当成「种上了」
@@ -920,7 +920,7 @@ async function runScenario(opts, out) {
     await agent.start();
     if (sc.mocks?.length) agent.setMocks(sc.mocks, baseDir);                 // 规则先就位，启动期的请求才接得住
     // 先打开一次应用让它把本地数据库建出来（空白页里访问不了 IndexedDB），之后才种得了数据
-    await agent.navigate(sc.route ?? 'dashboard', { layout: sc.layout, wait: 1500 });
+    await agent.navigate(sc.route ?? 'company-dashboard', { layout: sc.layout, wait: 1500 });
     if (sc.seed) await agent.seed(sc.seed);
     for (const [i, step] of (sc.steps ?? []).entries()) {
       const label = `步骤 ${i + 1} ${trunc(JSON.stringify(step), 110)}`;

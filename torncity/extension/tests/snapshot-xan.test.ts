@@ -1,4 +1,4 @@
-// Xan 日均 + 快照对比（移植自旧 tests/run-tests.js）+ 结算前后对比（v0.15.10）
+// Xan 日均 + 快照对比（移植自旧 tests/run-tests.js）+ 跨天前后对比（Torn 日 UTC 00:00 切）
 import { describe, it, expect } from 'vitest';
 import { calcPerDay, parseXanRecord, pickYesterday, diffEmployees, COMPONENTS, settlePair, settlementsBetween, mergeSnapshotRow } from '../lib/employees';
 import { todayKey } from '../lib/utils/date';
@@ -84,15 +84,15 @@ describe('parseXanRecord：v1 /user/{id} 响应归一', () => {
   });
 });
 
-describe('结算前后对比（v0.15.10）：公司日 = Torn 时间 18:00 结算划分', () => {
+describe('跨天前后对比（2026-12-07 统一）：Torn 日 = UTC 00:00 切', () => {
   const T = (s: string) => Date.parse(s);
   const emp = (id: number, position: string, comp: Record<string, number>) => (
     { id, name: `E${id}`, position, days_in_company: 10, effectiveness: comp }
   );
 
-  it('公司日按 UTC 18:00 划分：结算前一秒归当天，结算点起归次日', () => {
-    expect(todayKey(new Date(T('2026-12-03T17:59:59Z')))).toBe('2026-12-03');
-    expect(todayKey(new Date(T('2026-12-03T18:00:00Z')))).toBe('2026-12-04');
+  it('Torn 日按 UTC 00:00 划分：日界前一秒归当天，日界点起归次日', () => {
+    expect(todayKey(new Date(T('2026-12-03T23:59:59Z')))).toBe('2026-12-03');
+    expect(todayKey(new Date(T('2026-12-04T00:00:00Z')))).toBe('2026-12-04');
   });
 
   it('diffEmployees：同人变化按九分量拆开，顺序同官方 breakdown，合计 = 同人口径', () => {
@@ -118,32 +118,32 @@ describe('结算前后对比（v0.15.10）：公司日 = Torn 时间 18:00 结�
     expect(must(d.stayed.find((s) => s.id === 2)).compBefore.management).toBe(20);
   });
 
-  it('settlementsBetween：窗口内跨过几次结算', () => {
-    expect(settlementsBetween(T('2026-12-04T10:00:00Z'), T('2026-12-05T01:00:00Z'))).toEqual({ count: 1, last: T('2026-12-04T18:00:00Z') });
+  it('settlementsBetween：窗口内跨过几次 Torn 日界', () => {
+    expect(settlementsBetween(T('2026-12-04T10:00:00Z'), T('2026-12-05T01:00:00Z'))).toEqual({ count: 1, last: T('2026-12-05T00:00:00Z') });
     expect(settlementsBetween(T('2026-12-03T10:00:00Z'), T('2026-12-05T01:00:00Z')).count, '中间隔了一天没开 → 2 次').toBe(2);
-    expect(settlementsBetween(T('2026-12-04T02:00:00Z'), T('2026-12-04T10:00:00Z')), '同一公司日内').toEqual({ count: 0, last: null });
-    expect(settlementsBetween(T('2026-12-03T18:00:00Z'), T('2026-12-04T10:00:00Z')).count, '起点恰在结算点上：那一刻已算结算后，不重复计').toBe(0);
+    expect(settlementsBetween(T('2026-12-04T02:00:00Z'), T('2026-12-04T10:00:00Z')), '同一 Torn 日内').toEqual({ count: 0, last: null });
+    expect(settlementsBetween(T('2026-12-05T00:00:00Z'), T('2026-12-05T10:00:00Z')).count, '起点恰在日界上：已算次日，不重复计').toBe(0);
     expect(settlementsBetween(null, T('2026-12-04T10:00:00Z')).count).toBe(0);
   });
 
-  it('settlePair：结算前 = 上个公司日最后一次加载，结算后 = 首次加载（冻结），之后的变化单列', () => {
+  it('settlePair：跨天前 = 上一天最后一次加载，跨天后 = 首次加载（冻结），之后的变化单列', () => {
     const snaps = [
       { date: '2026-12-03', ts: T('2026-12-03T15:48:00Z'), employees: [emp(1, 'Mill Operator', { working_stats: 100, total: 100 })] },
       {
         date: '2026-12-04', ts: T('2026-12-04T01:30:00Z'),
         employees: [emp(1, 'Mill Operator', { working_stats: 100, total: 95 })],
-        settled: { ts: T('2026-12-03T18:30:00Z'), employees: [emp(1, 'Mill Operator', { working_stats: 100, total: 90 })] },
+        settled: { ts: T('2026-12-04T01:30:00Z'), employees: [emp(1, 'Mill Operator', { working_stats: 100, total: 90 })] },
       },
     ];
     const live = [emp(1, 'Mill Operator', { working_stats: 105, total: 95 })];
     const p = settlePair(snaps, '2026-12-04', live, T('2026-12-04T01:30:00Z'));
     expect(must(p.before).date).toBe('2026-12-03');
     expect(p.beforeTs).toBe(T('2026-12-03T15:48:00Z'));
-    expect(p.afterTs).toBe(T('2026-12-03T18:30:00Z'));
+    expect(p.afterTs).toBe(T('2026-12-04T01:30:00Z'));
     expect(p.settleCount).toBe(1);
-    expect(p.settledAt).toBe(T('2026-12-03T18:00:00Z'));
+    expect(p.settledAt).toBe(T('2026-12-04T00:00:00Z'));
     expect(must(p.diff)).toMatchObject({ date: '2026-12-03', totalBefore: 100, totalAfter: 90, totalDelta: -10 });
-    expect(must(p.diff).compDelta.find((c) => c.key === 'working_stats')?.delta, '结算段不含结算后的训练').toBe(0);
+    expect(must(p.diff).compDelta.find((c) => c.key === 'working_stats')?.delta, '跨天段不含跨天后的训练').toBe(0);
     expect(must(p.live)).toMatchObject({ totalBefore: 90, totalAfter: 95, totalDelta: 5 });
 
     // 当前数据与冻结快照一致 → 没有第二段
@@ -167,27 +167,27 @@ describe('结算前后对比（v0.15.10）：公司日 = Torn 时间 18:00 结�
     expect(p.live, '没有冻结快照就不分第二段').toBeNull();
   });
 
-  it('settlePair：旧快照缺 ts → 按该公司日收尾结算的前一刻计，仍算跨过那次结算', () => {
+  it('settlePair：旧快照缺 ts → 按该 Torn 日结束的前一刻计，仍算跨过那次日界', () => {
     const snaps = [{ date: '2026-12-03', employees: [emp(1, 'Mill', { total: 100 })] }];
-    const p = settlePair(snaps, '2026-12-04', [emp(1, 'Mill', { total: 90 })], T('2026-12-03T18:30:00Z'));
-    expect(p.beforeTs).toBe(T('2026-12-03T18:00:00Z') - 1);
+    const p = settlePair(snaps, '2026-12-04', [emp(1, 'Mill', { total: 90 })], T('2026-12-04T00:30:00Z'));
+    expect(p.beforeTs).toBe(T('2026-12-04T00:00:00Z') - 1);
     expect(p.settleCount).toBe(1);
   });
 
   it('mergeSnapshotRow：首次加载即冻结，同日再加载只刷新最后一次；旧行以自身为准', () => {
     const load = (total: number) => ({ profile: {}, detailed: {}, employees: [emp(1, 'Mill', { total })] });
-    const first = mergeSnapshotRow(null, { date: '2026-12-04', ts: T('2026-12-03T18:30:00Z'), ...load(90) });
-    expect(first.settled).toEqual({ ts: T('2026-12-03T18:30:00Z'), employees: [emp(1, 'Mill', { total: 90 })] });
+    const first = mergeSnapshotRow(null, { date: '2026-12-04', ts: T('2026-12-04T01:30:00Z'), ...load(90) });
+    expect(first.settled).toEqual({ ts: T('2026-12-04T01:30:00Z'), employees: [emp(1, 'Mill', { total: 90 })] });
 
-    const later = mergeSnapshotRow(first, { date: '2026-12-04', ts: T('2026-12-04T01:30:00Z'), ...load(95) });
-    expect(later.ts).toBe(T('2026-12-04T01:30:00Z'));
+    const later = mergeSnapshotRow(first, { date: '2026-12-04', ts: T('2026-12-04T10:00:00Z'), ...load(95) });
+    expect(later.ts).toBe(T('2026-12-04T10:00:00Z'));
     expect(must(later.employees[0]).effectiveness?.total).toBe(95);
     expect(later.settled, '冻结快照不被改写').toEqual(first.settled);
 
-    // 升级当天：旧行没有 settled，以旧行（更早、更贴近结算）为准，而不是升级后的这次加载
-    const legacy = { date: '2026-12-04', ts: T('2026-12-03T19:00:00Z'), employees: [emp(1, 'Mill', { total: 91 })] };
+    // 升级当天：旧行没有 settled，以旧行（更早、更贴近日界）为准，而不是升级后的这次加载
+    const legacy = { date: '2026-12-04', ts: T('2026-12-04T00:30:00Z'), employees: [emp(1, 'Mill', { total: 91 })] };
     const upgraded = mergeSnapshotRow(legacy, { date: '2026-12-04', ts: T('2026-12-04T02:00:00Z'), ...load(96) });
-    expect(upgraded.settled.ts).toBe(T('2026-12-03T19:00:00Z'));
+    expect(upgraded.settled.ts).toBe(T('2026-12-04T00:30:00Z'));
     expect(must(upgraded.settled.employees[0]).effectiveness?.total).toBe(91);
   });
 });

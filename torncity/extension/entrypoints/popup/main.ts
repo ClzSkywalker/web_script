@@ -7,6 +7,7 @@ import { router } from './router';
 import { DB } from '../../lib/core/db';
 import { loadCatalog } from '../../lib/catalog';
 import { loadLogCatalog } from '../../lib/economy';
+import { loadDisplayTimezone } from '../../lib/app/displayTimezone';
 import './style/index.css';
 import { logger } from '../../lib/core/log';
 
@@ -27,10 +28,16 @@ try {
 void (async () => {
   // 与旧 app.js 一致：先开 IndexedDB（getSetting 等操作依赖），失败不阻塞渲染
   try { await DB.init(); } catch (e) { log.error('DB 初始化失败', e); }
-  // 固定信息表（物品/股票/商店名字与图片）：本地 JSON，一次读取常驻内存；失败只退化为 #id
-  await loadCatalog();
-  // 日志索引表（官方 229 类别 / 1174 类型，审核 R3 从首屏 JS 移到 JSON）：同样一次读取常驻内存；
-  // 失败只让「官方索引兜底」降级，条目进未识别池
+  // 展示时区在首帧前注入：晚一步会让整页先按北京渲染再跳成用户时区。
+  // 只读展示配置，不动任何归属日计算（Torn 日 UTC 00:00 切，见 lib/utils/date.ts）。
+  await loadDisplayTimezone();
+  // 固定信息表（物品/股票/商店名字与图片，520KB JSON）：**不阻塞首帧**。
+  // 查询函数内部读 catalogVersion，装载完成后依赖名称的 computed / 渲染自动重算；
+  // 未就绪期间名称退化为 #id，这是设计好的降级（见 lib/catalog/store.ts 的 catalogVersion 注释）。
+  void loadCatalog();
+  // 日志索引（官方 229 类别 / 1174 类型）不同：它决定日志的**解析结果**而不只是显示，
+  // 后置会让首屏已解析的条目进未识别池且不会自动修正，所以必须就绪后再 mount。
+  // 只有 40KB，成本可忽略（审核 R3 已把它从首屏 JS 移到 JSON）。
   await loadLogCatalog();
   createApp(App).use(createPinia()).use(router).mount('#app');
 })();

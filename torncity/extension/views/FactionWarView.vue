@@ -70,11 +70,11 @@
 
         <div class="page-footer">
           <div class="dim" style="font-size:11px;margin-top:6px">
-            {{ st.filtered.length }} 人（不分页，表内滚动）
+            {{ st.filtered.length }} 人<span class="fw-legend-help">（不分页，表内滚动）
             · 状态数据{{ st.autoRefresh ? '每 3 秒自动刷新' : '仅手动刷新' }}（页面可见时；倒计时逐秒跳动；多标签页只由一页轮询）
             · BS 单位随量级走（m/b）· FF = ffscouter 估算（按你的 BS 由其服务端计算，官方上限 3；≥3 = 尊重收益上限）
             · 私聊 = 打开 Torn 原生 DM 窗口（需 torn.com 标签页在线，单次手动点击）
-            · 表头点击排序（升→降→默认），? 悬停看释义
+            · 表头点击排序（升→降→默认），? 悬停看释义</span>
           </div>
         </div>
       </template>
@@ -108,6 +108,7 @@
 // 帮派战目标看板视图：帮派加载（缓存优先）→ 过滤/排序表 → 私聊/攻击操作。
 // 分层纪律：数据与动作全部在 lib/stores/factionWar.ts，本组件只渲染与转发。
 import { computed, onMounted, ref } from 'vue';
+import { fmtClockAuto } from '../lib/utils/format';
 import { useFactionWarStore } from '../lib/stores/factionWar';
 import TargetsTable from './faction-war/TargetsTable.vue';
 import TargetsFilterBar from './faction-war/TargetsFilterBar.vue';
@@ -120,7 +121,7 @@ const confirmClear = ref(false);
 onMounted(() => { void st.loadLast(); });
 
 function fmtTime(ms: number): string {
-  return new Date(ms).toLocaleString('zh-CN');
+  return fmtClockAuto(ms);
 }
 
 /** 名册新鲜度（跟随 store 的 1s tick 走，读数不再冻结在渲染那一刻） */

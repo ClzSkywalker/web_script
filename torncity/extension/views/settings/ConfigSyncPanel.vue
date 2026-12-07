@@ -14,7 +14,7 @@
         <input v-model="cs.exportDomains" type="checkbox" :value="id"> {{ configDomainLabel(id) }}
       </label>
       <label class="cfg-check">
-        <input v-model="cs.includeCredentials" type="checkbox"> 含 API key / FF key / 飞花 token
+        <input v-model="cs.includeCredentials" type="checkbox"> 含 API key / FF key / 飞花 token / WebDAV 配置
       </label>
     </div>
     <div class="form-row" style="gap:8px;flex-wrap:wrap">
@@ -50,7 +50,7 @@
         <div class="panel-title">导入预览</div>
         <div v-for="(notice, i) in cs.preview.notices" :key="i" class="banner warn">{{ notice }}</div>
         <div class="dim" style="font-size:12px">
-          来自{{ cs.preview.exportedBy === 'extension' ? '电脑扩展' : '手机 PWA' }}（v{{ cs.preview.appVersion || 'dev' }}）· 导出于 {{ new Date(cs.preview.createdAt).toLocaleString() }}
+          来自{{ cs.preview.exportedBy === 'extension' ? '电脑扩展' : '手机 PWA' }}（v{{ cs.preview.appVersion || 'dev' }}）· 导出于 {{ fmtDateTimeAuto(cs.preview.createdAt) }}
         </div>
         <div style="margin:8px 0;font-size:13px">
           将写入 {{ cs.preview.total.applied }} 项
@@ -100,6 +100,9 @@
         <div v-if="cs.applyResult.credentials.length" class="dim" style="font-size:12px;margin-top:4px">
           凭据已生效：{{ cs.applyResult.credentials.map((name) => CONFIG_CRED_LABELS[name]).join('、') }}
         </div>
+        <div v-if="cs.applyResult.webdav" class="dim" style="font-size:12px;margin-top:4px">
+          WebDAV 云备份配置已写入：浏览器授权不随配置走，首次使用前请到「WebDAV 云备份」点一次「保存并测试」。
+        </div>
         <div v-if="cs.applyResult.failed.length" class="banner error" style="margin-top:8px">
           <div v-for="f in cs.applyResult.failed" :key="f.domain">{{ configDomainLabel(f.domain) }}：{{ f.error }}</div>
         </div>
@@ -121,6 +124,7 @@ import { useConfigSyncStore } from '../../lib/stores/configSync';
 import {
   CONFIG_CRED_LABELS, CONFIG_DOMAIN_IDS, configDomainLabel, describeCredentials,
 } from '../../lib/core/configSync/model';
+import { fmtDateTimeAuto } from '../../lib/utils/format';
 
 const cs = useConfigSyncStore();
 const fileInput = ref<HTMLInputElement | null>(null);

@@ -41,7 +41,8 @@ export function normalizeEmployee(raw: TornJson): Employee | null {
   };
 }
 
-/** 公司星级结算点：每周日 18:10 UTC（18:00 结算 + 10 分钟缓冲）。相邻两次结算之间，名录都算新鲜 */
+/** 公司星级结算点：每周日 18:10 UTC（官方数据在 18:00 TCT 附近更新 + 10 分钟缓冲）。
+ *  这是「等数据出来再跑」的调度时刻，与内部算日（Torn 日 UTC 00:00）无关，见 docs/common/时间口径与日归属规范.md §3.1 */
 export function lastRatingSettlement(now = Date.now()): number {
   const day = 86_400_000;
   const today = new Date(now);

@@ -13,6 +13,9 @@ import { checkLogAccess } from '../economy/collect';
 import { DM_BRIDGE_KEY, isDmBridgeEnabled } from '../torn-site/chatClient';
 import { Oracle, ensureOraclePermission, friendlyOracle, type OracleError } from '../travel';
 import { mirrorCredentials } from '../app/credentialsBackup';
+import {
+  DEFAULT_DISPLAY_TZ, DISPLAY_TZ_KEY, isValidTimeZone, resetDisplayTimezone, setDisplayTimezone,
+} from '../utils/timezone';
 
 /** key 权限级别（官方 key/info 的 access_level）：1 Public Only / 2 Minimal / 3 Limited / 4 Full */
 export const ACCESS_LEVEL = { FULL: 4 } as const;
@@ -30,6 +33,8 @@ export const useSettingsStore = defineStore('settings', () => {
   const keyInput = ref('');
   const xanRed = ref<number>(CONFIG.XAN_RED_DEFAULT);
   const xanYellow = ref<number>(CONFIG.XAN_YELLOW_DEFAULT);
+  /** 界面时间展示时区（IANA 名）。只影响展示，不影响归属日 / 日窗口 */
+  const displayTz = ref<string>(DEFAULT_DISPLAY_TZ);
   // —— FF Scouter Key（帮派战目标看板 · 阅兵数据源） ——
   const ffKeyInput = ref('');
   const ffHasCustomKey = ref(false);        // 已保存过独立 FF key（否则运行时回退主 key）
@@ -54,6 +59,9 @@ export const useSettingsStore = defineStore('settings', () => {
     app.setKeyBadge(!!key);
     xanRed.value = (await getSetting<number>('xanRed')) ?? CONFIG.XAN_RED_DEFAULT;
     xanYellow.value = (await getSetting<number>('xanYellow')) ?? CONFIG.XAN_YELLOW_DEFAULT;
+    const savedTz = await getSetting<string>(DISPLAY_TZ_KEY);
+    displayTz.value = isValidTimeZone(savedTz) ? savedTz : DEFAULT_DISPLAY_TZ;
+    setDisplayTimezone(displayTz.value);
     dmBridge.value = await isDmBridgeEnabled();
     await initOracle();
     const ffKey = await storageGetFFKey();
@@ -125,6 +133,20 @@ export const useSettingsStore = defineStore('settings', () => {
     toast('阈值已保存', 'success');
   }
 
+  /** 展示时区：保存 IANA 时区名；非法名拒绝入库。只改展示，不改归属日 */
+  async function saveDisplayTz(zone: unknown): Promise<boolean> {
+    const typed = typeof zone === 'string' ? zone.trim() : '';
+    if (!isValidTimeZone(typed)) {
+      toast('时区无效：请填 IANA 名称，如 Asia/Shanghai、America/New_York、UTC', 'warning', 5000);
+      return false;
+    }
+    await setSetting(DISPLAY_TZ_KEY, typed);
+    displayTz.value = typed;
+    setDisplayTimezone(typed);
+    toast('展示时区已保存（只影响时间显示，不影响日志按 Torn 日归属）', 'success');
+    return true;
+  }
+
   /** FF Scouter key：保存并校验（空输入 = 清除独立 key，回退主 key） */
   async function validateFFKey(): Promise<boolean> {
     const typed = ffKeyInput.value.trim();
@@ -183,8 +205,9 @@ export const useSettingsStore = defineStore('settings', () => {
     }
   }
 
-  /** 飞花 token：进设置页先看有没有、有就静默验一次（拿名字与 premium 档位） */
+  /** 飞花 token：进设置页先看有没有、有就回显明文（用户 2026-12-06 定：填了就展示，不隐藏）并静默验一次（拿名字与 premium 档位） */
   async function initOracle(): Promise<void> {
+    oracleTokenInput.value = (await Oracle.getToken()) || '';
     oracleHasToken.value = await Oracle.haveToken();
     if (!oracleHasToken.value) { oracleInfo.value = null; return; }
     try {
@@ -220,7 +243,6 @@ export const useSettingsStore = defineStore('settings', () => {
       oracleInfo.value = {
         torn_name: me.torn_name || null, premium: me.premium === true, discord_linked: me.discord_linked === true,
       };
-      oracleTokenInput.value = '';
       await mirrorCredentials();
       toast('飞花已连接：' + (me.torn_name || '账号已校验'), 'success');
       return true;
@@ -250,6 +272,8 @@ export const useSettingsStore = defineStore('settings', () => {
     const { DB } = await import('../core/db');
     const app = useAppStore();
     await DB.clearAll();
+    resetDisplayTimezone();
+    displayTz.value = DEFAULT_DISPLAY_TZ;
     await API.setKey(null);
     await storageSetFFKey(null);
     await Oracle.setToken(null);
@@ -269,11 +293,11 @@ export const useSettingsStore = defineStore('settings', () => {
   }
 
   return {
-    keyInfo, validating, keyInput, xanRed, xanYellow,
+    keyInfo, validating, keyInput, xanRed, xanYellow, displayTz,
     ffKeyInput, ffHasCustomKey, ffInfo, ffValidating,
     logAccess, logChecking, dmBridge,
     oracleTokenInput, oracleHasToken, oracleInfo, oracleValidating,
-    init, validateKey, saveXan, validateFFKey, setDmBridge, checkEconomyLog, wipe,
+    init, validateKey, saveXan, saveDisplayTz, validateFFKey, setDmBridge, checkEconomyLog, wipe,
     initOracle, saveOracleToken, clearOracleToken,
   };
 });

@@ -1,4 +1,4 @@
-/* 公司仪表盘（#/dashboard）—— 现代强调色风 v1.1
+/* 公司仪表盘（#/company-dashboard）—— 现代强调色风 v1.1
    设计语言：卡片左缘强调光带 + 图标色点 + 大数值（tabular-nums）+ 副信息行；
    进度条圆角渐变；hover 微浮起；hero 周收益条带 7 天迷你趋势线。
    KPI/概览/预警全部自持样式（不复用 .card），KPI 数值色仅星级特例。 */
@@ -21,7 +21,10 @@
   padding: 9px 12px 8px 15px;
   transition: transform .15s ease, border-color .15s ease;
 }
-.dk:hover { transform: translateY(-1px); border-color: #3a424c; }
+/* hover 微浮起只在有 hover 的设备生效（触屏上是粘滞态，规范 §3.3-2） */
+@media (hover: hover) {
+  .dk:hover { transform: translateY(-1px); border-color: #3a424c; }
+}
 .dk::before {                      /* 左缘强调光带 */
   content: ''; position: absolute; left: 0; top: 9px; bottom: 9px;
   width: 3px; border-radius: 0 2px 2px 0; background: var(--dk-accent); opacity: .9;
@@ -51,7 +54,7 @@
   padding: 11px 14px 12px;
   transition: border-color .15s ease;
 }
-.dash-card:hover { border-color: #343b45; }
+@media (hover: hover) { .dash-card:hover { border-color: #343b45; } }
 .dash-card .hd { display: flex; align-items: center; gap: 7px; margin-bottom: 10px;
   font-weight: 700; color: #fff; font-size: 13px; }
 .dash-card .hd .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
@@ -86,7 +89,7 @@
 .dash-row { display: flex; align-items: center; gap: 8px; background: #151920;
   border: 1px solid #232830; border-radius: 8px; padding: 5px 10px; font-size: 12px; margin-bottom: 5px;
   transition: border-color .15s ease; }
-.dash-row:hover { border-color: #323a44; }
+@media (hover: hover) { .dash-row:hover { border-color: #323a44; } }
 .dash-row .nm { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dash-row .num { white-space: nowrap; font-weight: 700; font-variant-numeric: tabular-nums; }
 .dash-empty { flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -121,3 +124,67 @@
   .dash-kpis { grid-template-columns: repeat(2, 1fr); }
   .dk .v { font-size: 18px; }
 }
+
+/* ══ 总仪表盘（#/overview，2026-12-06）══
+   复用 .dk / .dash-card / .dash-bar / .dash-kpis / .dash-two 全部既有语言，
+   只补总仪表盘专属：状态栏网格、状态徽标、复合卡微列（§7.3 复合卡节奏）、构成条。 */
+.ov-status { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+/* 预填态（首屏快照，docs/总仪表盘/首屏快照-技术方案.md §4.4）：数据是上次的，真实值还没到。
+   降饱和是为了「不说谎」——用户能看出这排不是最新的，真实值到达后 200ms 恢复，
+   变化会被归因到「同步完成」而不是「页面抽风」。
+   强度取 0.85：实机核对过 0.72 太暗（整排像被禁用，边框背景一起发灰），0.85 只轻微压一档，
+   配合顶栏「同步中…」已经足够表达。 */
+.ov-status.ov-stale { opacity: .85; transition: opacity .2s ease-out; }
+.ov-badge-row { margin: 4px 0 2px; min-height: 22px; }
+.badge.b-green  { background: #16241c; color: var(--c-green); border: 1px solid #274434; }
+.badge.b-red    { background: #2a1a1d; color: #f87171; border: 1px solid #4a2727; }
+.badge.b-yellow { background: #2a2417; color: var(--c-yellow); border: 1px solid #4a3c1f; }
+.badge.b-blue   { background: #17262c; color: var(--c-blue); border: 1px solid #27414a; }
+.ov-bar { margin-top: 7px; }
+.dash-bar.b-purple > i { background: linear-gradient(90deg, #7c3aed, #c084fc); }
+.ov-cd-bar { margin-top: 7px; }
+
+/* 复合卡（refill / gym）：微列数字用准主值字号（§7.3 复合卡节奏——不缩小数字迁就布局） */
+.gym-mini { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin: 7px 0 3px; align-items: end; }
+.gym-mini.ov-mini2 { grid-template-columns: repeat(2, 1fr); }
+.gym-mini span { display: block; font-size: 10px; color: var(--c-dim); text-align: center; line-height: 1.5; }
+.gym-mini b { display: block; font-size: 18px; font-weight: 800; color: #fff; text-align: center;
+  line-height: 1.25; font-variant-numeric: tabular-nums; }
+.v-dim { color: var(--c-dim); }
+
+/* 收入卡构成条 + 图例（分类色沿经济页 8 色序列 tokens） */
+.ov-comp { height: 10px; border-radius: 999px; overflow: hidden; display: flex; background: #10141a; margin-top: 10px; }
+.ov-comp i { display: block; height: 100%; }
+.ov-comp-rest { background: #10141a; }
+.ov-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; }
+.ov-legend span { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--c-dim); }
+.ov-legend b { color: #fff; font-weight: 600; font-variant-numeric: tabular-nums; }
+.ov-legend .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+.ov-income .big { font-size: 24px; font-weight: 800; line-height: 1.2; color: #fff; font-variant-numeric: tabular-nums; }
+.ov-income .big.up { color: var(--c-green); }
+.ov-income .big.down { color: #f87171; }
+.ov-income .kv-rows { margin-top: 8px; }
+.ov-income .kv-row { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; padding: 3px 0; }
+.ov-income .kv-row .l { color: var(--c-dim); }
+.ov-income .kv-row .r { color: #fff; font-weight: 700; font-variant-numeric: tabular-nums; }
+.ov-income .kv-sub { font-size: 11px; color: var(--c-dim); padding: 0 0 4px; font-variant-numeric: tabular-nums; }
+.ov-income .foot { margin-top: auto; padding-top: 8px; font-size: 11px; color: var(--c-dim); }
+/* 公司收入卡（2026-12-07 改版）：利润做主值块，营收/周滚动并列做次级块；
+   旧版「大数字 + 四行 kv」里利润出现两次、官方日报结算与营收常常同值，读起来重复又拥挤。 */
+.ov-company .co-hero {
+  background: linear-gradient(135deg, rgba(56, 189, 248, .10), rgba(56, 189, 248, .02) 60%, transparent);
+  border: 1px solid #27414a; border-radius: 8px; padding: 7px 11px 9px;
+}
+.ov-company .co-hero .lab { display: block; font-size: 11px; color: var(--c-dim); margin-bottom: 1px; }
+.ov-company .co-hero .big { font-size: 26px; color: var(--c-blue); }
+.ov-company .co-hero .big.down { color: #f87171; }
+.ov-company .co-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+.ov-company .co-stat { background: #151920; border: 1px solid #242a32; border-radius: 8px; padding: 6px 10px; min-width: 0; }
+.ov-company .co-stat .l { display: block; font-size: 11px; color: var(--c-dim); }
+.ov-company .co-stat .v { display: block; font-size: 16px; font-weight: 700; color: #fff;
+  font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ov-income .foot .lk,
+.dk .sub .lk { color: var(--c-blue); cursor: pointer; }
+.ov-income .foot .lk:hover, .dk .sub .lk:hover { text-decoration: underline; }
+
+.ov-live-empty { text-align: center; padding: 18px 12px; }

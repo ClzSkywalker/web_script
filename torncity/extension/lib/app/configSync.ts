@@ -9,6 +9,7 @@ import { API } from '../core/api';
 import { storageGetKey } from '../core/keyStorage';
 import { storageGetFFKey, storageSetFFKey } from '../faction-war';
 import { Oracle } from '../travel';
+import { getWebdavConfig, saveWebdavConfig } from '../core/backup/webdavConfig';
 import type { BackupRow } from '../core/backup/registry';
 import {
   CONFIG_CRED_NAMES, CONFIG_DOMAIN_IDS, CONFIG_PASTE_LIMIT_BYTES, buildConfigPackage, decodeConfig, encodeConfig,
@@ -39,6 +40,8 @@ export interface ConfigApplyResult {
   failed: { domain: string; error: string }[];
   /** 已写回凭据存储的凭据 */
   credentials: ConfigCredentialName[];
+  /** 已写回 WebDAV 云备份配置（换设备后首次使用要点一次「保存并测试」重新授权） */
+  webdav: boolean;
   /** 有任何写入 → 需要整页重载（各 store 与模块级缓存不会自己刷新，需求 §5.5） */
   reloadNeeded: boolean;
 }
@@ -58,6 +61,9 @@ export interface ConfigSyncPorts {
   readCredentials(): Promise<Record<ConfigCredentialName, string>>;
   mirrorCredentials(): Promise<void>;
   writeCredentials(writes: Readonly<Partial<Record<ConfigCredentialName, string>>>): Promise<void>;
+  /** 本机 WebDAV 云备份配置（null = 未配置）；存在 chrome.storage.local，不在 IndexedDB 的任何域里 */
+  readWebdav(): Promise<BackupRow | null>;
+  writeWebdav(row: BackupRow): Promise<void>;
   copyText(text: string): Promise<boolean>;
   saveFile(json: string): Promise<void>;
 }
@@ -80,6 +86,19 @@ export function defaultConfigSyncPorts(): ConfigSyncPorts {
       if (writes.ff !== undefined) await storageSetFFKey(writes.ff);
       if (writes.oracle !== undefined) await Oracle.setToken(writes.oracle);
     },
+    async readWebdav() {
+      const cfg = await getWebdavConfig();
+      return cfg ? { ...cfg } : null;
+    },
+    async writeWebdav(row) {
+      await saveWebdavConfig({
+        url: String(row.url ?? ''),
+        username: String(row.username ?? ''),
+        password: String(row.password ?? ''),
+        dir: String(row.dir ?? '') || 'TornWorkbench',
+        enabled: row.enabled === true,
+      });
+    },
     copyText,
     saveFile: (json) => saveConfigFile(json),
   };
@@ -87,7 +106,7 @@ export function defaultConfigSyncPorts(): ConfigSyncPorts {
 
 export function createConfigSync(ports: ConfigSyncPorts = defaultConfigSyncPorts()) {
   /**
-   * 导出：重镜像凭据 → 读 4 个域 → 打包。一次产出两种形态，粘贴通道与文件通道用的是同一份数据（需求 §4.3）。
+   * 导出：重镜像凭据 → 读 4 个域 + WebDAV 配置 → 打包。一次产出两种形态，粘贴通道与文件通道用的是同一份数据（需求 §4.3）。
    * domains 缺省全选（需求 §5.2）。
    */
   async function exportConfig(options: { domains?: readonly ConfigDomainId[]; includeCredentials?: boolean; now?: number } = {}): Promise<ConfigExportResult> {
@@ -95,6 +114,10 @@ export function createConfigSync(ports: ConfigSyncPorts = defaultConfigSyncPorts
     await ports.mirrorCredentials();
     const host = ports.host();
     const all = await ports.readRows();
+    if (picked.has('webdav')) {
+      const wd = await ports.readWebdav();
+      if (wd) all.webdav = [wd];
+    }
     const rows: Partial<Record<ConfigDomainId, BackupRow[]>> = {};
     for (const id of picked) {
       const source = all[id];
@@ -125,10 +148,16 @@ export function createConfigSync(ports: ConfigSyncPorts = defaultConfigSyncPorts
     const failed: ConfigApplyResult['failed'] = [];
     let written = 0;
     let settingsFailed = false;
+    let webdavWritten = false;
     for (const domain of plan.domains) {
       if (domain.status !== 'ok' || !domain.toWrite.length) continue;
       try {
-        await ports.writeRows(domain.domain, domain.toWrite);
+        if (domain.domain === 'webdav') {
+          await ports.writeWebdav(domain.toWrite[0]);
+          webdavWritten = true;
+        } else {
+          await ports.writeRows(domain.domain, domain.toWrite);
+        }
         written += domain.toWrite.length;
       } catch (e) {
         failed.push({ domain: domain.domain, error: (e as Error)?.message || String(e) });
@@ -149,15 +178,16 @@ export function createConfigSync(ports: ConfigSyncPorts = defaultConfigSyncPorts
       }
     }
     // 动过凭据存储就要重载（哪怕失败了）：三把凭据里可能已经写进去一部分，模块级缓存不会自己刷新
-    return { written, failed, credentials: credentialsFailed ? [] : credentials, reloadNeeded: written > 0 || credentials.length > 0 };
+    return { written, failed, credentials: credentialsFailed ? [] : credentials, webdav: webdavWritten, reloadNeeded: written > 0 || credentials.length > 0 };
   }
 
   async function plan(pkg: ConfigPackage, options: ConfigImportOptions): Promise<ConfigImportPlan> {
-    const [localRows, localCredentials] = await Promise.all([ports.readRows(), ports.readCredentials()]);
+    const [localRows, localCredentials, localWebdav] = await Promise.all([ports.readRows(), ports.readCredentials(), ports.readWebdav()]);
     return planConfigImport({
       pkg,
       localRows,
       localCredentials,
+      localWebdav,
       strategy: options.strategy,
       selectedDomains: options.selectedDomains,
       localAppVersion: ports.host().appVersion,

@@ -58,6 +58,8 @@ describe('合规：请求面收口', () => {
       join(ROOT, 'lib/catalog/loader.ts'),        // 扩展包内静态 JSON（本地资源，不是网络面）
       join(ROOT, 'lib/industry/catalog.ts'),      // 同上
       join(ROOT, 'lib/economy/logCatalogLoader.ts'), // 日志索引表（扩展包内静态 JSON）
+      join(ROOT, 'lib/awards/catalog.ts'),           // 奖项目录快照（扩展包内静态 JSON，D7）
+      join(ROOT, 'lib/awards/dict.ts'),              // 荣誉奖项翻译词典（扩展包内静态 JSON，D4）
     ]);
     const offenders: string[] = [];
     for (const file of [

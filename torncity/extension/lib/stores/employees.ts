@@ -3,6 +3,7 @@
 //       computePlan 改为 computed 缓存（旧版每次渲染算两遍）；scrollTop 保持由视图层处理。
 import { computed, reactive, ref } from 'vue';
 import { defineStore } from 'pinia';
+import { fmtTimeSecMs } from '../utils/format';
 import { CONFIG } from '../core/config';
 import { DB, getSetting, setSetting } from '../core/db';
 import { ApiError } from '../core/api';
@@ -18,7 +19,7 @@ import { surveySeating as runSeatingSurvey, type SeatingSurvey } from '../app/pe
 
 const log = logger('employees');
 
-/** snapshots 表行：v0.15.10 起带 settled（结算后首次加载的冻结快照）；升级前写入的旧行没有，读取处按可选处理 */
+/** snapshots 表行：v0.15.10 起带 settled（跨天后首次加载的冻结快照）；升级前写入的旧行没有，读取处按可选处理 */
 type SnapshotRow = Partial<SnapshotRecord> & { date: string };
 
 export { PAGE_SIZE, DELTA_KEYS, RED_FLAG_TIP, COLS, COL_TIPS };
@@ -62,8 +63,8 @@ export const useEmployeesStore = defineStore('employees', () => {
   const xanYellow = ref<number>(CONFIG.XAN_YELLOW_DEFAULT);
   const diff = ref<YesterdayDiff | null>(null);
   const diffOpen = ref(false);
-  const diffOn = ref(false);           // 表格「对比结算前 ±」开关（§8.8）
-  const yEmp = ref<Map<number, RawEmployee> | null>(null);   // 员工ID → 结算前快照的原始行（± 差值列数据源）
+  const diffOn = ref(false);           // 表格「对比跨天前 ±」开关（§8.8）
+  const yEmp = ref<Map<number, RawEmployee> | null>(null);   // 员工ID → 跨天前快照的原始行（± 差值列数据源）
   const page = ref(1);                 // 表格分页（>25 行启用，§8.3）
   const updatedTs = ref(0);
   const filters = reactive({ q: '', pos: 'all', red: false });
@@ -163,7 +164,7 @@ export const useEmployeesStore = defineStore('employees', () => {
       log.info(`岗位定义 OK，总耗时 ${Math.round(performance.now() - t0)}ms`);
       await saveSnapshot(d);
       error.value = null;
-      void prepareAuxData();   // 异步：阈值 + 结算前后对比 + Xan 后台补拉（不阻塞主渲染）
+      void prepareAuxData();   // 异步：阈值 + 跨天前后对比 + Xan 后台补拉（不阻塞主渲染）
       if (!benchStarTouched) benchStar.value = myRating.value ?? 'all';   // 星级档默认 = 我司星级（§13.3）
       void prepareBenchStars();
       void surveyBench({ cacheOnly: true });   // 进页只读 7 天缓存、零请求；没有缓存就等用户点「调研」
@@ -173,7 +174,7 @@ export const useEmployeesStore = defineStore('employees', () => {
       const app = useAppStore();
       const cap = d.profile?.employees?.capacity;
       app.companyLine = `${d.profile?.name ?? ''} ${d.profile?.rating ?? '?'}★ · ${d.employees.length}${cap ? '/' + cap : ''} 人`;
-      app.updatedAt = `更新于 ${new Date().toLocaleTimeString('zh-CN')}`;
+      app.updatedAt = `更新于 ${fmtTimeSecMs(Date.now())}`;
     } catch (e) {
       error.value = e as Error;
       log.error('加载失败:', (e as ApiError).kind || '', (e as Error).message, e);
@@ -184,7 +185,7 @@ export const useEmployeesStore = defineStore('employees', () => {
 
   function refresh() { return load({ force: true }); }
 
-  /** 异步辅助数据：阈值 → 结算前后对比 → Xan 后台补拉（均不阻塞主渲染） */
+  /** 异步辅助数据：阈值 → 跨天前后对比 → Xan 后台补拉（均不阻塞主渲染） */
   async function prepareAuxData() {
     const d = data.value;
     if (!d) return;
@@ -194,8 +195,8 @@ export const useEmployeesStore = defineStore('employees', () => {
     } catch (e) { log.warn('Xan 阈值读取失败，沿用默认值', e); }
     try {
       const snaps = await DB.getAll<SnapshotRow>('snapshots');
-      // 当前数据按「抓取时刻」归属公司日（与 saveSnapshot 同一条线）：页面常驻时 24h 内存缓存可能跨过结算，
-      // 按 now 归属会把结算前的旧数据当成结算后，对比卡的「结算后」就名不副实。
+      // 当前数据按「抓取时刻」归属 Torn 日（与 saveSnapshot 同一条线）：页面常驻时 24h 内存缓存可能跨过日界，
+      // 按 now 归属会把跨天前的旧数据当成跨天后，对比卡的「跨天后」就名不副实。
       const liveTs = d.fetchedAt || Date.now();
       const curKey = todayKey(new Date(liveTs));
       const pair = settlePair(snaps, curKey, d.employees, liveTs);
@@ -208,9 +209,9 @@ export const useEmployeesStore = defineStore('employees', () => {
         : null;
       yEmp.value = yRows ? new Map(yRows.map((y) => [Number(y.id), y])) : null;
       log.info(pair.diff
-        ? `结算前后对比：结算前 ${pair.before?.date ?? '—'} → 结算后（公司日 ${curKey}），跨 ${pair.settleCount} 次结算`
-        : '结算前后对比：没有更早的快照（首次积累）');
-    } catch (e) { log.warn('结算前后对比读取失败', e); }
+        ? `跨天前后对比：跨天前 ${pair.before?.date ?? '—'} → 跨天后（Torn 日 ${curKey}），跨 ${pair.settleCount} 次日界`
+        : '跨天前后对比：没有更早的快照（首次积累）');
+    } catch (e) { log.warn('跨天前后对比读取失败', e); }
   }
 
   /**

@@ -7,10 +7,10 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { getDomain, type BackupRow } from '../lib/core/backup/registry';
 import {
-  CONFIG_CONTAINER_VER, CONFIG_CRED_KEYS, CONFIG_DOMAIN_IDS, CONFIG_GZIP_MAX_BYTES, CONFIG_JSON_MAX_BYTES, CONFIG_PREFIX, CONFIG_SUPPORTED_VERS, SETTINGS_KEYS,
+  CONFIG_CONTAINER_VER, CONFIG_CRED_KEYS, CONFIG_DOMAIN_IDS, CONFIG_GZIP_MAX_BYTES, CONFIG_JSON_MAX_BYTES, CONFIG_PREFIX, CONFIG_SUPPORTED_VERS, CONFIG_WEBDAV_FIELDS, CONFIG_WEBDAV_VER, SETTINGS_KEYS,
   WATCH_TARGET_CONFIG_FIELDS, WATCH_TARGET_TRANSIENT_RESET, ConfigTextError, buildConfigPackage, classifySettingKey,
   cleanConfigRows, configWriteCount, decodeConfig, decodeConfigBytes, describeCredentials, encodeConfig, isSettingsKeySynced,
-  isVersionNewer, planConfigImport, validateConfigPackage,
+  isVersionNewer, planConfigImport, validateConfigPackage, webdavRowOf,
   type ConfigImportPlan, type ConfigPackage, type PlanConfigImportInput,
 } from '../lib/core/configSync/model';
 import { must } from './must';
@@ -18,6 +18,7 @@ import { must } from './must';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const NOW = Date.UTC(2026, 11, 5, 12, 0, 0);
 const setting = (key: string, value: unknown): BackupRow => ({ key, value });
+const webdavRow = { url: 'https://dav.example.com/dav/', username: 'user', password: 'PASS-PC', dir: 'TornWorkbench', enabled: true };
 
 const pcRows = {
   settings: [
@@ -34,6 +35,7 @@ const pcRows = {
     xid: 1, name: '玩家一', level: 99, note: '', enabled: true, intervalOverride: null, rules: { bounty: true }, notify: 'inherit', addedAt: 1,
     snapshot: { online: true }, lastPollAt: 5, lastSlowAt: 6, failCount: 2, lastError: 'x',
   }],
+  webdav: [webdavRow],
 };
 const pcPackage = buildConfigPackage({ appVersion: '0.16.1', exportedBy: 'extension', rows: pcRows, now: NOW });
 const NO_CREDS = { torn: '', ff: '', oracle: '' };
@@ -54,7 +56,7 @@ function expectConfigError(fn: () => unknown, code: string, partOfMessage: strin
 }
 
 describe('配置包格式（需求 §4.1）', () => {
-  it('自描述文件头 + 一包多域；域顺序固定为 3 个配置域（economy-manual 已并入 economy-config），domainVer 取自备份注册表', () => {
+  it('自描述文件头 + 一包多域；域顺序固定为 4 个配置域（economy-manual 已并入 economy-config），registry 域 domainVer 取自备份注册表、webdav 独立记版', () => {
     expect(pcPackage.format).toBe('torn-workbench-config');
     expect(pcPackage.containerVer).toBe(CONFIG_CONTAINER_VER);
     expect(CONFIG_SUPPORTED_VERS).toEqual([CONFIG_CONTAINER_VER]);
@@ -63,7 +65,7 @@ describe('配置包格式（需求 §4.1）', () => {
     expect(pcPackage.exportedBy).toBe('extension');
     expect(pcPackage.domains.map((d) => d.domain)).toEqual([...CONFIG_DOMAIN_IDS]);
     for (const d of pcPackage.domains) {
-      expect(d.domainVer).toBe(must(getDomain(d.domain)).version);
+      expect(d.domainVer).toBe(d.domain === 'webdav' ? CONFIG_WEBDAV_VER : must(getDomain(d.domain)).version);
       expect(d.shard).toEqual({ type: 'all', count: d.rows.length });
     }
   });
@@ -74,8 +76,11 @@ describe('配置包格式（需求 §4.1）', () => {
     expect(partial.exportedBy).toBe('pwa');
   });
 
-  it('3 个配置域都必须已在备份注册表登记（本模块不新增域定义）', () => {
-    for (const id of CONFIG_DOMAIN_IDS) expect(getDomain(id), `备份注册表缺少 ${id}`).toBeDefined();
+  it('registry 型配置域必须已在备份注册表登记；webdav 是唯一例外（存在 chrome.storage.local，不在注册表）', () => {
+    for (const id of CONFIG_DOMAIN_IDS) {
+      if (id === 'webdav') { expect(getDomain(id)).toBeUndefined(); continue; }
+      expect(getDomain(id), `备份注册表缺少 ${id}`).toBeDefined();
+    }
   });
 });
 
@@ -190,20 +195,24 @@ describe('版本比较（需求 §5.1）', () => {
 });
 
 describe('导入计划 · 补缺（需求 §5.3）', () => {
-  it('空设备：全部写入；凭据按「新增」处理并带出要写回的值；包里的空凭据跳过', () => {
+  it('空设备：全部写入；凭据按「新增」处理并带出要写回的值；包里的空凭据跳过；WebDAV 配置同批写入', () => {
     const plan = planOf(pcPackage);
     expect(plan.strategy).toBe('fill');
-    expect(plan.total).toEqual({ applied: 10, overwritten: 0, skipped: 1, unknown: 0, notSelected: 0 });
-    expect(configWriteCount(plan)).toBe(10);
+    expect(plan.total).toEqual({ applied: 11, overwritten: 0, skipped: 1, unknown: 0, notSelected: 0 });
+    expect(configWriteCount(plan)).toBe(11);
     expect(plan.credentials).toEqual({ torn: 'new', ff: 'none', oracle: 'new' });
     expect(plan.credentialWrites).toEqual({ torn: 'KEY-PC', oracle: 'orc_TOKEN_0123456789abcdefghijklmn' });
     expect(describeCredentials(plan.credentials)).toBe('Torn API key（新增）、飞花 token（新增）（FF Scouter key 无）');
+    const webdav = must(plan.domains.find((d) => d.domain === 'webdav'));
+    expect(webdav.status).toBe('ok');
+    expect(webdav.applied).toBe(1);
+    expect(webdav.toWrite).toEqual([webdavRow]);
     expect(plan.notices).toEqual([]);
     expect(plan.fromNewerApp).toBe(false);
     expect(plan.stale).toBe(false);
   });
 
-  it('本机已有的键一律不动（哪怕值不同）；相同的值计为跳过，不重复写；补缺模式不出差异表', () => {
+  it('本机已有的键一律不动（哪怕值不同）；相同的值计为跳过，不重复写', () => {
     const plan = planOf(pcPackage, { localRows: { settings: [setting('xanRed', 99), setting('xanYellow', 10)] } });
     const settings = must(plan.domains.find((d) => d.domain === 'settings'));
     expect(settings.applied).toBe(5);          // training:params、tornKey、oracleToken、staffing、planMode
@@ -212,17 +221,20 @@ describe('导入计划 · 补缺（需求 §5.3）', () => {
     expect(settings.changes).toEqual([]);
   });
 
-  it('空凭据不清空本机已有值（§2.2）：包里 ffKey 为空、本机有独立 FF key → 跳过', () => {
-    const plan = planOf(pcPackage, { localCredentials: { torn: 'KEY-MINE', ff: 'FF-MINE', oracle: '' } });
-    expect(plan.credentials).toEqual({ torn: 'none', ff: 'none', oracle: 'new' });
+  it('空凭据不清空本机已有值（§2.2）：包里 ffKey 为空、本机有独立 FF key → 跳过；与本机相同的凭据记为「same」', () => {
+    const plan = planOf(pcPackage, { localCredentials: { torn: 'KEY-PC', ff: 'FF-MINE', oracle: '' } });
+    expect(plan.credentials).toEqual({ torn: 'same', ff: 'none', oracle: 'new' });
     expect(plan.credentialWrites).toEqual({ oracle: 'orc_TOKEN_0123456789abcdefghijklmn' });
   });
 
-  it('本机已有不同的 key：补缺模式不覆盖，并在预览里提醒', () => {
+  it('本机已有不同的 key：凭据随包走（用户 2026-12-06 定），补缺也换成本包的，不提醒、不算跳过', () => {
     const plan = planOf(pcPackage, { localCredentials: { torn: 'KEY-MINE', ff: '', oracle: '' } });
-    expect(plan.credentials.torn).toBe('none');
-    expect(plan.credentialWrites).toEqual({ oracle: 'orc_TOKEN_0123456789abcdefghijklmn' });
-    expect(plan.notices).toEqual(['本机已有不同的 Torn API key，未覆盖（要换成本包的，请用覆盖模式）']);
+    expect(plan.credentials.torn).toBe('change');
+    expect(plan.credentials.oracle).toBe('new');
+    expect(plan.credentialWrites).toEqual({ torn: 'KEY-PC', oracle: 'orc_TOKEN_0123456789abcdefghijklmn' });
+    const settings = must(plan.domains.find((d) => d.domain === 'settings'));
+    expect(settings.overwritten).toBe(1);      // cred.tornKey 被换成本包的
+    expect(plan.notices).toEqual([]);
   });
 
   it('镜像写出的空串行不等于「本机已有」：以凭据存储的现值为准，本机没有就补', () => {
@@ -257,15 +269,15 @@ describe('导入计划 · 覆盖（需求 §5.2 / §5.3）', () => {
   const overwrite = (overrides: Partial<PlanConfigImportInput> = {}) =>
     planOf(pcPackage, { strategy: 'overwrite', localRows: phoneRows, localCredentials: phoneCreds, ...overrides });
 
-  it('默认只覆盖 settings：其余域整域不碰（计为未勾选）', () => {
+  it('默认只覆盖 settings：其余域（含 WebDAV）整域不碰（计为未勾选）', () => {
     const plan = overwrite();
     const settings = must(plan.domains.find((d) => d.domain === 'settings'));
     expect(settings.status).toBe('ok');
     expect(settings.overwritten).toBe(2);      // xanRed 99→20、cred.tornKey 换成 PC 的
     expect(settings.applied).toBe(4);          // training:params、oracleToken、staffing、planMode
     expect(settings.skipped).toBe(2);          // xanYellow 相同、ffKey 空
-    expect(plan.total).toEqual({ applied: 4, overwritten: 2, skipped: 2, unknown: 0, notSelected: 3 });   // econ-config 2 + watch 1
-    for (const id of ['economy-config', 'watch-targets']) {
+    expect(plan.total).toEqual({ applied: 4, overwritten: 2, skipped: 2, unknown: 0, notSelected: 4 });   // econ-config 2 + watch 1 + webdav 1
+    for (const id of ['economy-config', 'watch-targets', 'webdav']) {
       expect(must(plan.domains.find((d) => d.domain === id)).status).toBe('not-selected');
     }
     expect(plan.credentials).toEqual({ torn: 'change', ff: 'none', oracle: 'new' });
@@ -285,8 +297,8 @@ describe('导入计划 · 覆盖（需求 §5.2 / §5.3）', () => {
     expect(settings.toWrite.map((r) => r.key)).not.toContain('phoneOnly');
   });
 
-  it('勾选全部域：监视目标按 xid 覆盖并复位瞬态字段、列出变更字段；本机独有的目标保留', () => {
-    const plan = overwrite({ selectedDomains: [...CONFIG_DOMAIN_IDS] });
+  it('勾选全部域：监视目标按 xid 覆盖并复位瞬态字段、列出变更字段；本机独有的目标保留；WebDAV 配置按凭据口径覆盖（差异只标字段不显值）', () => {
+    const plan = overwrite({ selectedDomains: [...CONFIG_DOMAIN_IDS], localWebdav: { url: 'https://dav.old.example/dav/', username: 'old', password: 'OLD', dir: 'TornWorkbench', enabled: false } });
     const watch = must(plan.domains.find((d) => d.domain === 'watch-targets'));
     expect(watch.overwritten).toBe(1);
     expect(must(watch.toWrite[0]).snapshot).toBeNull();
@@ -299,6 +311,11 @@ describe('导入计划 · 覆盖（需求 §5.2 / §5.3）', () => {
     expect(econ.changes[0]).toMatchObject({ kind: 'change', key: 'main', fields: ['salary'] });
     expect(econ.changes[0]?.before).toBe('{"id":"main","salary":1}');
     expect(econ.changes[0]?.after).toBe('{"id":"main","salary":1000}');
+    const webdav = must(plan.domains.find((d) => d.domain === 'webdav'));
+    expect(webdav.overwritten).toBe(1);
+    expect(webdav.changes[0]).toMatchObject({ kind: 'change', key: 'webdav', secret: true });
+    expect(JSON.stringify(webdav.changes)).not.toContain('PASS-PC');   // WebDAV 密码不进预览数据
+    expect(webdav.changes[0]?.fields).toEqual(['url', 'username', 'password', 'enabled']);
   });
 
   it('覆盖模式下与包相同的值不重复写', () => {
@@ -318,7 +335,7 @@ describe('版本校验与提醒（需求 §5.1 / §5.4）', () => {
     const plan = planOf(pkg);
     expect(must(plan.domains.find((d) => d.domain === 'future-domain')).status).toBe('unknown');
     expect(plan.total.unknown).toBe(2);
-    expect(plan.total.applied).toBe(10);
+    expect(plan.total.applied).toBe(11);
   });
 
   it('域版本比本机新：整域跳过', () => {
@@ -326,7 +343,7 @@ describe('版本校验与提醒（需求 §5.1 / §5.4）', () => {
     const plan = planOf(newer);
     expect(must(plan.domains.find((d) => d.domain === 'watch-targets')).status).toBe('newer');
     expect(plan.total.unknown).toBe(1);
-    expect(plan.total.applied).toBe(9);
+    expect(plan.total.applied).toBe(10);
   });
 
   it('包来自更新的应用版本：标记 + 提醒（界面据此要求二次确认）；同版或更旧不提醒', () => {
@@ -359,7 +376,7 @@ describe('导入加固（代码审核 2026-12-05）', () => {
       expect(extra.toWrite, strategy).toEqual([]);
       expect(plan.total.unknown, strategy).toBe(2);
     }
-    expect(planOf(pkg).total.applied).toBe(10);                      // 3 个配置域照常进计划
+    expect(planOf(pkg).total.applied).toBe(11);                      // 4 个配置域照常进计划
   });
 
   it('老包兼容：economy-manual 域块别名成 economy-config 导入（2026-12-06 合并，老包不丢手动科目）', () => {
@@ -392,9 +409,50 @@ describe('导入加固（代码审核 2026-12-05）', () => {
 });
 
 describe('凭据文案（需求 §5.4）', () => {
-  it('新增 / 将变更 / 无', () => {
-    expect(describeCredentials({ torn: 'none', ff: 'none', oracle: 'none' })).toBe('不含凭据');
+  it('新增 / 将变更 / 与本机一致 / 包里没有，四种动作各有一句；不再出现会被读成「凭据不会导入」的「不含凭据」', () => {
+    expect(describeCredentials({ torn: 'none', ff: 'none', oracle: 'none' })).toBe('包里不含凭据');
+    expect(describeCredentials({ torn: 'same', ff: 'same', oracle: 'same' })).toBe('凭据与本机一致，无需写入');
     expect(describeCredentials({ torn: 'change', ff: 'new', oracle: 'none' })).toBe('Torn API key（将变更）、FF Scouter key（新增）（飞花 token 无）');
+    expect(describeCredentials({ torn: 'change', ff: 'same', oracle: 'new' })).toBe('Torn API key（将变更）、FF Scouter key（与本机一致）、飞花 token（新增）');
+  });
+});
+
+describe('WebDAV 云备份配置（需求 §2.4；用户 2026-12-06 定：入包）', () => {
+  it('导出整理：只留配置字段、url 为空的行丢弃；本机没配置 WebDAV 时不出域块；不带凭据时整域不进包', () => {
+    expect(cleanConfigRows('webdav', [webdavRow, { url: '' }, { foo: 1 }])).toEqual([webdavRow]);
+    expect(webdavRowOf({ ...webdavRow, junk: 'x' })).toEqual(webdavRow);
+    expect(webdavRowOf({ url: '  ' })).toBeNull();
+    const noWebdav = buildConfigPackage({ appVersion: '1', exportedBy: 'extension', rows: { settings: pcRows.settings }, now: NOW });
+    expect(noWebdav.domains.some((d) => d.domain === 'webdav')).toBe(false);
+    const stripped = buildConfigPackage({ appVersion: '1', exportedBy: 'extension', rows: pcRows, includeCredentials: false, now: NOW });
+    expect(stripped.domains.some((d) => d.domain === 'webdav')).toBe(false);
+    expect(Object.keys(must(block(pcPackage, 'webdav').rows[0])).sort()).toEqual([...CONFIG_WEBDAV_FIELDS].sort());
+  });
+
+  it('导入：本机没有 → 新增；与本机一致 → 跳过；不同 → 两种模式都换成本包的（凭据随包走）', () => {
+    const fresh = planOf(pcPackage);
+    expect(must(fresh.domains.find((d) => d.domain === 'webdav')).applied).toBe(1);
+
+    const same = planOf(pcPackage, { localWebdav: webdavRow });
+    const webdavSame = must(same.domains.find((d) => d.domain === 'webdav'));
+    expect(webdavSame.applied + webdavSame.overwritten).toBe(0);
+    expect(webdavSame.skipped).toBe(1);
+
+    for (const strategy of ['fill', 'overwrite'] as const) {
+      const plan = planOf(pcPackage, { strategy, selectedDomains: CONFIG_DOMAIN_IDS, localWebdav: { ...webdavRow, url: 'https://other.example/dav/' } });
+      const webdav = must(plan.domains.find((d) => d.domain === 'webdav'));
+      expect(webdav.overwritten, strategy).toBe(1);
+      expect(webdav.toWrite[0]).toEqual(webdavRow);
+    }
+  });
+
+  it('包里没有可用的 WebDAV 配置（空块 / url 为空）：不算写入', () => {
+    const empty: ConfigPackage = { ...pcPackage, domains: pcPackage.domains.map((d) => (d.domain === 'webdav' ? { ...d, rows: [{ url: '' }] } : d)) };
+    const plan = planOf(empty);
+    const webdav = must(plan.domains.find((d) => d.domain === 'webdav'));
+    expect(webdav.status).toBe('ok');
+    expect(webdav.applied + webdav.overwritten).toBe(0);
+    expect(webdav.skipped).toBe(1);
   });
 });
 

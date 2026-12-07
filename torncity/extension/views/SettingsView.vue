@@ -33,12 +33,9 @@
     <div class="page-section card" id="oracle">
       <div class="panel-title">飞花 · Torn Oracle token（可选）</div>
       <div class="form-row">
-        <input v-model="st.oracleTokenInput" class="in" :type="showOracleToken ? 'text' : 'password'" autocomplete="off" spellcheck="false" style="flex:1"
+        <input v-model="st.oracleTokenInput" class="in" type="text" autocomplete="off" spellcheck="false" style="flex:1"
           placeholder="粘贴 orc_ 开头的 token；只存本机，只发送至 torn-oracle.duckdns.org"
           @keydown.enter="st.saveOracleToken()">
-        <button class="btn" :title="showOracleToken ? '隐藏 token' : '显示完整 token（核对用）'" @click="showOracleToken = !showOracleToken">
-          {{ showOracleToken ? '隐藏' : '显示' }}
-        </button>
         <button class="btn btn-pri" :disabled="st.oracleValidating" @click="st.saveOracleToken()">
           {{ st.oracleValidating ? '校验中…' : (st.oracleHasToken ? '更新并校验' : '保存并校验') }}
         </button>
@@ -139,6 +136,24 @@
     </div>
 
     <div class="page-section card">
+      <div class="panel-title">时间显示（时区）</div>
+      <div class="dim" style="font-size:12px;line-height:1.8">
+        默认 <b>Asia/Shanghai（北京时间，UTC+8）</b>。这里只改<b>界面上时间几点</b>；
+        日志归属哪一天仍按 <b>Torn 日</b>（UTC 00:00 归次日，北京时间 08:00）计算，改时区不会搬动任何一天的数据。
+        可下拉选常用时区，也可直接填任意 IANA 名称（如 <code>Europe/London</code>、<code>America/New_York</code>）；带夏令时的时区按时刻自动换算。
+      </div>
+      <div class="form-row" style="margin-top:8px;gap:8px;align-items:center">
+        <input v-model="tzInput" class="in" list="tz-presets" style="flex:1" spellcheck="false"
+          placeholder="Asia/Shanghai" @keydown.enter="onSaveTz">
+        <datalist id="tz-presets">
+          <option v-for="z in TZ_PRESETS" :key="z" :value="z"></option>
+        </datalist>
+        <button class="btn btn-pri" :disabled="tzInput.trim() === st.displayTz" @click="onSaveTz">保存时区</button>
+      </div>
+      <div class="dim" style="font-size:12px;margin-top:6px">当前生效：{{ st.displayTz }}</div>
+    </div>
+
+    <div class="page-section card">
       <div class="panel-title">Xan/日 阈值（员工列表着色用）</div>
       <div class="form-row">
         <label>红色（高风险）&gt;</label>
@@ -155,7 +170,8 @@
       <div class="panel-title">备份与恢复</div>
       <div class="dim" style="font-size:12px;margin-bottom:8px;line-height:1.8">
         备份去向由是否启用 WebDAV 决定：<b>已启用 → 只存网盘</b>（本地下载目录不再写入）；未启用 → 存浏览器下载目录 <b>TornWorkbench/auto/</b>。
-        备份文件为最新全量（同名原地覆盖，无需清理）；「完整备份」另存 manual/时间戳/ 归档轮次，自动保留最近 {{ bk.rounds }} 轮。恢复后需重新填写 API key（key 与凭据永不写入备份文件）。
+        备份文件为最新全量（同名原地覆盖，无需清理）；「完整备份」另存 manual/时间戳/ 归档轮次，自动保留最近 {{ bk.rounds }} 轮。
+        凭据（API key / FF Scouter key / 飞花 token）随备份走：恢复后自动补齐，无需重填；WebDAV 密码除外（它是够到备份的钥匙，不进备份文件）。
       </div>
       <div class="kv"><span class="k">备份去向</span><span>{{ bk.wdEnabled ? 'WebDAV 网盘（云备份模式）' : '浏览器下载目录 TornWorkbench/auto/' }}</span></div>
       <div class="kv"><span class="k">上次自动备份</span><span>{{ fmtTs(bk.lastAutoAt) }} <span v-if="bk.overdue" class="badge b-yellow">待备份</span></span></div>
@@ -317,7 +333,6 @@ import ConfigSyncPanel from './settings/ConfigSyncPanel.vue';
 const st = useSettingsStore();
 const router = useRouter();
 const route = useRoute();
-const showOracleToken = ref(false);
 const bk = useBackupStore();
 const ind = useIndustryStore();
 const showIndWipe = ref(false);
@@ -328,10 +343,20 @@ async function onWipeIndustry(): Promise<void> {
   toast('已清除行业数据');
 }
 const showWipe = ref(false);
-// 密钥/密码默认掩码：录屏、共享屏幕、远程协助时不该整串露在界面上
+// 密钥/密码默认掩码：录屏、共享屏幕、远程协助时不该整串露在界面上。
+// 例外：飞花 token 恒为明文（用户 2026-12-06 定：填了就应该展示，不需要隐藏）
 const showMainKey = ref(false);
 const showFfKey = ref(false);
 const showWdPass = ref(false);
+
+const TZ_PRESETS = [
+  'Asia/Shanghai', 'Asia/Tokyo', 'Asia/Seoul', 'Asia/Singapore', 'Asia/Dubai',
+  'Europe/London', 'Europe/Paris', 'America/New_York', 'America/Los_Angeles', 'UTC',
+];
+const tzInput = ref('Asia/Shanghai');
+async function onSaveTz(): Promise<void> {
+  if (await st.saveDisplayTz(tzInput.value)) tzInput.value = st.displayTz;
+}
 
 const folderInput = ref<HTMLInputElement | null>(null);
 const filesInput = ref<HTMLInputElement | null>(null);
@@ -346,6 +371,7 @@ onMounted(async () => {
     setTimeout(() => document.getElementById('oracle')?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 50);
   }
   await st.init();
+  tzInput.value = st.displayTz;
   await bk.refresh();
   await bk.loadWebdavForm();
 });

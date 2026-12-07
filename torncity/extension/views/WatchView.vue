@@ -305,6 +305,7 @@
 <script setup lang="ts">
 // 监视页：规则是「状态条件」，卡片只显示盯的维度；命中 = 当前值在勾选里（v0.7.27）
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { fmtTimeMs } from '../lib/utils/format';
 import { useWatchStore, type PreviewResult } from '../lib/stores/watch';
 import {
   DEFAULT_RULES, INTERVAL_OPTIONS, cloneRules, detailOfRules, eventSourceNote, eventText,
@@ -409,7 +410,7 @@ function remainSec(until?: number): number | null {
   return Math.max(0, Math.round(until - store.now / 1000));
 }
 function hhmm(ms: number): string {
-  return new Date(ms).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+  return fmtTimeMs(ms);
 }
 function textOf(e: WatchEvent): string {
   const name = store.targets.find((t) => t.xid === e.xid)?.name ?? `#${e.xid}`;

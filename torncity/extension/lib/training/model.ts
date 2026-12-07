@@ -6,7 +6,7 @@ import { gainPerTrain, trainsPerDay } from './formula';
 export const ONE_B = 1e9;
 
 export interface TrainingSnapshot {
-  date: string;                       // 本地日期键（todayKey 口径）
+  date: string;                       // 内部日期键（todayKey = Torn 日，UTC 00:00 切）
   ts: number;
   strength: number;
   defense: number;
@@ -19,6 +19,12 @@ export interface TrainingSnapshot {
   exttaken?: number;                  // 终身 Ecstasy 累计（同上；老快照无此字段）
   donator: number;                    // 0/1/2/3（basic）
   gymId: number | null;
+  // ── 总仪表盘交叉校验字段（D17 后计数以日志为准，这里只做交叉；老快照无 → undefined = 缺失） ──
+  // F2 实测（2026-12-06，v1 personalstats 214 键）：无 busts / offenses 键（bust / 犯罪次数交叉不可行，
+  // 以日志为准）；refills = energy refill 累计、nerverefills = nerve refill 累计、traveltimes = 飞行累计
+  refills?: number;                   // 终身 energy refill 累计（F2 实测 274）
+  nerverefills?: number;              // 终身 nerve refill 累计（F2 实测 1）
+  travels?: number;                   // 终身飞行累计（traveltimes，F2 实测 1075）
 }
 
 export const statValue = (snap: TrainingSnapshot | undefined | null, stat: StatKey): number =>
@@ -274,3 +280,50 @@ export function xanBudgetWarn(xantaken: number, xans: number, days: number): str
 
 /** 供 UI 的 A/B/C 常数只读引用（避免直接 import gyms 内部结构） */
 export const statConstantsOf = (stat: StatKey) => STAT_CONSTANTS[stat];
+
+// ── 总仪表盘：快照差值（docs/总仪表盘/需求文档.md §12.2，D5/D17） ──
+// 四维增量 = gym 属性增量主口径；personalstats 差值 = D17 日志计数的交叉校验（不为主口径）。
+
+/** personalstats 交叉差值：null = 任一侧快照缺该字段（老快照），不可交叉——绝不把缺失当 0 减 */
+export type PsCross = {
+  [K in 'xantaken' | 'exttaken' | 'refills' | 'nerverefills' | 'travels']: number | null;
+};
+
+export interface SnapshotDeltas {
+  /** 四维增量（gym 增量主口径）。负值 = 采集异常信号（属性只增不减），原样返回由视图显示「—」 */
+  stats: Record<StatKey, number>;
+  /** personalstats 累计差（交叉校验） */
+  ps: PsCross;
+  /** 两次采集间隔 ms；todayTs 供副标「截至今日 HH:MM 采集」 */
+  gapMs: number;
+  todayTs: number;
+}
+
+const psVal = (snap: TrainingSnapshot | null | undefined, key: keyof PsCross): number | null => {
+  const v = snap?.[key];
+  return v === undefined ? null : Math.max(0, Number(v) || 0);
+};
+const psMinus = (a: number | null, b: number | null): number | null => (a === null || b === null ? null : a - b);
+
+/**
+ * 相邻两日快照差值。yesterday 为 null（今日快照是该日首条）→ 整体 null（§6 降级：显示「—」，
+ * 不造 0）。gap 不做最小间隔过滤（dailyGainStats 的 MIN_GAP_DAYS 是日均速率口径，这里如实展示）。
+ */
+export function snapshotDeltas(today: TrainingSnapshot, yesterday: TrainingSnapshot | null | undefined): SnapshotDeltas | null {
+  if (!today || !yesterday) return null;
+  const num = (v: number) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+  const keys: (keyof PsCross)[] = ['xantaken', 'exttaken', 'refills', 'nerverefills', 'travels'];
+  const ps = {} as PsCross;
+  for (const k of keys) ps[k] = psMinus(psVal(today, k), psVal(yesterday, k));
+  return {
+    stats: {
+      strength: num(today.strength) - num(yesterday.strength),
+      defense: num(today.defense) - num(yesterday.defense),
+      speed: num(today.speed) - num(yesterday.speed),
+      dexterity: num(today.dexterity) - num(yesterday.dexterity),
+    },
+    ps,
+    gapMs: Math.max(0, num(today.ts) - num(yesterday.ts)),
+    todayTs: num(today.ts),
+  };
+}

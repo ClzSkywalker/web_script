@@ -81,7 +81,7 @@ import { useRouter } from 'vue-router';
 import CrossTable from './industry/CrossTable.vue';
 import { useIndustryStore } from '../lib/stores/industry';
 import { estimateRequests } from '../lib/industry';
-import { fmtMoney } from '../lib/utils/format';
+import { fmtMoney, fmtClockAuto } from '../lib/utils/format';
 
 const st = useIndustryStore();
 const router = useRouter();
@@ -98,9 +98,7 @@ const myName = computed(() => {
 const dataAsOf = computed(() => {
   const ts = [...st.metas.values()].map((m) => m.companiesTimestamp).filter((v) => v > 0);
   if (!ts.length) return '未同步';
-  const d = new Date(Math.max(...ts));
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  return fmtClockAuto(Math.max(...ts));   // 统一展示时区（此前手写 getHours = 浏览器本地时区）
 });
 
 const estimate = computed(() => {

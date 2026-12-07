@@ -1,5 +1,6 @@
 <template>
   <header class="topbar">
+    <button class="nav-toggle" title="打开导航" @click="navOpen = true">☰</button>
     <div class="brand"><img class="brand-ico" src="/icon/128.png" alt=""><b>Torn 工作台</b></div>
     <div class="top-mid">
       <span class="dim" :class="{ hidden: !app.companyLine }">{{ app.companyLine }}</span>
@@ -15,11 +16,12 @@
       <span v-if="app.rateWait" class="badge b-yellow" title="官方 API 返回限速（错误码 5），正在自动退避重试">
         限速 · {{ app.rateWait.sec }}s 后重试
       </span>
-      <span class="dim">{{ app.updatedAt }}</span>
+      <span v-if="overview.stale" class="dim" title="已先显示上次的数据，正在向官方接口同步最新值">同步中…</span>
+      <span v-else class="dim">{{ app.updatedAt }}</span>
     </div>
     <div class="top-right">
-      <button class="btn" title="强制刷新数据" :disabled="refreshing" @click="onRefresh">⟳ 刷新</button>
-      <button v-if="!IS_PWA" class="btn" title="在新标签页打开" @click="openFull">⛶ 全屏</button>
+      <button class="btn" title="强制刷新数据" :disabled="refreshing" @click="onRefresh">{{ refreshing ? '⟳ 同步中…' : '⟳ 刷新' }}</button>
+      <button v-if="!IS_PWA" class="btn tb-full" title="在新标签页打开" @click="openFull">⛶ 全屏</button>
       <button class="btn" title="设置" @click="router.push('/settings')">⚙</button>
     </div>
   </header>
@@ -27,16 +29,20 @@
   <PwaInstallBanner v-if="IS_PWA" />
 
   <div class="layout">
-    <nav class="sidebar">
+    <!-- 移动端抽屉导航（规范 §3.1）：同一个 .sidebar，≤719px 变 overlay 抽屉（layout.css），
+         点遮罩/选中页面后收起。桌面与 720–960 窄窗口仍是常驻图标列 -->
+    <div class="nav-scrim" :class="{ on: navOpen }" @click="navOpen = false"></div>
+    <nav class="sidebar" :class="{ open: navOpen }">
       <div v-for="g in NAV_GROUPS" :key="g.title" class="nav-grp">
         <div class="nav-grp-t">{{ g.title }}</div>
-        <RouterLink v-for="it in g.items" :key="it.to" :to="it.to" class="nav-item" active-class="active">
+        <RouterLink v-for="it in g.items" :key="it.to" :to="it.to" class="nav-item" active-class="active"
+          @click="navOpen = false">
           <NavIcon :name="it.icon" /><span class="nav-txt">{{ it.label }}</span>
           <span v-if="it.to === '/watch' && watchHits > 0" class="nav-badge" :title="`${watchHits} 个目标当前符合监视条件`">{{ watchHits }}</span>
         </RouterLink>
       </div>
       <div class="nav-bottom">
-        <RouterLink :to="NAV_SETTINGS.to" class="nav-item" active-class="active">
+        <RouterLink :to="NAV_SETTINGS.to" class="nav-item" active-class="active" @click="navOpen = false">
           <NavIcon :name="NAV_SETTINGS.icon" /><span class="nav-txt">{{ NAV_SETTINGS.label }}</span>
         </RouterLink>
       </div>
@@ -52,12 +58,13 @@
 // AppShell：顶栏 + 侧栏 + 路由出口。替代旧 index.html + app.js + ui/router.js。
 // 模式类与旧版一致：?mode=full → body.is-full；扩展弹窗环境 → html.is-popup（780×600 钳制）；本地预览两者皆非。
 // PWA 构建（wxt build --mode pwa，docs/common/PWA-技术文档.md）没有弹窗形态，恒为全屏。
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { browser } from '#imports';
 import { useAppStore } from '../../lib/stores/app';
 import { CONFIG } from '../../lib/core/config';
 import { useDashboardStore } from '../../lib/stores/dashboard';
+import { useOverviewStore } from '../../lib/stores/overview';
 import { useEmployeesStore } from '../../lib/stores/employees';
 import { useFinanceStore } from '../../lib/stores/finance';
 import { useFactionWarStore } from '../../lib/stores/factionWar';
@@ -67,9 +74,11 @@ import { useIndustryStore } from '../../lib/stores/industry';
 import { useBackupStore } from '../../lib/stores/backup';
 import { API } from '../../lib/core/api';
 import { adoptCredentials, mirrorCredentials } from '../../lib/app/credentialsBackup';
+import { poke as logHubPoke, refresh as logHubRefresh } from '../../lib/loghub';
 import { NAV_GROUPS, NAV_SETTINGS } from '../../lib/ui/nav';
 import { getSetting } from '../../lib/core/db';
 import { useWatchStore } from '../../lib/stores/watch';
+import { initTapTip } from '../../lib/ui/taptip';
 import ToastHost from '../../components/ToastHost.vue';
 import NavIcon from '../../components/NavIcon.vue';
 import PwaInstallBanner from '../../components/PwaInstallBanner.vue';
@@ -89,10 +98,14 @@ async function refreshWatchHits() {
 }
 const route = useRoute();
 const router = useRouter();
+/** 移动端抽屉导航开关（≤719px，layout.css「抽屉导航」块）：选页/点遮罩后收起 */
+const navOpen = ref(false);
+watch(() => route.fullPath, () => { navOpen.value = false; });
 /** 顶栏用量分母用自压上限（60），不是官方 100：其余额度留给同账号其它工具 */
 const rateCap = CONFIG.RATE_LIMIT_SHARED_CAP;
 const RATE_LIMIT_PER_MIN = CONFIG.RATE_LIMIT_PER_MIN;
 const dashboard = useDashboardStore();
+const overview = useOverviewStore();
 const employees = useEmployeesStore();
 const finance = useFinanceStore();
 const factionWar = useFactionWarStore();
@@ -103,7 +116,8 @@ const backup = useBackupStore();
 
 const refreshing = computed(() =>
   (route.name === 'employees' && employees.loading)
-  || (route.name === 'dashboard' && dashboard.loading)
+  || (route.name === 'overview' && (overview.loading || overview.refreshing))   // refresh 期置 refreshing，此前未消费 → 按钮无忙碌反馈（2026-12-07 修复）
+  || (route.name === 'companyDashboard' && dashboard.loading)
   || (route.name === 'targets' && factionWar.loading)
   || (route.name === 'training' && training.loading)
   || (route.name === 'economy' && economy.loading)
@@ -123,6 +137,9 @@ onMounted(async () => {
 
   app.hookRateLimit();                 // 全局限速横幅（各页共用，不再只挂员工页）
 
+  // TapTip（规范 §3.3-2）：data-tip 点击委托，触屏可看字段释义（表头 ? 等，桌面点击同样可用）
+  initTapTip();
+
   // 凭据随备份走：先从备份补本机缺的，再把当前值镜像回去（用户 2026-12-04 定）
   await adoptCredentials();
   void mirrorCredentials();
@@ -131,6 +148,10 @@ onMounted(async () => {
   const hasKey = !!(await API.getKey());
   app.setKeyBadge(hasKey);
   if (!hasKey) void router.replace('/settings');
+
+  // 日志公共模块：开页轻触发（docs/common/日志公共模块-技术方案.md §4）
+  // 任何页面 onMounted 补当日缺口，10 分钟节流 + 无缺口 0 请求（D2）；无 key 静默跳过
+  if (hasKey) void logHubPoke().catch(() => { /* poke 失败不打扰页面，lastError 已记录 */ });
 
   // 备份补漏（24h 节流，静默）+ 顶栏待备份提醒
   void backup.pageCatchup();
@@ -149,9 +170,12 @@ onBeforeUnmount(() => {
 });
 
 function onRefresh() {
+  // 日志公共模块：任何页面的 ⟳ 都顺带补当日缺口（§4 触发面；与路由分支的补采同区间 → 单飞合并，不重复发）
+  void logHubRefresh('manual').catch(() => { /* lastError 已记录 */ });
   // 旧版 Router.refresh()：仪表盘强刷公司数据；员工页重新拉数据；经营数据页重读本地+尝试补采；
   // 帮派战页强刷成员列表（保留已有 BS/FF）；设置页重绘（响应式下为 no-op）
-  if (route.name === 'dashboard') void dashboard.refresh();
+  if (route.name === 'overview') void overview.refresh();
+  else if (route.name === 'companyDashboard') void dashboard.refresh();
   else if (route.name === 'employees') void employees.refresh();
   else if (route.name === 'finance') void finance.refresh();
   else if (route.name === 'targets') void factionWar.refresh();

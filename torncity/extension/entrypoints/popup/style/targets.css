@@ -58,3 +58,92 @@ table.emp tbody tr.grp-row td {
 table.emp tbody tr.grp-row:hover td { background: #191d22; }
 .grp-cell b { color: #fff; margin-right: 8px; }
 .grp-cell .dim { margin-left: 8px; }
+
+/* ── 移动档目标卡（规范 §6「记录型 → 卡片列表」，2026-12-06；同日 v2 紧凑化）──────────
+   同一 DOM 的 Grid 变形（同员工表 .tbl-stack，TargetsTable 传 stack + 列标 m）。
+   v2（用户反馈一屏只看得到 2 张）：2 列 → 3 列网格 minmax(0,1fr) auto auto，6 行压成 4 行——
+   R1 名字(c1) | 在线徽标(c2) | Lv(c3)；R2 状态(c1-2，含住院倒计时) | 最后行动(c3 右对齐暗字)；
+   R3 BS(c1-2) | FF(c3)；R4 私聊/打整行 36px 按钮（卡内动作钮按「表格行 ≥36px」档，
+   非 .btn 工具条的 40px 档）。出院列紧凑档隐藏——住院剩余已在状态格里，点卡片展开补
+   「出院 | 最后行动」一行（Grid 自动落位：显式 grid-column + order 次序，展开行恰好补在
+   R3 前；规范「隐藏信息必须有找回入口」由点卡展开承担，桌面端 tr.expanded 无样式无副作用）。
+   权重纪律：per-key 规则带 m-stay/m-popin 前缀压过 employees.css 基础块；tr[title] 只命中
+   成员行（分组标题行没有 title 属性），且 (0,2,4) > 基础块 (0,2,3)，不依赖文件导入顺序。
+   私聊委托（TargetsTable onBodyClick）与点卡展开（toggleExpand，guard 掉链接）对卡片形态同样生效 */
+@media (max-width: 719px) {
+  .tbl-stack > table.emp tbody tr { cursor: default; }
+  .tbl-stack > table.emp tbody tr[title] { cursor: pointer; grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 4px 10px; padding: 9px 4px; }
+  /* 分组标题行跨整行（colspan 在 grid 里无效）；标题与人数徽标不收缩（防止逐字竖排） */
+  .tbl-stack > table.emp tbody tr.grp-row td { grid-column: 1 / -1; cursor: default; }
+  .tbl-stack > table.emp tbody tr.grp-row td b,
+  .tbl-stack > table.emp tbody tr.grp-row td .badge { flex-shrink: 0; white-space: nowrap; }
+  /* R1：名字 | 在线 | Lv */
+  .tbl-stack > table.emp td.m-stay[data-td-key="name"] { grid-column: 1; order: 0; font-size: 13px; }
+  .tbl-stack > table.emp td.m-stay[data-td-key="name"] a.user-link { font-weight: 700; }
+  .tbl-stack > table.emp td.m-stay[data-td-key="online"] { grid-column: 2; order: 1; justify-self: end; }
+  .tbl-stack > table.emp td.m-popin[data-td-key="level"] { grid-column: 3; order: 2; justify-self: end; }
+  /* R2：状态（位置徽标+状态文本+住院倒计时） | 最后行动（右对齐，次要信息降级为暗字） */
+  .tbl-stack > table.emp td.m-popin[data-td-key="state"] { grid-column: 1 / 3; order: 3; flex-wrap: wrap; }
+  .tbl-stack > table.emp td.m-popin[data-td-key="lastActionTs"] { grid-column: 3; order: 5; justify-self: end;
+    font-size: 11px; color: var(--c-dim); }
+  /* 出院：紧凑档隐藏；展开后与最后行动同一行（c1-2 + c3） */
+  .tbl-stack > table.emp td.m-popin[data-td-key="hospitalUntil"] { display: none; order: 4; }
+  .tbl-stack > table.emp tbody tr.expanded td.m-popin[data-td-key="hospitalUntil"] { display: flex; grid-column: 1 / 3; }
+  /* R3：BS | FF */
+  .tbl-stack > table.emp td.m-popin[data-td-key="bs"] { grid-column: 1 / 3; order: 6; flex-wrap: wrap; }
+  .tbl-stack > table.emp td.m-popin[data-td-key="ff"] { grid-column: 3; order: 7; justify-self: end; }
+  /* R4：操作行 + 展开提示 ▾（点卡片任意非链接处切换，展开时旋转） */
+  .tbl-stack > table.emp td.m-stay[data-td-key="act"] { grid-column: 1 / -1; order: 8; gap: 8px; }
+  .tbl-stack > table.emp td[data-td-key="act"] a {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-height: 36px; padding: 6px 12px; border: 1px solid #3d444d; border-radius: 5px;
+    font-size: 13px; text-decoration: none; }
+  .tbl-stack > table.emp td[data-td-key="act"] a.tgt-chat { flex: 1; background: var(--c-accent); border-color: #f06a80; color: #fff; }
+  .tbl-stack > table.emp td[data-td-key="act"] a.tgt-chat:hover { text-decoration: none; }
+  .tbl-stack > table.emp td[data-td-key="act"] a.user-link { flex: 1; background: #2a2f36; color: var(--c-text); }
+  .tbl-stack > table.emp td[data-td-key="act"]::after { content: "▾"; color: var(--c-dim); font-size: 12px;
+    align-self: center; flex-shrink: 0; transition: transform .2s; }
+  .tbl-stack > table.emp tbody tr.expanded td[data-td-key="act"]::after { transform: rotate(180deg); }
+  /* 地区分布条移进筛选抽屉（G5+）：手机上不再占近一屏高度；桌面分布条原样 */
+  .region-strip { display: none; }
+  /* 表格图例的长帮助文字（.fw-legend-help，FactionWarView）：语义已进抽屉 ? 释义与表头 tip，
+     手机上省下 ~90px 列表高度；「N 人」计数保留。注：.page-footer 是共享布局原语
+     （员工页分页也在里面），不能整块隐藏，只藏帮派战自己的帮助 span */
+  .fw-legend-help { display: none; }
+  /* 抽屉「地区」区的胶囊沿用触控加大档 */
+  .rchip { padding: 7px 12px; }
+}
+
+/* ── G5 移动档筛选抽屉（≤719，2026-12-06）──────────
+   双 DOM + CSS 断点切换（无 JS 测量）：.fw-desk 桌面工具条 ≤719 隐藏，.fw-mob 筛选行/ chips / 抽屉
+   ≥720 隐藏。抽屉 = AppModal（≤719 已是底部 sheet，ui.css §3.3-3），控件直接绑 store 无草稿态。
+   抽屉里的复选框/标签加大到触屏可点；区间输入 flex 均分不再固定 56px */
+.fw-mob { display: none; }
+@media (max-width: 719px) {
+  .fw-desk { display: none; }
+  .fw-mob { display: block; }
+  .fw-mob-row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+  .fw-mob-row .fw-mob-search { flex: 1 1 auto; min-width: 0; }
+  .fw-count { display: inline-block; background: var(--c-accent); color: #fff; border-radius: 8px;
+    font-size: 11px; padding: 0 6px; line-height: 16px; margin-left: 5px; vertical-align: 1px; }
+  .fw-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  .fw-chip { display: inline-flex; align-items: center; gap: 6px; background: #23262d; border: 1px solid #3a3f49;
+    border-radius: 999px; padding: 6px 12px; font-size: 12px; color: var(--c-text); }
+  .fw-chip-x { color: var(--c-dim); cursor: pointer; padding: 0 2px; font-size: 14px; line-height: 1; }
+  .fw-sheet-h { display: flex; align-items: center; justify-content: space-between;
+    font-weight: 700; color: #fff; font-size: 14px; margin-bottom: 12px; }
+  .fw-sheet-x { background: none; border: 0; color: var(--c-dim); font-size: 20px; cursor: pointer;
+    padding: 2px 8px; line-height: 1; }
+  .fw-sheet-b { margin-bottom: 4px; }
+  .fw-sec { margin-bottom: 14px; }
+  .fw-sec-t { font-size: 11px; color: var(--c-dim); margin-bottom: 8px; letter-spacing: .04em;
+    display: flex; align-items: center; gap: 6px; }
+  .fw-sec-c { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+  .fw-sec-c .tgt-f { font-size: 13px; padding: 7px 2px; }
+  .fw-sec-c .tgt-f input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--c-accent); }
+  .fw-num-row { display: flex; align-items: center; gap: 8px; }
+  .fw-num-row .in { flex: 1 1 0; min-width: 0; }
+  .fw-sheet-f { display: flex; gap: 8px; margin-top: 16px; }
+  .fw-sheet-f .btn { flex: 1; }
+}

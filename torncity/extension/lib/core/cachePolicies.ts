@@ -57,4 +57,16 @@ export const CACHE_POLICIES = {
   /** 训练规划 · perks 增益文案（24h 内存；帮派/教育/公司特技变化很慢）
    *  ⚠ 当前健身房 id 不进缓存：换馆当天就要跟着变（见 fetchGymPerkInfo，2026-12-03 修） */
   'training:perks': { ttl: DAY } satisfies CachePolicy<unknown>,
+
+  /** 总仪表盘 · 实时状态条（bars,cooldowns,status,travel 合并 selection；60s 内存——60s 内重开页面 0 请求）
+   *  纯内存不持久化：CD/状态条要的是「打开那一刻」的实时值，旧值没有上屏价值 */
+  'overview:live': { ttl: 60_000 } satisfies CachePolicy<unknown>,
+
+  /** 荣誉奖项 · 已解锁清单（id+timestamp，一次 getOrLoad 拉荣誉+奖章两请求；30min 持久化，
+   *  保持「新解锁」检测灵敏度。口径见 docs/荣誉奖项/需求文档.md §3.2） */
+  'awards:roster': { ttl: 30 * MIN, persist: true, maxStale: 7 * DAY } satisfies CachePolicy<unknown>,
+
+  /** 荣誉奖项 · 逐类别进度合并结果（key = 'honor' | 'medal' 两行；24h 持久化，
+   *  手动「刷新进度」走 force 绕过；逐类别失败的类别名单随 value 一并存放，重试只补失败档） */
+  'awards:progress': { ttl: DAY, persist: true, maxStale: 7 * DAY } satisfies CachePolicy<unknown>,
 } as const;

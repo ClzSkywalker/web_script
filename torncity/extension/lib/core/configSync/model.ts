@@ -19,18 +19,27 @@ export const CONFIG_STALE_MS = 24 * 3600 * 1000;
 
 /** 参与同步的配置域（需求 §2.1）；域 id 与备份注册表一致，本模块不新增域定义。
  *  economy-manual 已并入 economy-config（2026-12-06，DB v12），老包里的 economy-manual 块在
- *  validateConfigPackage 里别名成 economy-config 导入。 */
-export const CONFIG_DOMAIN_IDS = ['settings', 'economy-config', 'watch-targets'] as const;
+ *  validateConfigPackage 里别名成 economy-config 导入。
+ *  'webdav' 是唯一的例外：WebDAV 云备份配置存在 chrome.storage.local（不在备份注册表里），
+ *  用户 2026-12-06 定：导出并复制要含 WebDAV 配置——设置页里的配置一个不留。 */
+export const CONFIG_DOMAIN_IDS = ['settings', 'economy-config', 'watch-targets', 'webdav'] as const;
 export type ConfigDomainId = (typeof CONFIG_DOMAIN_IDS)[number];
+/** webdav 域块的版本（独立于备份注册表） */
+export const CONFIG_WEBDAV_VER = 1;
+/** webdav 域块的行字段：与 lib/core/backup/webdav.ts 的 WebdavConfig 一致 */
+export const CONFIG_WEBDAV_FIELDS = ['url', 'username', 'password', 'dir', 'enabled'] as const;
 
 export type ConfigExportedBy = 'extension' | 'pwa';
 export type ImportStrategy = 'fill' | 'overwrite';
 /** 覆盖模式默认只动 settings 域：覆盖会把整域回滚到对端状态，范围必须由用户圈定（需求 §5.2） */
 export const DEFAULT_OVERWRITE_DOMAINS: readonly string[] = ['settings'];
 
-/** 域的显示名（界面勾选与预览用）；与备份注册表同一份文案。'credentials' 不是域——是导入结果里「凭据写回失败」那一行 */
+/** 域的显示名（界面勾选与预览用）；与备份注册表同一份文案。'credentials' 不是域——是导入结果里「凭据写回失败」那一行；
+ *  'webdav' 不在备份注册表里，标签单独给。 */
 export function configDomainLabel(domainId: string): string {
-  return domainId === 'credentials' ? '凭据' : getDomain(domainId)?.label ?? domainId;
+  if (domainId === 'credentials') return '凭据';
+  if (domainId === 'webdav') return 'WebDAV 云备份';
+  return getDomain(domainId)?.label ?? domainId;
 }
 
 // ── settings 键分类（需求 §2.1） ──
@@ -56,11 +65,16 @@ const SETTINGS_KEY_FAMILIES: readonly SettingsKeyFamily[] = [
 export const SETTINGS_KEYS: Readonly<Record<string, SettingsSyncClass>> = {
   xanRed: 'sync',
   xanYellow: 'sync',
+  displayTimezone: 'sync',              // 展示时区（IANA 名）：用户偏好，跨设备同步；只影响展示，不改归属日
+
   'watch.settings': 'sync',
   'watch.stats': 'local',                    // 侧栏徽标用的命中计数，每拍由本机重算
   'training:params': 'sync',
   'training:focus': 'local',                 // 训练页当前聚焦的属性：界面记忆（需求 v0.4 补记）
   'training:lastGymId': 'local',
+  'overview:cdMaxSeen': 'local',             // 总仪表盘 CD 进度条的本地观测最大剩余（D15）：每台设备各观测各的
+  'loghub:pokeAt': 'local',                  // 日志公共模块 poke 节流戳（D2）：本机导航节奏，不跨设备搬
+  'loghub:pokePages': 'local',               // poke 日累计页数软预算计数：本机配额口径
   'factionWar.autoRefresh': 'sync',
   'factionWar.lastFactionId': 'local',
   'tornSite.dmBridge': 'local',              // 依赖扩展内容脚本，PWA 没有这个能力
@@ -91,8 +105,26 @@ export const CONFIG_CRED_LABELS: Readonly<Record<ConfigCredentialName, string>> 
   torn: 'Torn API key', ff: 'FF Scouter key', oracle: '飞花 token',
 };
 
+/** 凭据导入动作（需求 §2.2，2026-12-06 修订）：same = 包与本机一致，无需写入 */
+export type ConfigCredentialAction = 'none' | 'new' | 'change' | 'same';
+
 function credentialNameOf(settingKey: string): ConfigCredentialName | null {
   return CONFIG_CRED_NAMES.find((name) => CONFIG_CRED_KEYS[name] === settingKey) ?? null;
+}
+
+// ── WebDAV 云备份配置（需求 §2.4；用户 2026-12-06 定：入包） ──
+
+/** 把一行整理成 WebDAV 配置的固定字段形态（未知字段剔除，便于与 WebdavConfig 互转与比较） */
+export function webdavRowOf(row: BackupRow): BackupRow | null {
+  if (!isRecord(row)) return null;
+  const out: BackupRow = {};
+  for (const field of CONFIG_WEBDAV_FIELDS) {
+    if (row[field] !== undefined) out[field] = row[field];
+  }
+  const url = typeof out.url === 'string' ? out.url.trim() : '';
+  if (!url) return null;                                // url 为空 = 未配置，不进包
+  out.url = url;
+  return out;
 }
 
 // ── 监视目标行（需求 §4.1） ──
@@ -135,11 +167,21 @@ export interface CleanConfigOptions {
   forImport?: boolean;
 }
 
-/** 把一个域的原始行整理成配置包 / 落库前的形态：settings 剔不同步键，watch_target 只留配置字段 */
+/** 把一个域的原始行整理成配置包 / 落库前的形态：settings 剔不同步键，watch_target 只留配置字段，
+ *  webdav 只留配置字段且整行丢弃 url 为空的行（未配置） */
 export function cleanConfigRows(domainId: string, rows: readonly BackupRow[], options: CleanConfigOptions = {}): BackupRow[] {
+  const includeCredentials = options.includeCredentials ?? true;
+  if (domainId === 'webdav') {
+    if (!includeCredentials) return [];                 // WebDAV 配置含密码：按凭据口径处理（D10 通道 C 不带）
+    const out: BackupRow[] = [];
+    for (const row of rows) {
+      const picked = webdavRowOf(row);
+      if (picked) out.push(picked);
+    }
+    return out;
+  }
   const meta = getDomain(domainId);
   if (!meta) return [];
-  const includeCredentials = options.includeCredentials ?? true;
   const out: BackupRow[] = [];
   for (const row of rows) {
     if (!isRecord(row) || !hasKey(row, meta.keyPath)) continue;           // 无主键行防御性丢弃（与备份导入同口径）
@@ -189,11 +231,20 @@ export interface BuildConfigInput {
 
 export function buildConfigPackage(input: BuildConfigInput): ConfigPackage {
   const domains: ConfigDomainBlock[] = [];
+  const includeCredentials = input.includeCredentials ?? true;
   for (const domainId of CONFIG_DOMAIN_IDS) {
-    const meta = getDomain(domainId);
     const source = input.rows[domainId];
-    if (!meta || !source) continue;
-    const rows = cleanConfigRows(domainId, source, { includeCredentials: input.includeCredentials ?? true });
+    if (!source) continue;
+    if (domainId === 'webdav') {
+      if (!includeCredentials) continue;                // WebDAV 配置按凭据口径（§2.4）
+      const rows = cleanConfigRows(domainId, source, { includeCredentials });
+      if (!rows.length) continue;                       // 本机没配置 WebDAV：不出空块
+      domains.push({ domain: domainId, domainVer: CONFIG_WEBDAV_VER, shard: { type: 'all', count: rows.length }, rows });
+      continue;
+    }
+    const meta = getDomain(domainId);
+    if (!meta) continue;
+    const rows = cleanConfigRows(domainId, source, { includeCredentials });
     domains.push({ domain: domainId, domainVer: meta.version, shard: { type: 'all', count: rows.length }, rows });
   }
   return {
@@ -359,7 +410,7 @@ export function isVersionNewer(a: string, b: string): boolean {
 
 export type ConfigDomainPlanStatus = 'ok' | 'unknown' | 'newer' | 'not-selected';
 
-/** 覆盖模式的逐键差异；凭据只标「将变更」，不显示值 */
+/** 覆盖模式的逐键差异；凭据 / WebDAV 配置只标「将变更」，不显示值 */
 export interface ConfigChange {
   key: string;
   kind: 'add' | 'change';
@@ -378,11 +429,10 @@ export interface ConfigDomainPlan {
   applied: number;
   overwritten: number;
   skipped: number;
-  /** 仅覆盖模式填充；补缺模式为空 */
+  /** 覆盖模式填充；补缺模式下凭据 / WebDAV 的变更也走这条（凭据随包走，2026-12-06） */
   changes: ConfigChange[];
 }
 
-export type ConfigCredentialAction = 'none' | 'new' | 'change';
 export type ConfigCredentials = Readonly<Record<ConfigCredentialName, ConfigCredentialAction>>;
 
 export interface ConfigTotals {
@@ -407,7 +457,7 @@ export interface ConfigImportPlan {
   domains: ConfigDomainPlan[];
   total: ConfigTotals;
   credentials: ConfigCredentials;
-  /** 预览顶部的提醒（版本较新 / 包较旧 / 本机已有不同凭据未覆盖） */
+  /** 预览顶部的提醒（版本较新 / 包较旧） */
   notices: string[];
   /** 实际要写回凭据存储的值。只在内存里传给写回步骤，界面不显示 */
   credentialWrites: Readonly<Partial<Record<ConfigCredentialName, string>>>;
@@ -419,6 +469,8 @@ export interface PlanConfigImportInput {
   localRows: Readonly<Partial<Record<string, readonly BackupRow[]>>>;
   /** 本机当前凭据；空串 = 没有 */
   localCredentials: Readonly<Record<ConfigCredentialName, string>>;
+  /** 本机当前的 WebDAV 云备份配置（null = 未配置） */
+  localWebdav?: BackupRow | null;
   strategy: ImportStrategy;
   /** 仅覆盖模式生效；默认只动 settings */
   selectedDomains?: readonly string[];
@@ -464,7 +516,8 @@ export function configWriteCount(plan: Pick<ConfigImportPlan, 'total'>): number 
 /**
  * 算出导入会写什么。补缺：本机没有的键才写；覆盖：选中域里包里有的键一律覆盖本机（整表不清空，本机独有的行保留）。
  * 与本机相同的行两种模式都不写、计为跳过。
- * 凭据单独走一条规则：空串 = 缺失，任何模式都不清空本机已有值；本机没有时两种模式都会补上（需求 §2.2）。
+ * 凭据与 WebDAV 配置随包走（需求 §2.2，用户 2026-12-06 定「凭据不会导入」这条规则作废）：
+ * 非空值两种模式都写回——本机没有算新增，本机有但不同算变更；空串 = 缺失，任何模式都不清空本机已有值。
  */
 export function planConfigImport(input: PlanConfigImportInput): ConfigImportPlan {
   const { pkg, strategy } = input;
@@ -482,6 +535,35 @@ export function planConfigImport(input: PlanConfigImportInput): ConfigImportPlan
   if (stale) notices.push(`此包导出于 ${Math.floor((now - pkg.createdAt) / 86_400_000)} 天前：包越旧，覆盖时回滚掉的东西越多`);
 
   const domains: ConfigDomainPlan[] = pkg.domains.map((block): ConfigDomainPlan => {
+    // WebDAV 云备份配置（不在备份注册表里）：按凭据语义单独一条路
+    if (block.domain === 'webdav') {
+      const base = { domain: 'webdav', label: configDomainLabel('webdav'), toWrite: [] as BackupRow[], applied: 0, overwritten: 0, changes: [] as ConfigChange[] };
+      if (strategy === 'overwrite' && !selected.has('webdav')) {
+        total.notSelected += block.rows.length;
+        return { ...base, status: 'not-selected', skipped: block.rows.length };
+      }
+      const rows = cleanConfigRows('webdav', block.rows, { forImport: true });
+      const plan: ConfigDomainPlan = { ...base, status: 'ok', skipped: Math.max(0, block.rows.length - rows.length) };
+      const incoming = rows[0];
+      if (!incoming) return plan;                       // 包里没有可用的 WebDAV 配置（空 / url 为空）
+      const mine = input.localWebdav ? webdavRowOf(input.localWebdav) : null;
+      if (mine && jsonOf(mine) === jsonOf(incoming)) {
+        plan.skipped++;                                 // 与本机一致
+        total.skipped += plan.skipped;
+        return plan;
+      }
+      if (mine) plan.overwritten++; else plan.applied++;
+      plan.toWrite.push(incoming);
+      plan.changes.push({
+        key: 'webdav', kind: mine ? 'change' : 'add', before: '（不显示）', after: '（不显示）',
+        fields: mine ? changedFields('webdav', mine, incoming) : [], secret: true,
+      });
+      total.applied += plan.applied;
+      total.overwritten += plan.overwritten;
+      total.skipped += plan.skipped;
+      return plan;
+    }
+
     const meta = getDomain(block.domain);
     const base = { domain: block.domain, label: meta ? meta.label : block.domain, toWrite: [] as BackupRow[], applied: 0, overwritten: 0, changes: [] as ConfigChange[] };
     // 只认 4 个配置域（需求 §2.1 / D6）：包里夹带别的已注册域（备份文件、被人动过手脚的包）整块不碰，计为无法识别
@@ -516,7 +598,8 @@ export function planConfigImport(input: PlanConfigImportInput): ConfigImportPlan
       const key = String(row[meta.keyPath]);
       const local = existing.get(key);
 
-      // 凭据：以本机凭据存储的现值为准，不以 settings 行是否存在为准（镜像会写入空串行）
+      // 凭据：以本机凭据存储的现值为准，不以 settings 行是否存在为准（镜像会写入空串行）；
+      // 非空值随包走，补缺也换成本包的（2026-12-06，原「补缺不覆盖凭据」规则作废）
       if (block.domain === 'settings') {
         const name = credentialNameOf(key);
         if (name) {
@@ -524,17 +607,15 @@ export function planConfigImport(input: PlanConfigImportInput): ConfigImportPlan
           const mine = input.localCredentials[name] ?? '';
           if (!incoming) {
             plan.skipped++;                                             // 空凭据 = 缺失：不清空本机已有值
+          } else if (mine === incoming) {
+            plan.skipped++;
+            credentials[name] = 'same';
           } else if (!mine) {
             plan.applied++;
             plan.toWrite.push(row);
             credentials[name] = 'new';
             credentialWrites[name] = incoming;
             if (strategy === 'overwrite') plan.changes.push(changeOf(row, 'add', local, true));
-          } else if (mine === incoming) {
-            plan.skipped++;
-          } else if (strategy === 'fill') {
-            plan.skipped++;
-            notices.push(`本机已有不同的 ${CONFIG_CRED_LABELS[name]}，未覆盖（要换成本包的，请用覆盖模式）`);
           } else {
             plan.overwritten++;
             plan.toWrite.push(row);
@@ -581,16 +662,20 @@ export function planConfigImport(input: PlanConfigImportInput): ConfigImportPlan
   };
 }
 
-/** 凭据一行（需求 §5.4）：「Torn API key（新增）、FF Scouter key（将变更）（飞花 token 无）」 */
+/** 凭据一行（需求 §5.4）：「Torn API key（新增）、FF Scouter key（与本机一致）、飞花 token（新增）（Xan key 无）」；
+ *  包里一条可用凭据都没有时不再说「不含凭据」，直接写明是包里没有。 */
 export function describeCredentials(credentials: ConfigCredentials): string {
-  const parts: string[] = [];
+  const items: string[] = [];
+  let sameCount = 0;
   const missing: string[] = [];
   for (const name of CONFIG_CRED_NAMES) {
     const action = credentials[name];
-    if (action === 'new') parts.push(`${CONFIG_CRED_LABELS[name]}（新增）`);
-    else if (action === 'change') parts.push(`${CONFIG_CRED_LABELS[name]}（将变更）`);
+    if (action === 'new') items.push(`${CONFIG_CRED_LABELS[name]}（新增）`);
+    else if (action === 'change') items.push(`${CONFIG_CRED_LABELS[name]}（将变更）`);
+    else if (action === 'same') { items.push(`${CONFIG_CRED_LABELS[name]}（与本机一致）`); sameCount++; }
     else missing.push(`${CONFIG_CRED_LABELS[name]} 无`);
   }
-  if (!parts.length) return '不含凭据';
-  return `${parts.join('、')}（${missing.join('、')}）`;
+  if (sameCount === CONFIG_CRED_NAMES.length) return '凭据与本机一致，无需写入';
+  if (!items.length) return '包里不含凭据';
+  return missing.length ? `${items.join('、')}（${missing.join('、')}）` : items.join('、');
 }

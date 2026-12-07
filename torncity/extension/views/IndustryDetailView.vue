@@ -91,7 +91,7 @@ import CompanyRefTables from './industry/CompanyRefTables.vue';
 import IndustryStaffingBenchmark from './industry/IndustryStaffingBenchmark.vue';
 import { useIndustryStore } from '../lib/stores/industry';
 import { starOf } from '../lib/industry';
-import { fmtMoney } from '../lib/utils/format';
+import { fmtMoney, fmtClockAuto } from '../lib/utils/format';
 
 const st = useIndustryStore();
 const route = useRoute();
@@ -105,9 +105,7 @@ const myStar = computed(() => (st.myCompany ? starOf(st.myCompany.rating) : null
 const dataAsOf = computed(() => {
   const ts = st.currentMeta?.companiesTimestamp ?? 0;
   if (!ts) return '未同步';
-  const d = new Date(ts);
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  return fmtClockAuto(ts);   // 统一展示时区（此前手写 getHours = 浏览器本地时区）
 });
 
 async function load(): Promise<void> {

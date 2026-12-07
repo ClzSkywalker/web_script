@@ -54,7 +54,7 @@ export interface FinanceRow extends FinanceCols {
   ts: number;
 }
 
-/** Unix 秒 → UTC 日期键（日报发布日归属用；与 todayKey 的 18:00 归属约定不同） */
+/** Unix 秒 → UTC 日期键（日报发布日归属用；与 todayKey 同为 UTC 00:00 自然日，2026-12-07 口径统一后一致） */
 export function dateKeyOfTs(tsSec: number): string {
   return new Date(tsSec * 1000).toISOString().slice(0, 10);
 }

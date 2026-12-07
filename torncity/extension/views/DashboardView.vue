@@ -40,7 +40,8 @@
 </template>
 
 <script setup lang="ts">
-// 公司仪表盘页（#/dashboard，默认落地页——决策 D1，需求 docs/公司仪表盘/需求文档.md §3）：
+// 公司仪表盘页（#/company-dashboard，2026-12-06 迁入侧栏「公司」组——docs/总仪表盘/需求文档.md §8；
+// 原 #/dashboard 保留 redirect。需求 docs/公司仪表盘/需求文档.md §3）：
 // 只读总览，全部数据本地/缓存推导；KPI 与统计来自缓存的公司数据，库存/周收益来自 finance_daily。
 // finance.init() 在此触发 = A 通道补采随默认落地页生效（5 分钟节流在 store 内）。
 import { computed, onMounted } from 'vue';

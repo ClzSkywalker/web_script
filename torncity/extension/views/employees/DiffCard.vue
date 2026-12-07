@@ -1,23 +1,23 @@
 <template>
   <div class="card">
     <div class="panel-title" style="display:flex;align-items:center;gap:10px">
-      结算前后对比
+      跨天前后对比
       <span v-if="st.diff" class="badge" :class="st.diff.settleCount === 1 ? 'b-blue' : 'b-yellow'" :title="PAIR_TIP">
-        跨 {{ st.diff.settleCount }} 次结算
+        跨 {{ st.diff.settleCount }} 次日界
       </span>
       <span class="spacer" style="flex:1"></span>
       <button v-if="st.diff" class="btn" @click="st.diffOpen = !st.diffOpen">{{ st.diffOpen ? '收起 ▲' : '展开 ▼' }}</button>
     </div>
 
     <div v-if="!st.diff" class="dim" style="font-size:12px">
-      暂无结算前快照：每个公司日（Torn 时间 18:00 结算）打开页面即留存，下一次结算后再打开，这里显示结算前后的变化。
+      暂无跨天前快照：每个 Torn 日（UTC 00:00 切 / 北京 08:00）打开页面即留存，跨天后打开即可看到变化。
     </div>
     <template v-else>
-      <!-- 口径行：两端各是哪一次加载、跨了几次结算 -->
+      <!-- 口径行：两端各是哪一次加载、跨了几次日界 -->
       <div class="dim" style="font-size:11.5px;margin-top:4px" :title="PAIR_TIP">
-        结算前 <b style="color:#fff">{{ fmtTs(st.diff.beforeTs) }}</b>（上个公司日最后一次加载）
-        　→ 结算后 <b style="color:#fff">{{ fmtTs(st.diff.afterTs) }}</b>（本公司日首次加载，已冻结）
-        <span v-if="st.diff.settledAt">　最近一次结算 {{ fmtTs(st.diff.settledAt) }}（Torn 时间 18:00）</span>
+        跨天前 <b style="color:#fff">{{ fmtTs(st.diff.beforeTs) }}</b>（上一天最后一次加载）
+        　→ 跨天后 <b style="color:#fff">{{ fmtTs(st.diff.afterTs) }}</b>（当天首次加载，已冻结）
+        <span v-if="st.diff.settledAt">　最近一次日界 {{ fmtTs(st.diff.settledAt) }}（UTC 00:00）</span>
       </div>
 
       <div style="font-size:12px;margin-top:4px">
@@ -32,13 +32,13 @@
         <span class="dim">同人变化构成：</span>
         <template v-for="(c, i) in compParts" :key="c.key">
           <span v-if="i" class="dim"> · </span>
-          <span :class="deltaParts(c.delta).cls" :title="`${c.label}：结算前合计 ${fmtInt(c.before)} → 结算后 ${fmtInt(c.after)}`">{{ c.label }} {{ deltaParts(c.delta).text }}</span>
+          <span :class="deltaParts(c.delta).cls" :title="`${c.label}：跨天前合计 ${fmtInt(c.before)} → 跨天后 ${fmtInt(c.after)}`">{{ c.label }} {{ deltaParts(c.delta).text }}</span>
         </template>
       </div>
 
-      <!-- 结算后 → 现在：当天在游戏里做的调整（训练 / 调岗 / 入离职）单独一行，不混进结算效果 -->
+      <!-- 跨天后 → 现在：当天在游戏里做的调整（训练 / 调岗 / 入离职）单独一行，不混进跨天效果 -->
       <div v-if="st.diff.live" style="font-size:12px;margin-top:4px" :title="LIVE_TIP">
-        <span class="dim">结算后 → 现在：</span>
+        <span class="dim">跨天后 → 现在：</span>
         总效能 <b style="color:#fff">{{ fmtInt(st.diff.live.totalBefore) }}</b> → <b style="color:#fff">{{ fmtInt(st.diff.live.totalAfter) }}</b>（<span :class="liveDelta.cls">{{ liveDelta.text }}</span>）
         <span class="dim">　岗位变动 {{ st.diff.live.movedCount }} 人 · 新入职 {{ st.diff.live.joined.length }} · 离职 {{ st.diff.live.departed.length }}</span>
       </div>
@@ -61,14 +61,14 @@
 </template>
 
 <script setup lang="ts">
-// 结算前后对比卡（旧 renderDiffCard / DiffCard「昨日对比」移植）：结算前 → 结算后（冻结）+ 分量归因 + 结算后 → 现在
+// 跨天前后对比卡（旧 renderDiffCard / DiffCard「昨日对比」移植）：跨天前 → 跨天后（冻结）+ 分量归因 + 跨天后 → 现在
 import { computed } from 'vue';
 import ShellTable from '../../components/ShellTable.vue';
 import type { TableCol } from '../../lib/ui/tableShell';
 import { tableShell } from '../../lib/ui/tableShell';
 import { COMPONENTS, type CompDelta, type YesterdayDiff } from '../../lib/employees';
 import { useEmployeesStore } from '../../lib/stores/employees';
-import { fmtInt } from '../../lib/utils/format';
+import { fmtInt, fmtClockAuto } from '../../lib/utils/format';
 
 const st = useEmployeesStore();
 // 在职对比表：静态表（无排序），走公共表格层（bare = 嵌卡内，无外框）
@@ -82,10 +82,10 @@ const COLS: TableCol[] = [
 ];
 const shell = computed(() => tableShell(COLS, { sortable: false }));
 
-const PAIR_TIP = '公司日 = Torn 时间 18:00 结算划分（北京时间凌晨 2 点）。结算前 = 上个公司日结算前的最后一次加载，是能拿到的最贴近结算的状态；结算后 = 本公司日结算后的首次加载，落盘即冻结，当天再怎么调整都不会改写这一组数。跨 0 次或多次结算 = 中间没打开过页面。';
+const PAIR_TIP = 'Torn 日 = UTC 00:00 切（北京时间 08:00）。跨天前 = 上一天最后一次加载，是能拿到的最贴近日界的状态；跨天后 = 当天首次加载，落盘即冻结，当天再怎么调整都不会改写这一组数。跨 0 次或多次日界 = 中间没打开过页面。';
 const STAYED_TIP = '剔除入职/离职后，在职同人的总效能变化';
 const COMP_TIP = '同人总效能变化按官方九个分量拆开（只列有变化的，按幅度排序）。合计 = 同人口径的总变化；官方 total 允许 ±1 的舍入差。';
-const LIVE_TIP = '结算之后到现在发生的变化：当天在游戏里做的训练、调岗、入离职都算在这里，不混进上面的结算效果。主表「对比结算前 ±」的差值 = 这两段之和。';
+const LIVE_TIP = '跨天之后到现在发生的变化：当天在游戏里做的训练、调岗、入离职都算在这里，不混进上面的跨天效果。主表「对比跨天前 ±」的差值 = 这两段之和。';
 
 /** 涨跌文案与配色（模板里绑 :class，不拼 HTML 字符串） */
 function deltaParts(v: number, prefix = ''): { cls: string; text: string } {
@@ -94,7 +94,7 @@ function deltaParts(v: number, prefix = ''): { cls: string; text: string } {
 }
 
 const fmtTs = (ms: number | null | undefined): string => (ms == null ? '—'
-  : new Date(ms).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }));
+  : fmtClockAuto(ms));
 
 const delta = computed(() => deltaParts(st.diff?.totalDelta ?? 0));
 const stayed = computed(() => deltaParts(st.diff?.stayedDelta ?? 0, '同人 '));
@@ -120,7 +120,7 @@ function compPartsOf(s: Stayed): { text: string; cls: string; title: string } {
   return {
     text: parts.map((c) => `${c.label} ${deltaParts(c.d).text}`).join(' · '),
     cls: top.d > 0 ? 'c-green' : 'c-red',
-    title: parts.map((c) => `${c.label}：结算前 ${fmtInt(s.compBefore[c.key])} → 结算后 ${fmtInt(s.compAfter[c.key])}`).join('\n'),
+    title: parts.map((c) => `${c.label}：跨天前 ${fmtInt(s.compBefore[c.key])} → 跨天后 ${fmtInt(s.compAfter[c.key])}`).join('\n'),
   };
 }
 
