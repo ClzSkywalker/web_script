@@ -18,6 +18,7 @@ const log = logger('faction-war');
 
 const K_LAST_FACTION = 'factionWar.lastFactionId';
 const K_AUTO_REFRESH = 'factionWar.autoRefresh';
+const K_TOPBAR_OPEN = 'factionWar.topbarOpen';      // 手机档顶栏工具区展开（方案 A 摘要条折叠）
 const TICK_MS = 1_000;            // 倒计时逐秒跳动（渲染基准，非请求）
 const AUTO_REFRESH_MS = CONFIG.FW_AUTO_REFRESH_MS;   // 成员状态自动刷新节奏（默认 3s，对齐冰蛙目标）
 const AUTO_REFRESH_MAX_MS = 60_000;  // 连续失败时的退避上限
@@ -51,6 +52,7 @@ export const useFactionWarStore = defineStore('factionWar', () => {
   const filters = reactive<TargetsFilters>(makeDefaultFilters());
   const groupByRegion = ref(false);                   // 表格是否按地区分组展示（视图模式，不持久化）
   const { sort, toggleSort } = useTriSort({ key: 'hospitalUntil', dir: 1 });
+  const topbarOpen = ref(false);                      // 手机档顶栏工具区是否展开（摘要条点击切换；持久化，桌面档 CSS 不受影响）
   const ffScanning = ref(false);
   const scanProgress = ref<{ done: number; total: number } | null>(null);
   const ffWait = ref<string | null>(null);           // ffscouter 退避提示（限速/重试）
@@ -256,6 +258,7 @@ export const useFactionWarStore = defineStore('factionWar', () => {
     void refreshCachedList();
     const saved = await getSetting<boolean>(K_AUTO_REFRESH, true);
     autoRefresh.value = saved !== false;
+    topbarOpen.value = (await getSetting<boolean>(K_TOPBAR_OPEN, false)) === true;
     if (snap.value) return;
     const last = Number(await getSetting<number | null>(K_LAST_FACTION, null));
     if (Number.isFinite(last) && last > 0) {
@@ -348,6 +351,12 @@ export const useFactionWarStore = defineStore('factionWar', () => {
     maybeAutoRefresh();
   }
 
+  /** 手机档顶栏展开开关（持久化：重开页面保持上次选择） */
+  async function setTopbarOpen(on: boolean) {
+    topbarOpen.value = on;
+    await setSetting(K_TOPBAR_OPEN, on);
+  }
+
   /** 单成员刷新：重新查询该成员的 ffscouter 数据（需求 P0-2） */
   async function refreshMember(xid: number) {
     if (!snap.value || ffScanning.value) return;
@@ -400,7 +409,7 @@ export const useFactionWarStore = defineStore('factionWar', () => {
 
   return {
     factionIdInput, loading, stage, error, snap, scanned, now, autoRefresh, refreshing, isRefresher, refresherRole, filters, sort,
-    ffScanning, scanProgress, ffWait, cachedFactions, filtered, groupByRegion, regionStats,
-    load, refresh, loadLast, pickCached, scanFF, stopScan, refreshMembers, setAutoRefresh, refreshMember, chat, clearCache, toggleSort, exportCsv,
+    ffScanning, scanProgress, ffWait, cachedFactions, filtered, groupByRegion, regionStats, topbarOpen,
+    load, refresh, loadLast, pickCached, scanFF, stopScan, refreshMembers, setAutoRefresh, setTopbarOpen, refreshMember, chat, clearCache, toggleSort, exportCsv,
   };
 });

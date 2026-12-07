@@ -9,8 +9,8 @@ import 'fake-indexeddb/auto';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { getPatcher } from 'webdav';
 import { DB, getSetting, setSetting } from '../lib/core/db';
-import { manualBackupToast, runAutoBackup, runManualBackup } from '../lib/core/backup/io';
-import { cloudCutoff, getDomain } from '../lib/core/backup/registry';
+import { listConflicts, manualBackupToast, resolveConflicts, runAutoBackup, runManualBackup } from '../lib/core/backup/io';
+import { cloudCutoff, getDomain, rowHash } from '../lib/core/backup/registry';
 import { WebdavClient } from '../lib/core/backup/webdav';
 import { must } from './must';
 
@@ -23,6 +23,7 @@ interface DavServer {
   log: { method: string; path: string }[];
   files(): string[];
   mkcols(): string[];
+  content(path: string): string | undefined;   // 读云端文件内容（轻量同步用例模拟对端写入）
   failAllWith: number | null;              // 置为状态码 → 所有请求都回它（模拟认证失败 / 网络层之外的故障）
   seedDir(path: string): void;             // 预置一个已存在的目录（模拟旧布局残留）
   remove(path: string): void;              // 删掉一个文件/目录（模拟用户在网盘上手动删除）
@@ -33,13 +34,23 @@ function fakeDav(): DavServer {
   const files = new Map<string, string>();
   const created: string[] = [];            // 被 MKCOL 建出来的集合
   const server: DavServer = {
-    log: [], files: () => [...files.keys()].sort(), mkcols: () => [...created], failAllWith: null,
+    log: [], files: () => [...files.keys()].sort(), mkcols: () => [...created],
+    content: (p) => files.get(p),
+    failAllWith: null,
     seedDir: (p) => dirs.add(p),
     remove: (p) => { files.delete(p); dirs.delete(p); },
   };
   const norm = (u: string) => decodeURIComponent(new URL(u).pathname.slice(base.length)).replace(/\/+$/, '');
+  // P3 轻量同步：文件带 lastmod/etag（PUT 即变更），syncTwoWay 靠它做增量拉取检测
+  const lastMod = new Map<string, string>();
+  let clock = 0;
+  const tick = () => new Date(Date.UTC(2026, 11, 7, 12, 0, ++clock)).toUTCString();
   const href = (p: string, isDir: boolean) => `<D:response><D:href>${base}${p}${isDir ? '/' : ''}</D:href>`
-    + '<D:propstat><D:prop><D:resourcetype>' + (isDir ? '<D:collection/>' : '') + '</D:resourcetype></D:prop>'
+    + '<D:propstat><D:prop><D:resourcetype>' + (isDir ? '<D:collection/>' : '') + '</D:resourcetype>'
+    + (isDir ? '' : `<D:getlastmodified>${lastMod.get(p) ?? 'Mon, 01 Jan 2024 00:00:00 GMT'}</D:getlastmodified>`
+      + `<D:getcontentlength>${(files.get(p) ?? '').length}</D:getcontentlength>`
+      + `<D:getetag>"lm-${lastMod.get(p) ?? '0'}"</D:getetag>`)
+    + '</D:prop>'
     + '<D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>';
   const isUnder = (child: string, parent: string) => child.startsWith(`${parent}/`);
   const parentOf = (p: string) => p.slice(0, p.lastIndexOf('/'));
@@ -60,7 +71,8 @@ function fakeDav(): DavServer {
       const fileChildren = dirs.has(path)
         ? [...files.keys()].filter((f) => parentOf(f) === path).map((f) => href(f, false))
         : [];
-      return Promise.resolve(new Response(`<?xml version="1.0"?><D:multistatus xmlns:D="DAV:">${href(path, dirs.has(path))}${children.join('')}${fileChildren.join('')}</D:multistatus>`, { status: 207 }));
+      const body = `<?xml version="1.0"?><D:multistatus xmlns:D="DAV:">${href(path, dirs.has(path))}${children.join('')}${fileChildren.join('')}</D:multistatus>`;
+      return Promise.resolve(new Response(body, { status: 207 }));
     }
     if (method === 'MKCOL') {
       if (dirs.has(path)) return Promise.resolve(new Response('', { status: 405 }));
@@ -73,15 +85,21 @@ function fakeDav(): DavServer {
       if (!dirs.has(parentOf(path))) return Promise.resolve(new Response('', { status: 409 }));
       const created = !files.has(path);
       files.set(path, init?.body ?? '');
-      return Promise.resolve(new Response('', { status: created ? 201 : 204 }));
+      lastMod.set(path, tick());
+      // 204 是 null-body 状态：body 非 null 时 undici 的 Response 构造会抛 TypeError（吞成 NETWORK 误报）
+      return Promise.resolve(new Response(null, { status: created ? 201 : 204 }));
+    }
+    if (method === 'GET') {
+      if (!files.has(path)) return Promise.resolve(new Response('', { status: 404 }));
+      return Promise.resolve(new Response(files.get(path) ?? '', { status: 200 }));
     }
     if (method === 'DELETE') {
       if (dirs.has(path)) {
         for (const d of [...dirs]) if (d === path || isUnder(d, path)) dirs.delete(d);
         for (const f of [...files.keys()]) if (isUnder(f, path)) files.delete(f);
-        return Promise.resolve(new Response('', { status: 204 }));
+        return Promise.resolve(new Response(null, { status: 204 }));
       }
-      if (files.delete(path)) return Promise.resolve(new Response('', { status: 204 }));
+      if (files.delete(path)) { lastMod.delete(path); return Promise.resolve(new Response(null, { status: 204 })); }
       return Promise.resolve(new Response('', { status: 404 }));
     }
     return Promise.resolve(new Response('', { status: 405 }));
@@ -362,5 +380,217 @@ describe('manualBackupToast · 结果 → 提示', () => {
     expect(manualBackupToast({ stamp, files: 8, cloudError: '认证失败（账号或应用密码错误）' })).toMatchObject({ level: 'warning' });
     expect(manualBackupToast({ stamp, files: 2, localError: '模拟下载失败', cloudFiles: 8 })).toMatchObject({ level: 'warning' });
     expect(manualBackupToast({ stamp, files: 2, localError: '模拟下载失败', cloudFiles: undefined, cloudError: 'boom' })).toMatchObject({ level: 'error' });
+  });
+});
+
+// ── 轻量同步（P3，需求 §8.1）：增量拉取 / 行级合并 / 删除传播 / 冲突裁决 ──
+describe('轻量同步 · auto 通道双向化（P3）', () => {
+  const NOTES_PATH = '/TornWorkbench/auto/company/employee-notes.json';
+
+  async function resetSyncState(): Promise<void> {
+    await setSetting('backup.layoutVer', 5);
+    await setSetting('backup.watermarks', {});
+    await setSetting('backup.cloud.watermarks', {});
+    await setSetting('backup.cloud.baseline', {});
+    await setSetting('backup.cloud.etags', {});
+    await setSetting('backup.cloud.conflicts', []);
+    await setSetting('backup.conflictArchive', []);
+  }
+
+  type Row = Record<string, unknown>;
+  /** 模拟对端改写云端分片文件（PUT 即变更 etag/lastmod，触发本机下轮增量拉取） */
+  async function remoteRewrite(rows: Row[]): Promise<void> {
+    const seed = new WebdavClient(WD);
+    await seed.putFile(['auto', 'company', 'employee-notes.json'], JSON.stringify({
+      format: 'torn-workbench-backup', containerVer: 1, appVersion: '0.0.0', createdAt: 0,
+      domain: 'employee-notes', domainVer: 1, shard: { type: 'all', count: rows.length }, rows,
+    }));
+  }
+  const cloudRows = (dav: ReturnType<typeof fakeDav>): { player_id: number; text: string }[] => {
+    const o = JSON.parse(must(dav.content(NOTES_PATH), '云端应有 notes 分片')) as { rows: { player_id: number; text: string }[] };
+    return o.rows;
+  };
+
+  it('对端独有行拉取合并：A 上传 → 对端并入自己的行上传 → A 拉回并集（不回滚、不丢行）', async () => {
+    asPwa(); const dav = fakeDav();
+    await resetSyncState();
+    await DB.put('employee_notes', { player_id: 1, text: 'A 独有备注', updated: Date.UTC(2026, 11, 1) });
+    const r1 = await runAutoBackup();
+    expect(r1.cloud?.error).toBeUndefined();
+    expect(dav.files()).toContain(NOTES_PATH);
+    await remoteRewrite([...cloudRows(dav), { player_id: 2, text: 'B 独有备注', updated: Date.UTC(2026, 11, 2) }]);
+    const r2 = await runAutoBackup();                      // 增量拉取（etag 变）→ B 的行并入 → 上传并集
+    expect(r2.cloud?.error).toBeUndefined();
+    expect(r2.conflicts).toBe(0);
+    expect((await DB.get<{ text: string }>('employee_notes', 1))?.text).toBe('A 独有备注');
+    expect((await DB.get<{ text: string }>('employee_notes', 2))?.text).toBe('B 独有备注');
+    const merged = cloudRows(dav);
+    expect(merged.some((r) => r.player_id === 1)).toBe(true);
+    expect(merged.some((r) => r.player_id === 2)).toBe(true);
+  });
+
+  it('真冲突挂起与裁决：双边改同一行 → 不入库不上传；裁决回填 + 落选归档 + 补传', async () => {
+    asPwa(); const dav = fakeDav();
+    await resetSyncState();
+    await DB.put('employee_notes', { player_id: 3, text: '初版', updated: Date.UTC(2026, 11, 1) });
+    const r1 = await runAutoBackup();
+    expect(r1.cloud?.error).toBeUndefined();
+    await remoteRewrite(cloudRows(dav).map((r) => (r.player_id === 3 ? { ...r, text: '云端版', updated: Date.UTC(2026, 11, 3) } : r)));
+    await DB.put('employee_notes', { player_id: 3, text: '本机新版', updated: Date.UTC(2026, 11, 2) });   // 本机也改（≠ 基线）
+    const r2 = await runAutoBackup();
+    expect(r2.conflicts).toBe(1);
+    expect((await DB.get<{ text: string }>('employee_notes', 3))?.text).toBe('本机新版');  // 挂起：本机不被覆盖
+    expect(cloudRows(dav).find((r) => r.player_id === 3)?.text).toBe('云端版');             // 挂起：分片不上传
+    const queue = await listConflicts();
+    expect(queue).toHaveLength(1);
+    expect(queue[0]).toMatchObject({ domainId: 'employee-notes', key: '3', rawKey: 3, shardPath: 'auto/company/employee-notes.json' });
+    const res = await resolveConflicts([{ id: queue[0].id, pick: 'cloud' }]);
+    expect(res.remaining).toBe(0);
+    expect((await DB.get<{ text: string }>('employee_notes', 3))?.text).toBe('云端版');     // 采用云端：写回本机
+    const archive = (await getSetting<{ side: string; row: { text: string } }[]>('backup.conflictArchive')) ?? [];
+    expect(archive).toHaveLength(1);
+    expect(archive[0]).toMatchObject({ side: 'local' });                                    // 落选的本机版归档
+    expect(archive[0].row.text).toBe('本机新版');
+    const r3 = await runAutoBackup();                                                       // 补传：基线已对齐，无新冲突
+    expect(r3.conflicts).toBe(0);
+    expect(cloudRows(dav).find((r) => r.player_id === 3)?.text).toBe('云端版');
+    expect(await listConflicts()).toHaveLength(0);
+  });
+
+  it('删除传播：基线有 & 云端缺行 → 本机同步删除并上传（基线行清单充当墓碑）', async () => {
+    asPwa(); const dav = fakeDav();
+    await resetSyncState();
+    await DB.put('employee_notes', { player_id: 4, text: '保留', updated: Date.UTC(2026, 11, 1) });
+    await DB.put('employee_notes', { player_id: 5, text: '待删', updated: Date.UTC(2026, 11, 1) });
+    const r1 = await runAutoBackup();
+    expect(r1.cloud?.error).toBeUndefined();
+    await remoteRewrite(cloudRows(dav).filter((r) => r.player_id !== 5));                   // 对端删了 player 5
+    const r2 = await runAutoBackup();
+    expect(r2.cloud?.error).toBeUndefined();
+    expect(r2.conflicts).toBe(0);
+    expect(await DB.get('employee_notes', 5)).toBeUndefined();                              // 本机同步删除
+    expect(await DB.get('employee_notes', 4)).not.toBeUndefined();
+    expect(cloudRows(dav).some((r) => r.player_id === 5)).toBe(false);                      // 上传后云端维持删除
+  });
+
+  it('基线缺失首轮退化：同键值不同 → 信任云端；本机独有行保留；不产生冲突', async () => {
+    asPwa(); const dav = fakeDav();
+    await resetSyncState();
+    await DB.put('employee_notes', { player_id: 6, text: '本机旧值', updated: Date.UTC(2026, 11, 1) });
+    const r1 = await runAutoBackup();
+    expect(r1.cloud?.error).toBeUndefined();
+    await setSetting('backup.cloud.baseline', {});          // 模拟基线丢失（重装/首次升级到 P3）
+    await remoteRewrite(cloudRows(dav).map((r) => (r.player_id === 6 ? { ...r, text: '云端值' } : r)));
+    await DB.put('employee_notes', { player_id: 7, text: '本机新增', updated: Date.UTC(2026, 11, 2) });
+    const r2 = await runAutoBackup();
+    expect(r2.conflicts).toBe(0);
+    expect((await DB.get<{ text: string }>('employee_notes', 6))?.text).toBe('云端值');     // 信任云端
+    expect(await DB.get('employee_notes', 7)).not.toBeUndefined();                          // 本机独有保留
+  });
+
+  it('增量检测：云端没变 → 采集大文件零 GET；对端动过 → 只 GET 变化的文件', async () => {
+    asPwa(); const dav = fakeDav();
+    await resetSyncState();
+    await DB.put('employee_notes', { player_id: 8, text: '基线', updated: Date.UTC(2026, 11, 1) });
+    const r1 = await runAutoBackup();
+    expect(r1.cloud?.error).toBeUndefined();
+    const before = dav.log.length;
+    const r2 = await runAutoBackup();
+    expect(r2.cloud?.error).toBeUndefined();
+    expect(r2.cloud?.uploaded ?? 0).toBe(0);
+    // 无变化轮次：采集大文件（finance/logs）零 GET（用户域小文件 GET 回来是零合并，带宽可忽略）
+    const gets = dav.log.slice(before).filter((e) => e.method === 'GET' && /\/auto\/(company\/finance-|logs\/)/.test(e.path));
+    expect(gets).toHaveLength(0);
+    expect(dav.log.slice(before).some((e) => e.method === 'PROPFIND' && e.path === '/TornWorkbench/auto')).toBe(true);
+    // 第 3 轮仍零 GET：未拉取的文件戳要回填 K_ETAGS（此前漏回填 → 戳隔轮丢失 → 采集大文件隔轮全量重拉）
+    const before3 = dav.log.length;
+    await runAutoBackup();
+    const gets3 = dav.log.slice(before3).filter((e) => e.method === 'GET' && /\/auto\//.test(e.path));
+    expect(gets3).toHaveLength(0);
+    await remoteRewrite([...cloudRows(dav), { player_id: 9, text: '对端新增', updated: 1 }]);
+    const before2 = dav.log.length;
+    await runAutoBackup();
+    expect(dav.log.slice(before2).some((e) => e.method === 'GET' && e.path.endsWith('employee-notes.json'))).toBe(true);
+    expect(await DB.get('employee_notes', 9)).not.toBeUndefined();
+  });
+
+  it('本机删除传播：本机删行 → 下轮同步不复活，且删除上传把云端行删掉', async () => {
+    asPwa(); const dav = fakeDav();
+    await resetSyncState();
+    await DB.put('employee_notes', { player_id: 11, text: '将删', updated: Date.UTC(2026, 11, 1) });
+    await DB.put('employee_notes', { player_id: 12, text: '保留', updated: Date.UTC(2026, 11, 1) });
+    const r1 = await runAutoBackup();
+    expect(r1.cloud?.error).toBeUndefined();
+    await DB.remove('employee_notes', 11);                 // 本机删除（拉取段先于上传段，此前会被云端行复活）
+    const r2 = await runAutoBackup();
+    expect(r2.cloud?.error).toBeUndefined();
+    expect(r2.conflicts).toBe(0);
+    expect(await DB.get('employee_notes', 11)).toBeUndefined();        // 不复活
+    expect(cloudRows(dav).some((r) => r.player_id === 11)).toBe(false); // 删除传播到云端
+    expect(cloudRows(dav).some((r) => r.player_id === 12)).toBe(true);  // 其余行不受影响
+    const r3 = await runAutoBackup();                      // 第 3 轮收敛：无冲突无反复
+    expect(r3.conflicts).toBe(0);
+    expect(await DB.get('employee_notes', 11)).toBeUndefined();
+  });
+
+  it('删除 vs 修改真冲突：本机删行 & 对端改该行 → 挂起（本机无行快照）；两种裁决语义', async () => {
+    asPwa(); const dav = fakeDav();
+    await resetSyncState();
+    await DB.put('employee_notes', { player_id: 13, text: '初版', updated: Date.UTC(2026, 11, 1) });
+    const r1 = await runAutoBackup();
+    expect(r1.cloud?.error).toBeUndefined();
+    // ── 场景 A：pick=cloud → 云端新值回填本机 ──
+    await remoteRewrite(cloudRows(dav).map((r) => (r.player_id === 13 ? { ...r, text: '对端改', updated: Date.UTC(2026, 11, 3) } : r)));
+    await DB.remove('employee_notes', 13);                 // 本机删除
+    const r2 = await runAutoBackup();
+    expect(r2.conflicts).toBe(1);
+    expect(await DB.get('employee_notes', 13)).toBeUndefined();         // 挂起：不写回不复活
+    const queue = await listConflicts();
+    expect(queue).toHaveLength(1);
+    expect(queue[0].local).toBeUndefined();                // 本机无行快照（删 vs 改）
+    expect((queue[0].remote as { text: string }).text).toBe('对端改');
+    await resolveConflicts([{ id: queue[0].id, pick: 'cloud' }]);
+    expect((await DB.get<{ text: string }>('employee_notes', 13))?.text).toBe('对端改');
+    // ── 场景 B：本机再删 + 对端再改 → pick=local → 删除生效：保持删除，上传把云端行删掉 ──
+    await remoteRewrite([{ player_id: 13, text: '对端又改', updated: Date.UTC(2026, 11, 4) }]);
+    await DB.remove('employee_notes', 13);
+    const r3 = await runAutoBackup();
+    expect(r3.conflicts).toBe(1);
+    const queue2 = await listConflicts();
+    expect(queue2).toHaveLength(1);
+    await resolveConflicts([{ id: queue2[0].id, pick: 'local' }]);
+    expect(await DB.get('employee_notes', 13)).toBeUndefined();         // 保持删除
+    const r4 = await runAutoBackup();                      // 补传：拉取不复活，上传删云端
+    expect(r4.conflicts).toBe(0);
+    expect(await DB.get('employee_notes', 13)).toBeUndefined();
+    expect(cloudRows(dav).some((r) => r.player_id === 13)).toBe(false); // 云端行已删
+  });
+
+  it('基线/hash 工具：rowHash 区分内容；裁决策后基线对齐到胜出行', async () => {
+    asPwa(); const dav = fakeDav();
+    await resetSyncState();
+    await DB.put('employee_notes', { player_id: 10, text: '两边改成同值', updated: 1 });
+    const r1 = await runAutoBackup();
+    expect(r1.cloud?.error).toBeUndefined();
+    // 对端把该行改成「相同内容」→ 3-way 判一致，不产生冲突
+    const cloud = JSON.parse(must(dav.content(NOTES_PATH))) as { rows: { player_id: number; text: string; updated: number }[] };
+    cloud.rows[0].text = '两边改成同值';                    // 内容相同（updated 也相同）
+    await remoteRewrite(cloud.rows);
+    const r2 = await runAutoBackup();
+    expect(r2.conflicts).toBe(0);
+    const baseline = (await getSetting<Record<string, Record<string, string>>>('backup.cloud.baseline'))?.['employee-notes'] ?? {};
+    expect(baseline['10']).toBe(rowHash({ player_id: 10, text: '两边改成同值', updated: 1 }));
+    expect(await listConflicts()).toHaveLength(0);
+  });
+
+  it('meta.json：同步成功后写入远端（信息性设备标记）', async () => {
+    asPwa(); const dav = fakeDav();
+    await resetSyncState();
+    await runAutoBackup();
+    expect(dav.files()).toContain('/TornWorkbench/meta.json');
+    const meta = JSON.parse(must(dav.content('/TornWorkbench/meta.json'))) as { format: string; deviceId: string };
+    expect(meta.format).toBe('torn-workbench-backup-meta');
+    expect(typeof meta.deviceId).toBe('string');
+    expect(meta.deviceId.length).toBeGreaterThan(0);
   });
 });

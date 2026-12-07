@@ -1,16 +1,24 @@
 <template>
-  <div class="card">
+  <div class="card hh-result">
     <div class="panel-title" style="justify-content:flex-start;gap:8px">
       <span>结果</span>
       <span class="badge" :class="rows.length ? 'b-green' : 'b-yellow'">{{ rows.length }} 人达标</span>
       <span class="dim" style="font-size:11px">{{ coverText }}</span>
       <span style="flex:1"></span>
-      <label class="field"><input v-model="fullCols" type="checkbox"> 全字段</label>
+      <!-- 手机档排序入口（桌面有表头，CSS 隐藏）：字段下拉 + 升降切换，语义同表头点击 -->
+      <span class="hh-sort-wrap">
+        <select class="in" :value="sort.key" @change="onSortKey" title="排序字段（换字段重置为降序）">
+          <option v-for="c in sortCols" :key="c.key" :value="c.key">{{ c.label }}</option>
+        </select>
+        <button class="btn" :title="sort.dir === 2 ? '当前降序，点击改升序' : '当前升序，点击改降序'"
+                @click="sort.dir = sort.dir === 2 ? 1 : 2">{{ sort.dir === 2 ? '↓ 降' : '↑ 升' }}</button>
+      </span>
+      <label class="field hh-full-toggle"><input v-model="fullCols" type="checkbox"> 全字段</label>
       <button class="btn" :disabled="!rows.length" @click="emit('export')">导出 CSV</button>
     </div>
 
     <div class="tbl-wrap">
-      <table class="emp" :style="tableStyle">
+      <table class="emp" :class="fullCols ? 't-full' : (isSearch ? 't-search' : 't-company')" :style="tableStyle">
         <colgroup>
           <col v-for="c in cols" :key="c.key" :style="{ width: c.width }">
         </colgroup>
@@ -33,21 +41,21 @@
           </template>
           <template v-for="r in shown" :key="r.playerId">
             <tr :class="{ picked: expanded === r.playerId }" @click="expanded = expanded === r.playerId ? null : r.playerId">
-              <td>
+              <td data-td-key="name">
                 <a class="user-link" :href="`https://www.torn.com/profiles.php?XID=${r.playerId}`" target="_blank" rel="noreferrer">{{ r.name }}</a>
                 <span v-if="props.marks?.[r.playerId]?.tag === 'new'" class="mk mk-new" title="上次运行里没有这个人">新</span>
                 <span v-if="props.marks?.[r.playerId]?.tag === 'mine'" class="mk mk-mine" title="已是我司员工">已入职</span>
               </td>
-              <td class="ic-col">
+              <td class="ic-col" data-td-key="icons">
                 <span class="ic-list">
                   <StatusIcon v-for="ic in r.icons" :key="ic.id" :icon="ic" class="ic" />
                   <span v-if="!r.icons.length" class="na" title="该来源不返回状态图标">—</span>
                 </span>
               </td>
               <template v-if="fullCols">
-                <td class="num">{{ r.level ?? na('员工名单不含等级，要 profile（1 请求/人），默认不拉') }}</td>
+                <td class="num" data-td-key="level" data-label="等级">{{ r.level ?? na('员工名单不含等级，要 profile（1 请求/人），默认不拉') }}</td>
               </template>
-              <td class="num ws-cell">
+              <td class="num ws-cell" data-td-key="ws">
                 <b>{{ kfmt(r.ws) }}</b>
                 <span v-if="props.marks?.[r.playerId]?.tag === 'ws'" class="mk"
                       :class="(props.marks?.[r.playerId]?.delta ?? 0) > 0 ? 'mk-up' : 'mk-down'">
@@ -56,31 +64,31 @@
                 <span class="at">核验于 {{ agoText(r.wsAt) }}</span>
               </td>
               <template v-if="fullCols">
-                <td class="ell" :title="jobText(r)">{{ jobText(r) }}</td>
-                <td class="num">{{ r.tenure != null ? r.tenure + ' 天' : na('搜索接口不返回任职天数，没有替代来源') }}</td>
-                <td class="num">{{ r.xan != null ? r.xan.toFixed(1) : na('要 profile（1 请求/人）') }}</td>
-                <td class="num">{{ r.streak != null ? r.streak + ' 天' : na('要 profile（1 请求/人）') }}</td>
+                <td class="ell" data-td-key="job" :title="jobText(r)">{{ jobText(r) }}</td>
+                <td class="num" data-td-key="tenure" data-label="任职">{{ r.tenure != null ? r.tenure + ' 天' : na('搜索接口不返回任职天数，没有替代来源') }}</td>
+                <td class="num" data-td-key="xan" data-label="Xan">{{ r.xan != null ? r.xan.toFixed(1) : na('要 profile（1 请求/人）') }}</td>
+                <td class="num" data-td-key="streak" data-label="连续">{{ r.streak != null ? r.streak + ' 天' : na('要 profile（1 请求/人）') }}</td>
               </template>
               <template v-else-if="isSearch">
-                <td class="ell" :title="jobText(r)">{{ jobText(r) }}</td>
-                <td class="num">{{ r.level ?? '—' }}</td>
-                <td class="num">{{ r.age != null ? r.age + ' 天' : '—' }}</td>
+                <td class="ell" data-td-key="job" :title="jobText(r)">{{ jobText(r) }}</td>
+                <td class="num" data-td-key="level" data-label="等级">{{ r.level ?? '—' }}</td>
+                <td class="num" data-td-key="age" data-label="年龄">{{ r.age != null ? r.age + ' 天' : '—' }}</td>
               </template>
               <template v-else>
-                <td class="ell" :title="`${r.companyName ?? '—'}${r.position ? ' · ' + r.position : ''}`">{{ r.companyName ?? '—' }}<span v-if="r.position" class="dim"> · {{ r.position }}</span></td>
-                <td class="num">{{ r.tenure != null ? r.tenure + ' 天' : '—' }}</td>
-                <td class="num">{{ r.xan != null ? r.xan.toFixed(1) : '—' }}</td>
-                <td class="num">{{ r.streak != null ? r.streak + ' 天' : '—' }}</td>
+                <td class="ell" data-td-key="company" :title="`${r.companyName ?? '—'}${r.position ? ' · ' + r.position : ''}`">{{ r.companyName ?? '—' }}<span v-if="r.position" class="dim"> · {{ r.position }}</span></td>
+                <td class="num" data-td-key="tenure" data-label="任职">{{ r.tenure != null ? r.tenure + ' 天' : '—' }}</td>
+                <td class="num" data-td-key="xan" data-label="Xan">{{ r.xan != null ? r.xan.toFixed(1) : '—' }}</td>
+                <td class="num" data-td-key="streak" data-label="连续">{{ r.streak != null ? r.streak + ' 天' : '—' }}</td>
               </template>
-              <td :title="activeTitle(r)">
+              <td data-td-key="lastActive" :title="activeTitle(r)">
                 <span v-if="r.online" class="on" :class="'on-' + r.online.toLowerCase()">{{ onlineText(r.online) }}</span>
                 <span v-if="r.online"> · </span>{{ activeText(r) }}
               </td>
-              <td>
+              <td data-td-key="note">
                 <input class="in note-in" :value="r.note" placeholder="记一笔"
                        @click.stop @change="emit('note', r.playerId, ($event.target as HTMLInputElement).value)">
               </td>
-              <td class="act-cell">
+              <td class="act-cell" data-td-key="act">
                 <button class="btn" @click.stop="emit('copy', r.playerId)">复制文案</button>
                 <button class="btn" title="打开 Torn 的写消息页（compose），内容你自己写、自己发；这里不记录任何东西"
                         @click.stop="emit('pitch', r.playerId)">发私信</button>
@@ -179,13 +187,15 @@ const FULL_COLS: Col[] = [
   { key: 'act', label: '操作', width: '176px' },
 ];
 
-/** 弹性列（只有图标列）的最小宽度：5 个图标一行，再多就换行 */
+/** 弹性列（只有图标列）的最小宽度：5 个图标一行，再多就换行。
+ *  桌面横滚靠 min-width；但 inline style 里的 min-width 无法被手机档媒体查询清零——
+ *  改由 CSS 变量持有（桌面 .tbl-wrap > table.emp 应用，手机档 min-width: 0 覆盖） */
 const ICON_COL_MIN = 128;
 
 const tableStyle = computed(() => {
   const fixed = cols.value.reduce((s, c) => s + (c.width ? parseInt(c.width, 10) : 0), 0);
   const flex = cols.value.filter((c) => !c.width).length;
-  return { minWidth: `${fixed + flex * ICON_COL_MIN}px`, width: '100%', tableLayout: 'fixed' as const };
+  return { width: '100%', tableLayout: 'fixed' as const, '--hh-min-w': `${fixed + flex * ICON_COL_MIN}px` };
 });
 
 const fullCols = ref(false);
@@ -198,6 +208,12 @@ const shown = computed(() => sortRows(props.rows, sort.value.key, sort.value.dir
 function toggleSort(key: string): void {
   if (sort.value.key === key) sort.value.dir = sort.value.dir === 2 ? 1 : 2;
   else sort.value = { key, dir: 2 };
+}
+
+/** 手机档排序入口（表头 ≤719 被 CSS 收掉）：字段下拉 + 升降按钮，语义与表头点击一致（换字段重置降序） */
+const sortCols = computed(() => cols.value.filter((c) => c.key !== 'icons' && c.key !== 'note' && c.key !== 'act'));
+function onSortKey(e: Event): void {
+  sort.value = { key: (e.target as HTMLSelectElement).value, dir: 2 };
 }
 
 function na(tip: string): string { return '—'; }
@@ -245,6 +261,87 @@ ${activeSource(r)}（活跃不跨轮复用，显示带数据时点）`;
 </script>
 
 <style scoped>
+/* ── 布局契约（v0.16.22）：本卡在 HeadhuntView 的 .page-primary 里（flex column 容器），
+   恒撑满视口剩余高度，表格在 .tbl-wrap 内部滚动——条件卡收起后列表吃掉全部死空间。
+   空态不收缩（用户反馈「列表窗口还是很低」）：卡片照常填满，空态两行字靠
+   table height:100% + td 默认 vertical-align:middle 垂直居中，不是顶在框顶 ── */
+.hh-result { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.hh-result > .panel-title, .hh-result > .dim { flex: 0 0 auto; }
+.hh-result:has(.empty) table.emp { height: 100%; }
+/* ── 手机档排序入口 / 全字段开关（桌面档）──
+   手机卡片化后没有表头：排序收进标题行下拉（换字段重置降序，与表头点击语义一致）；
+   「全字段」的手机档意义被卡片折叠吸收（字段差异全进展开区），隐藏。桌面档反之 */
+.hh-sort-wrap { display: none; align-items: center; gap: 4px; }
+.hh-sort-wrap select.in { max-width: 130px; }
+.hh-sort-wrap .btn { padding: 2px 8px; font-size: 11px; white-space: nowrap; }
+@media (max-width: 719px) {
+  .hh-sort-wrap { display: inline-flex; }
+  /* 特异性压过本 scoped 里后写的 .field（同 0,2,0 后写者赢，加 .panel-title 前缀抬到 0,3,0） */
+  .panel-title label.hh-full-toggle { display: none; }
+}
+
+/* 桌面横滚宽度由 CSS 变量持有（原 inline min-width 无法被手机档媒体查询清零） */
+.tbl-wrap > table.emp { min-width: var(--hh-min-w); }
+
+/* ── 手机档目标卡（G4，2026-12-07，用户确认 demo 方案）──────────
+   同一 DOM 的 Grid 变形（帮派战 targets.css 同款机制）：≤719 表头收掉、tr 变 3 列 Grid
+   （minmax(0,1fr) auto auto），td 按 data-td-key 落位。三套列集合（公司/搜索/全字段）共用
+   一套 per-key 规则——同 key 同落位，切「全字段」不影响排版（全字段档 level 单独一行）。
+   R1 名字(c1) | 总WS主数字(c3)；R2 公司·职位/在职形态(c1) | 在线·最后活跃(c3)；
+   R3 任职·Xan·连续 各一格（搜索档 等级|年龄）；R4 复制文案/发私信整行 36px + ▾。
+   图标列紧凑档隐藏——展开区「状态图标」kv 找回；备注列紧凑档隐藏——点卡展开后整行显示
+   （规范「隐藏信息必须有找回入口」）。空态/展开明细行跨整行（colspan 在 grid 里失效）。
+   权重：td[data-td-key] (0,2,0) 压过 employees.css 通用 td 规则，不依赖文件顺序 */
+@media (max-width: 719px) {
+  /* 表格退为普通块盒（employees.css 堆叠块的同一教训：不退块，Grid 行会被塞进
+     第一列的匿名单元格，整卡只剩几个字符宽——390px 实测名字截成 A...） */
+  .tbl-wrap > table.emp { display: block; min-width: 0; table-layout: auto; }
+  .tbl-wrap > table.emp tbody { display: block; }
+  .tbl-wrap > table.emp thead { display: none; }
+  .tbl-wrap > table.emp tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 3px 10px; padding: 9px 6px; border-bottom: 1px solid var(--c-border); cursor: pointer; }
+  .tbl-wrap > table.emp tbody tr:last-child { border-bottom: 0; }
+  .tbl-wrap > table.emp tbody tr td { padding: 0; border: 0; background: none; }
+  .tbl-wrap > table.emp tbody tr td[colspan] { grid-column: 1 / -1; }
+  .tbl-wrap > table.emp tbody tr.detail-row { display: block; padding-top: 2px; }
+  .tbl-wrap > table.emp tbody tr.detail-row td { display: block; }
+  /* R1：名字+徽标 | 总WS（涨跌徽标跟随；核验时间收展开区） */
+  td[data-td-key="name"] { grid-column: 1; order: 0; font-size: 13px; min-width: 0; }
+  td[data-td-key="name"] .user-link { font-weight: 700; }
+  td[data-td-key="ws"] { grid-column: 3; order: 1; justify-self: end; text-align: right; white-space: nowrap; }
+  td[data-td-key="ws"] .at { display: none; }
+  /* R2：在职形态 / 公司·职位 | 在线·最后活跃 */
+  td[data-td-key="job"], td[data-td-key="company"] { grid-column: 1; order: 2; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  td[data-td-key="lastActive"] { grid-column: 3; order: 3; justify-self: end; text-align: right;
+    font-size: 11px; color: var(--c-dim); }
+  /* R3：数字行（公司/全字段 = 任职·Xan·连续 各一格；搜索档 = 等级|年龄；全字段档 level 单独一行）。
+     数字格 flex + ::before 读 data-label——裸数字没有标签读不懂（1.8 是什么？） */
+  td[data-td-key="tenure"], td[data-td-key="xan"], td[data-td-key="streak"],
+  td[data-td-key="level"], td[data-td-key="age"] { display: flex; align-items: baseline; gap: 3px; }
+  td[data-td-key="tenure"]::before, td[data-td-key="xan"]::before, td[data-td-key="streak"]::before,
+  td[data-td-key="level"]::before, td[data-td-key="age"]::before { content: attr(data-label);
+    color: var(--c-dim); font-size: 11px; flex-shrink: 0; }
+  .t-company td[data-td-key="tenure"], .t-full td[data-td-key="tenure"] { grid-column: 1; order: 4; }
+  .t-company td[data-td-key="xan"], .t-full td[data-td-key="xan"] { grid-column: 2; order: 5; }
+  .t-company td[data-td-key="streak"], .t-full td[data-td-key="streak"] { grid-column: 3; order: 6; justify-self: end; text-align: right; }
+  .t-search td[data-td-key="level"] { grid-column: 1; order: 4; }
+  .t-search td[data-td-key="age"] { grid-column: 2; order: 5; }
+  .t-full td[data-td-key="level"] { grid-column: 1; order: 7; }
+  /* 图标列：紧凑档隐藏（展开区「状态图标」kv 找回全名） */
+  td[data-td-key="icons"] { display: none; }
+  /* 备注：紧凑档隐藏；点卡展开后整行显示（本表展开类是 picked，与帮派战的 expanded 不同名） */
+  td[data-td-key="note"] { display: none; }
+  tr.picked td[data-td-key="note"] { display: block; grid-column: 1 / -1; order: 8; }
+  tr.picked td[data-td-key="note"] .note-in { width: 100%; min-height: 36px; font-size: 13px; }
+  /* R4：操作行（复制文案/发私信 36px 触控钮 + 已联系徽标 + ▾ 展开提示） */
+  td[data-td-key="act"] { grid-column: 1 / -1; order: 9; display: flex; align-items: center; gap: 8px; }
+  td[data-td-key="act"] .btn { flex: 1 1 0; min-width: 0; min-height: 36px; padding: 6px 10px; font-size: 13px; }
+  td[data-td-key="act"] .ct { flex-shrink: 0; }
+  td[data-td-key="act"]::after { content: "▾"; color: var(--c-dim); font-size: 12px; flex-shrink: 0;
+    transition: transform .2s; }
+  tr.picked td[data-td-key="act"]::after { transform: rotate(180deg); }
+}
+
 .field { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--c-dim); }
 .ic-col { text-align: left; white-space: normal; }
 /* 图标挤成一行会被 td 的 overflow:hidden 裁掉，所以用 flex 容器包起来：列宽不够就换行 */
@@ -272,6 +369,11 @@ ${activeSource(r)}（活跃不跨轮复用，显示带数据时点）`;
 
 
 .empty { padding: 22px 10px; text-align: center; }
+/* 手机档空态文字左对齐：td colspan 跨整个表宽（~1500px），居中的文字落在横滚区外——
+   390px 视口里要横向滚动才能看到空态提示（实机核对抓到）；左对齐保证文字在可视区左端 */
+@media (max-width: 719px) {
+  .empty { text-align: left; }
+}
 .empty .t { color: var(--c-text); font-size: 13px; margin-bottom: 4px; }
 .empty .d { color: var(--c-dim); font-size: 12px; }
 tr.picked td { box-shadow: inset 2px 0 0 var(--c-accent); }

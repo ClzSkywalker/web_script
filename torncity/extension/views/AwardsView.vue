@@ -2,7 +2,6 @@
   <div class="aw-page" :data-state="st.dataState">
     <div class="page-head">
       <h1>荣誉奖项</h1>
-      <span class="route dim">#/awards</span>
       <span v-if="st.lastFullAt" class="route dim">· 进度更新于 {{ fmtClockAuto(st.lastFullAt) }}</span>
     </div>
 

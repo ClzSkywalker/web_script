@@ -129,6 +129,20 @@
             </div>
           </div>
           <div class="fw-sec">
+            <div class="fw-sec-t">排序<span class="th-q" :data-tip="SORT_TIP" :title="SORT_TIP">?</span></div>
+            <!-- 卡片化后手机端没有表头可点：排序入口收进抽屉，直绑 store 三态 sort（与桌面表头同源）。
+                 换字段重置为升序（toggleSort 同语义）；方向按钮只在已选字段时出现，选「默认序」即回默认 -->
+            <div class="fw-sort-row">
+              <select class="in" :value="st.sort.key ?? ''" @change="onSortKey">
+                <option value="">默认序（出院优先）</option>
+                <option v-for="(label, key) in SORT_LABEL" :key="key" :value="key">{{ label }}</option>
+              </select>
+              <button v-if="st.sort.key" class="btn fw-sort-dir" :title="SORT_TIP" @click="toggleDir">
+                {{ st.sort.dir === 1 ? '↑ 升序' : '↓ 降序' }}
+              </button>
+            </div>
+          </div>
+          <div class="fw-sec">
             <div class="fw-sec-t">其它</div>
             <div class="fw-sec-c">
               <label class="tgt-f"><input type="checkbox" :checked="st.filters.revivableOnly" @change="st.filters.revivableOnly = !st.filters.revivableOnly">可复活</label>
@@ -154,6 +168,8 @@
 // 同一 filters.region 字段，手机上分布条由 targets.css 隐藏（≤719 它要占掉近一屏高度）。
 // 移动档（§6.4 G5）：桌面工具条与移动筛选行双 DOM 共存（CSS 断点切换，无 JS 测量），
 // 抽屉内控件直接绑 store（无草稿态），激活条件 chips 可单独移除。
+// 排序（2026-12-07）：卡片化后手机端无表头，排序入口收进抽屉「排序」区（下拉 + 升降），
+// 直绑 store 三态 sort；当前排序以 chip 展示（点掉回默认序），重置按钮不碰它（展示偏好）。
 import { computed, ref } from 'vue';
 import { useFactionWarStore } from '../../lib/stores/factionWar';
 import { debounce } from '../../lib/utils/async';
@@ -178,6 +194,12 @@ const REGION_TIP = '点击地区 = 只看该地区的成员（单选；再点一
 
 const ONLINE_LABEL: Record<OnlineState, string> = { Online: '在线', Idle: '闲置', Offline: '离线' };
 
+/** 排序字段中文名（chip 文案用；与表头 label 同口径，SortKey 见 lib/faction-war/types.ts） */
+const SORT_LABEL: Record<string, string> = {
+  hospitalUntil: '出院', bs: 'BS', ff: 'FF', level: 'Lv', lastActionTs: '最后行动', online: '在线', name: '名字',
+};
+const SORT_TIP = '与桌面表头点击同源：换字段重置为升序，无数据成员恒排最后；选「默认序」恢复（在院优先按出院时间，不在院按 XID）';
+
 // 搜索防抖（EmployeesFilterBar 同款 300ms）
 const pushQ = debounce((v: string) => { st.filters.q = v; }, 300);
 function onSearch(e: Event) { pushQ((e.target as HTMLInputElement).value); }
@@ -197,6 +219,18 @@ function toggleLocation(v: Location) {
 function toggleRegion(region: Region | null) {
   const key = regionKey(region);
   st.filters.region = st.filters.region === key ? null : key;
+}
+
+/** 抽屉排序下拉：空值 = 回默认序；换字段重置为升序（store.toggleSort 同语义，直接写三态状态） */
+function onSortKey(e: Event) {
+  const v = (e.target as HTMLSelectElement).value;
+  if (!v) { st.sort.key = null; st.sort.dir = 0; return; }
+  if (st.sort.key !== v) { st.sort.key = v; st.sort.dir = 1; }
+}
+
+/** 升 ⇄ 降（回默认走下拉选「默认序」或点掉排序 chip） */
+function toggleDir() {
+  st.sort.dir = st.sort.dir === 1 ? 2 : 1;
 }
 
 /** 可空数字过滤器统一处理：空/非法 → null（该侧不限） */
@@ -219,6 +253,10 @@ const activeChips = computed(() => {
   if (f.bsMin != null || f.bsMax != null) chips.push({ key: 'bs', label: `BS ${rangeLabel(f.bsMin, f.bsMax)}` });
   if (f.revivableOnly) chips.push({ key: 'rev', label: '可复活' });
   if (f.showNoData) chips.push({ key: 'nodata', label: '未收录' });
+  // store 初始三态就是 出院+升序，而 sortMembers 的 hospitalUntil 分支与 defaultOrder 同序——
+  // 这个组合等价「默认序」，不是用户主动排的，不弹 chip（否则页面一打开就挂着「排序：出院 升」）
+  const isDefaultSort = st.sort.key === 'hospitalUntil' && st.sort.dir === 1;
+  if (st.sort.key && !isDefaultSort) chips.push({ key: 'sort', label: `排序：${SORT_LABEL[st.sort.key] ?? st.sort.key} ${st.sort.dir === 1 ? '升' : '降'}` });
   return chips;
 });
 
@@ -240,10 +278,11 @@ function removeChip(key: string) {
   if (key === 'level') { f.levelMin = null; f.levelMax = null; return; }
   if (key === 'bs') { f.bsMin = null; f.bsMax = null; return; }
   if (key === 'rev') { f.revivableOnly = false; return; }
-  if (key === 'nodata') { f.showNoData = false; }
+  if (key === 'nodata') { f.showNoData = false; return; }
+  if (key === 'sort') { st.sort.key = null; st.sort.dir = 0; }
 }
 
-/** 重置全部过滤条件（含地区——移动档它是抽屉的一部分；分组开关不动——展示偏好非过滤条件） */
+/** 重置全部过滤条件（含地区——移动档它是抽屉的一部分；分组开关 / 排序不动——展示偏好非过滤条件） */
 function resetAll() {
   pushQ.cancel();   // 先撤掉 pending 的搜索词，否则它会在重置后把旧 q 写回（300ms 窗口）
   Object.assign(st.filters, makeDefaultFilters());

@@ -285,6 +285,16 @@ describe('model', () => {
     expect(sortRows(rows, 'ws', -1).map((r) => r.playerId)).toEqual([2, 3, 1]);
   });
 
+  it('结果排序：lastActive 列 key 映射到 lastActiveTs 字段（此前点「最后活跃」表头是 NaN 原序空转）', () => {
+    const rows = [
+      { playerId: 1, lastActiveTs: 1_700_000_000 },
+      { playerId: 2, lastActiveTs: 1_700_000_840 },
+      { playerId: 3, lastActiveTs: null },
+    ] as unknown as ResultRow[];
+    expect(sortRows(rows, 'lastActive', -1).map((r) => r.playerId)).toEqual([2, 1, 3]);   // 最近活跃在前，缺失最后
+    expect(sortRows(rows, 'lastActive', 1).map((r) => r.playerId)).toEqual([1, 2, 3]);
+  });
+
   it('CSV 与文案', () => {
     const row = {
       playerId: 1, name: 'A, B', ws: 1000, wsAt: 0, icons: [], jobKind: 'system', jobName: 'Army',

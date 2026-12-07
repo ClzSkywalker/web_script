@@ -59,12 +59,20 @@ table.emp tbody tr.grp-row:hover td { background: #191d22; }
 .grp-cell b { color: #fff; margin-right: 8px; }
 .grp-cell .dim { margin-left: 8px; }
 
-/* ── 移动档目标卡（规范 §6「记录型 → 卡片列表」，2026-12-06；同日 v2 紧凑化）──────────
+/* ── 顶栏摘要条（FactionWarView .fw-top-sum，2026-12-07 方案 A）──────────
+   桌面档：就是原快照信息行（12px dim 文本 + 行尾阅兵进度徽标），pointer-events 关闭
+   ——点击展开行为只属于手机档，桌面点了不应切换手机档的 topbarOpen 持久化状态 */
+.fw-top-sum { font-size: 12px; pointer-events: none; }
+.fw-top-sum .fw-sum-txt { min-width: 0; }
+.fw-top-sum .fw-sum-badge { margin-left: 6px; }
+
+/* ── 移动档目标卡（规范 §6「记录型 → 卡片列表」，2026-12-06；同日 v2 紧凑化；v3 再压 padding）─
    同一 DOM 的 Grid 变形（同员工表 .tbl-stack，TargetsTable 传 stack + 列标 m）。
    v2（用户反馈一屏只看得到 2 张）：2 列 → 3 列网格 minmax(0,1fr) auto auto，6 行压成 4 行——
    R1 名字(c1) | 在线徽标(c2) | Lv(c3)；R2 状态(c1-2，含住院倒计时) | 最后行动(c3 右对齐暗字)；
    R3 BS(c1-2) | FF(c3)；R4 私聊/打整行 36px 按钮（卡内动作钮按「表格行 ≥36px」档，
-   非 .btn 工具条的 40px 档）。出院列紧凑档隐藏——住院剩余已在状态格里，点卡片展开补
+   非 .btn 工具条的 40px 档）。v3（用户反馈顶栏 + 卡片仍占空间）：padding 9→6px、行距 4→3px，
+   触控目标（36px 动作钮）不动。出院列紧凑档隐藏——住院剩余已在状态格里，点卡片展开补
    「出院 | 最后行动」一行（Grid 自动落位：显式 grid-column + order 次序，展开行恰好补在
    R3 前；规范「隐藏信息必须有找回入口」由点卡展开承担，桌面端 tr.expanded 无样式无副作用）。
    权重纪律：per-key 规则带 m-stay/m-popin 前缀压过 employees.css 基础块；tr[title] 只命中
@@ -73,7 +81,7 @@ table.emp tbody tr.grp-row:hover td { background: #191d22; }
 @media (max-width: 719px) {
   .tbl-stack > table.emp tbody tr { cursor: default; }
   .tbl-stack > table.emp tbody tr[title] { cursor: pointer; grid-template-columns: minmax(0, 1fr) auto auto;
-    gap: 4px 10px; padding: 9px 4px; }
+    gap: 3px 10px; padding: 6px 4px; }
   /* 分组标题行跨整行（colspan 在 grid 里无效）；标题与人数徽标不收缩（防止逐字竖排） */
   .tbl-stack > table.emp tbody tr.grp-row td { grid-column: 1 / -1; cursor: default; }
   .tbl-stack > table.emp tbody tr.grp-row td b,
@@ -113,6 +121,21 @@ table.emp tbody tr.grp-row:hover td { background: #191d22; }
   .fw-legend-help { display: none; }
   /* 抽屉「地区」区的胶囊沿用触控加大档 */
   .rchip { padding: 7px 12px; }
+  /* ── 顶栏摘要条折叠（方案 A，2026-12-07）──────────
+     标题隐藏（顶栏 header 已标明「Torn 工作台」，页面身份由摘要条承担）；工具区默认折叠，
+     .fw-top-open 展开；无快照（首次进页）时 .fw-top-nosnap 常显——输入 ID 加载是必经路径。
+     信息行变摘要条：单行截断 + ▾，flex 布局让进度徽标不被 ellipsis 吃掉；卡片内可点 */
+  .fw-top .panel-title { display: none; }
+  .fw-top .toolbar { display: none; }
+  .fw-top.fw-top-open .toolbar,
+  .fw-top.fw-top-nosnap .toolbar { display: flex; }
+  .fw-top-sum { display: flex; align-items: center; gap: 8px; pointer-events: auto; cursor: pointer;
+    user-select: none; padding: 4px 0; }
+  .fw-top-sum .fw-sum-txt { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .fw-top-sum .fw-sum-badge { margin-left: 0; flex-shrink: 0; }
+  .fw-top-sum::after { content: "▾"; color: var(--c-dim); flex-shrink: 0; font-size: 12px;
+    transition: transform .2s; }
+  .fw-top-open .fw-top-sum::after { transform: rotate(180deg); }
 }
 
 /* ── G5 移动档筛选抽屉（≤719，2026-12-06）──────────
@@ -144,6 +167,10 @@ table.emp tbody tr.grp-row:hover td { background: #191d22; }
   .fw-sec-c .tgt-f input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--c-accent); }
   .fw-num-row { display: flex; align-items: center; gap: 8px; }
   .fw-num-row .in { flex: 1 1 0; min-width: 0; }
+  /* 排序区（2026-12-07）：下拉占满 + 方向按钮等宽（.btn 手机档 min-height 40px） */
+  .fw-sort-row { display: flex; align-items: center; gap: 8px; }
+  .fw-sort-row .in { flex: 1 1 0; min-width: 0; }
+  .fw-sort-row .fw-sort-dir { flex: 0 0 auto; min-width: 88px; }
   .fw-sheet-f { display: flex; gap: 8px; margin-top: 16px; }
   .fw-sheet-f .btn { flex: 1; }
 }

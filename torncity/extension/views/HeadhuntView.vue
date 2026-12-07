@@ -1,5 +1,9 @@
 <template>
-  <div class="page-shell">
+  <!-- 布局契约（v0.16.22）：根 .page（height:100%），条件/进度/历史行 = 自然高度，
+       结果卡 = .page-primary 填满视口剩余高度、表格在 .tbl-wrap 内部滚动——
+       条件卡收起后死空间全部让给列表（此前 .page-shell 纯页面流，卡片下方全是空白）；
+       降级：顶部内容 + 列表地板超过视口时 .content 整页滚动（契约自带） -->
+  <div class="page page-shell">
     <div class="page-head">
       <div>
         <div class="panel-title" style="font-size:15px">挖人</div>
@@ -28,7 +32,33 @@
       <span class="dim">其余模块的 API 请求会自动排队</span>
     </div>
 
-    <div class="card">
+    <div class="card hh-cond">
+      <!-- ── 摘要行（常驻，2026-12-07）：条件卡默认收起，非默认条件以短 chip 摘要；
+           主按钮常驻右侧——折叠态不展开也能直接开跑（运行态换成 暂停/继续/取消）── -->
+      <div class="hh-sum">
+        <button type="button" class="hh-sum-btn" title="展开 / 收起挖人条件"
+                @click="st.setFiltersFolded(!st.filtersFolded)">
+          <span class="hh-arrow" :class="{ open: !st.filtersFolded }">▾</span>
+          <b>挖人条件</b>
+          <span class="hh-chips">
+            <span v-for="c in condChips.slice(0, 4)" :key="c" class="hh-chip">{{ c }}</span>
+            <span v-if="condChips.length > 4" class="hh-chip">+{{ condChips.length - 4 }}</span>
+            <span v-if="!condChips.length" class="dim">未设条件（展开设置）</span>
+          </span>
+          <span class="dim hh-est">预计约 {{ st.estimate.requests }} 次请求</span>
+          <span v-if="st.saveError" class="warn-txt" title="条件改动写库失败，展开检查">条件未存上</span>
+        </button>
+        <div class="hh-sum-act">
+          <template v-if="st.running">
+            <button v-if="!st.paused" class="btn" @click="st.pause()">暂停</button>
+            <button v-else class="btn" @click="st.resume()">继续</button>
+            <button class="btn btn-danger" @click="st.cancel()">取消（保留结果）</button>
+          </template>
+          <button v-else class="btn btn-pri" :disabled="!st.canStart" @click="st.start()">开始挖！</button>
+        </div>
+      </div>
+
+      <div v-show="!st.filtersFolded" class="hh-body">
       <!-- ── 公司员工档 ── -->
       <template v-if="st.source === 'company'">
         <div class="filters">
@@ -278,6 +308,7 @@
         </template>
         <button v-else class="btn btn-pri" :disabled="!st.canStart" @click="st.start()">开始挖！</button>
       </div>
+      </div><!-- /hh-body 条件区折叠容器 -->
     </div>
 
     <!-- ── 进度 ── -->
@@ -327,18 +358,20 @@
       </template>
     </div>
 
-    <ResultTable
-      :rows="shownRows"
-      :is-search="st.source === 'search'"
-      :cover-text="coverText"
-      :empty-title="emptyTitle"
-      :empty-hint="emptyHint"
-      :marks="viewRunId === 'current' ? marksMap : undefined"
-      @note="st.setNote"
-      @pitch="openCompose"
-      @copy="copyPitch"
-      @export="st.exportCsv"
-    />
+    <div class="page-primary">
+      <ResultTable
+        :rows="shownRows"
+        :is-search="st.source === 'search'"
+        :cover-text="coverText"
+        :empty-title="emptyTitle"
+        :empty-hint="emptyHint"
+        :marks="viewRunId === 'current' ? marksMap : undefined"
+        @note="st.setNote"
+        @pitch="openCompose"
+        @copy="copyPitch"
+        @export="st.exportCsv"
+      />
+    </div>
   </div>
 </template>
 
@@ -347,7 +380,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { browser } from '#imports';
 import { fmtClockAuto, fmtTimeSecMs } from '../lib/utils/format';
-import { DURATIONS, useHeadhuntStore } from '../lib/stores/headhunt';
+import { DURATIONS, HEADHUNT_DEFAULT_LIMITS, useHeadhuntStore } from '../lib/stores/headhunt';
 import { buildPitch, impliedRequestCap, pagesScanned, type ResultRow } from '../lib/headhunt';
 import { toast } from '../components/toast';
 import ResultTable from './headhunt/ResultTable.vue';
@@ -368,6 +401,59 @@ onBeforeUnmount(() => window.removeEventListener('focus', onWindowFocus));
 
 const impliedRequests = computed(() => impliedRequestCap(st.limits.maxDurationMs));
 const suggested = computed(() => st.suggestWsMin());
+
+/**
+ * 折叠摘要行上的条件 chips：只列「非默认」的条件，默认值不占位（2026-12-07）。
+ * 展示层映射（值→短文案），条件语义以 lib/headhunt 为准；最多显示 4 枚，其余 +N。
+ */
+const condChips = computed<string[]>(() => {
+  const out: string[] = [];
+  if (st.idMode) out.push(`直查 ${st.idCount} 人`);
+  if (st.source === 'company') {
+    const c = st.company;
+    if (c.starsMin > 1 || c.starsMax < 10) out.push(c.starsMin === c.starsMax ? `${c.starsMin}★` : `${c.starsMin}★~${c.starsMax}★`);
+    if (c.tenureMin != null) out.push(`任职≥${c.tenureMin}天`);
+    if (c.tenureMax != null) out.push(`任职≤${c.tenureMax}天`);
+    if (c.lastActiveHours) out.push(`${c.lastActiveHours}h内活跃`);
+    if (c.scope === 'picked') out.push(c.companyIds.length ? `${c.companyIds.length} 家公司` : '全部公司（未挑选）');
+    if (c.positions.length) out.push(`${c.positions.length} 个职位`);
+  } else if (!st.idMode) {
+    const s = st.sys;
+    if (s.name.trim()) out.push(`名:${s.name.trim()}`);
+    const JOB: Record<string, string> = { not: '不在玩家公司', none: '仅无业', job: '仅系统职业', in: '在玩家公司' };
+    if (s.company !== 'any') out.push(JOB[s.company] ?? s.company);
+    if (s.faction !== 'any') out.push(s.faction === 'ids' ? '帮派:id' : s.faction === 'in' ? '有帮派' : '无帮派');
+    if (s.gender !== 'any') out.push({ male: '男', female: '女', enby: 'enby' }[s.gender] ?? s.gender);
+    if (s.married !== 'any') out.push(s.married === 'yes' ? '已婚' : '未婚');
+    for (const t of STATES) if (s[t.key] !== 'any') out.push(`${t.label}:${s[t.key] === 'yes' ? '是' : '否'}`);
+    if (s.levelMin != null) out.push(`Lv≥${s.levelMin}`);
+    if (s.levelMax != null) out.push(`Lv≤${s.levelMax}`);
+    if (s.ageMin != null) out.push(`年龄≥${s.ageMin}天`);
+    if (s.ageMax != null) out.push(`年龄≤${s.ageMax}天`);
+    if (s.offencesMin != null) out.push(`犯罪≥${s.offencesMin}`);
+    if (s.offencesMax != null) out.push(`犯罪≤${s.offencesMax}`);
+    if (s.active !== 'any') out.push({ now: '15分钟内', recent: '1小时内', hour: '最近1小时', day: '今天', week: '本周', month: '本月' }[s.active] ?? s.active);
+    if (s.sort === 'asc') out.push('最久未动优先');
+  }
+  const u = st.custom;
+  if (u.wsMin != null) out.push(`WS≥${fmtNum(u.wsMin)}`);
+  if (u.wsMax != null) out.push(`WS≤${fmtNum(u.wsMax)}`);
+  if (u.xanMin != null) out.push(`Xan≥${u.xanMin}`);
+  if (u.xanMax != null) out.push(`Xan≤${u.xanMax}`);
+  if (u.streakMin != null) out.push(`连续≥${u.streakMin}天`);
+  if (u.streakMax != null) out.push(`连续≤${u.streakMax}天`);
+  if (u.banJobs.length) out.push(`屏蔽 ${u.banJobs.length} 职业`);
+  if (u.contactedWithinDays != null) out.push(`${u.contactedWithinDays}天内联系过`);
+  if (u.excludeMine) out.push('排除我司');
+  if (u.excludeHistory) out.push('排除历史');
+  // 停止条件只在偏离默认时占位（默认 10 个 / 10 分钟不占位，与「默认值不占位」口径一致）
+  if (!st.idMode) {
+    if (st.limits.maxResults !== HEADHUNT_DEFAULT_LIMITS.maxResults) out.push(`命中 ${st.limits.maxResults} 个停`);
+    if (st.limits.maxDurationMs !== HEADHUNT_DEFAULT_LIMITS.maxDurationMs) out.push(`${st.limits.maxDurationMs / 60000} 分钟`);
+  }
+  return out;
+});
+
 const phaseText = computed(() => {
   const p = st.progress;
   if (!p) return '—';
@@ -509,6 +595,27 @@ function toggleContactCooldown(on: boolean): void {
 <style scoped>
 .page-shell { display: flex; flex-direction: column; gap: 10px; }
 .page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+/* ── 条件卡折叠（2026-12-07，用户反馈「条件一大堆但列表很短」）──────────
+   摘要行常驻：左区（可点）= ▾ + 条件 chips 摘要 + 预计请求数；右侧主按钮常驻（折叠态可直接开跑）。
+   条件区 v-show 收起，展开态记忆在 settings（headhunt.filtersFolded）；运行中 store 自动收起一次 */
+.hh-sum { display: flex; align-items: center; gap: 10px; }
+.hh-sum-btn { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0;
+  background: none; border: 0; color: var(--c-text); font-family: inherit; font-size: 12px;
+  cursor: pointer; padding: 2px 0; text-align: left; }
+.hh-sum-btn b { color: #fff; flex-shrink: 0; }
+.hh-arrow { color: var(--c-dim); flex-shrink: 0; transition: transform .2s; }
+.hh-arrow.open { transform: rotate(180deg); }
+.hh-chips { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; min-width: 0; }
+.hh-chip { font-size: 10.5px; padding: 1px 7px; border-radius: 9px; border: 1px solid var(--c-border);
+  color: var(--c-text); background: #22272d; white-space: nowrap; }
+.hh-est { flex-shrink: 0; }
+.hh-sum-act { display: flex; gap: 8px; flex-shrink: 0; }
+.hh-body { margin-top: 10px; }
+@media (max-width: 719px) {
+  .page-head .dim { display: none; }     /* 页头两行说明手机档收掉（语义已在控件释义里）；说明嵌在子 div 里，不能写 > */
+  .hh-est { display: none; }             /* 摘要行手机档去掉请求数，太挤 */
+  .hh-sum-act .btn { padding: 6px 10px; min-height: 36px; }   /* 主按钮触控档 */
+}
 .seg { display: flex; gap: 4px; }
 .seg button { background: #2a2f36; border: 1px solid #3d444d; border-radius: 5px; color: var(--c-text);
   padding: 3px 10px; font-size: 11.5px; cursor: pointer; font-family: inherit; }

@@ -14,11 +14,16 @@
       </div>
       <div v-if="st.ffWait" class="page-section"><div class="banner warn">{{ st.ffWait }}</div></div>
 
-      <!-- 顶部：帮派加载 + 阅兵控制 + 快照信息 -->
+      <!-- 顶部：帮派加载 + 阅兵控制 + 快照信息
+           移动档（≤719，方案 A 摘要条折叠）：顶栏是 .page-primary 契约下唯一不滚动的大块，
+           ~310px 控件堆叠把列表挤成半屏。手机档隐藏标题、折叠工具区，信息行变成摘要条
+           （单行截断 + ▾，点击展开/收起工具区，展开态持久化 topbarOpen）；无快照时工具区
+           常显（首次进页面必须能输 ID）。桌面档 CSS 不动：信息行 pointer-events 关闭，
+           点击行为只在手机档生效（无 JS 视口测量，与 G5 双 DOM 纪律一致） -->
       <div class="page-section">
-        <div class="card">
+        <div class="card fw-top" :class="{ 'fw-top-open': st.topbarOpen, 'fw-top-nosnap': !st.snap }">
           <div class="panel-title">帮派战目标看板</div>
-          <div class="toolbar">
+          <div class="toolbar fw-top-tools">
             <select v-if="st.cachedFactions.length" class="in" style="width:250px" :value="''"
               title="直接装载已缓存的帮派快照（秒读，免重输 ID）" @change="onPickCached">
               <option value="" disabled>已缓存帮派（{{ st.cachedFactions.length }}）…</option>
@@ -43,14 +48,18 @@
             </button>
             <button class="btn" :disabled="!st.snap" @click="confirmClear = true">清缓存</button>
           </div>
-          <div v-if="st.snap" class="dim" style="font-size:12px">
-            <img v-if="st.snap.tagImage" :src="st.snap.tagImage" alt="" style="height:16px;vertical-align:-3px;margin-right:4px">
-            <b>{{ st.snap.factionName }}</b> [{{ st.snap.factionId }}]{{ st.snap.tag ? ` · [${st.snap.tag}]` : '' }}
-            · {{ st.snap.members.length }} 人
-            · 名册 {{ fmtTime(st.snap.membersScannedAt) }}<span class="dim">（{{ freshText }}）</span>
-            <span v-if="st.autoRefresh && st.refresherRole === 'follower'" class="dim" style="margin-left:4px" title="多标签页保护：同一时刻只有一个看板页在请求官方接口，避免多开把频控打满">· 其它标签页在刷新</span>
-            · {{ st.snap.ffScannedAt ? `阅兵 ${fmtTime(st.snap.ffScannedAt)}` : '未阅兵' }}
-            <span v-if="st.scanProgress" class="badge b-blue" style="margin-left:6px">阅兵进度 {{ st.scanProgress.done }}/{{ st.scanProgress.total }}</span>
+          <!-- 信息行 / 手机摘要条：阅兵进度徽标提为独立子元素（摘要条单行截断时进度仍可见） -->
+          <div v-if="st.snap" class="dim fw-top-sum" title="点此展开/收起顶部工具区"
+            @click="st.setTopbarOpen(!st.topbarOpen)">
+            <span class="fw-sum-txt">
+              <img v-if="st.snap.tagImage" :src="st.snap.tagImage" alt="" style="height:16px;vertical-align:-3px;margin-right:4px">
+              <b>{{ st.snap.factionName }}</b> [{{ st.snap.factionId }}]{{ st.snap.tag ? ` · [${st.snap.tag}]` : '' }}
+              · {{ st.snap.members.length }} 人
+              · 名册 {{ fmtTime(st.snap.membersScannedAt) }}<span class="dim">（{{ freshText }}）</span>
+              <span v-if="st.autoRefresh && st.refresherRole === 'follower'" class="dim" style="margin-left:4px" title="多标签页保护：同一时刻只有一个看板页在请求官方接口，避免多开把频控打满">· 其它标签页在刷新</span>
+              · {{ st.snap.ffScannedAt ? `阅兵 ${fmtTime(st.snap.ffScannedAt)}` : '未阅兵' }}
+            </span>
+            <span v-if="st.scanProgress" class="badge b-blue fw-sum-badge">阅兵进度 {{ st.scanProgress.done }}/{{ st.scanProgress.total }}</span>
           </div>
         </div>
       </div>

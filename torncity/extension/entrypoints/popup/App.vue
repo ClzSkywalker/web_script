@@ -5,6 +5,7 @@
     <div class="top-mid">
       <span class="dim" :class="{ hidden: !app.companyLine }">{{ app.companyLine }}</span>
       <span v-if="backup.overdue" class="badge b-yellow" title="已超过提醒阈值未自动备份" style="cursor:pointer" @click="router.push('/settings')">待备份</span>
+      <span v-if="backup.conflictCount" class="badge b-yellow" title="跨设备同步冲突待裁决" style="cursor:pointer" @click="router.push('/settings')">冲突 {{ backup.conflictCount }}</span>
       <span class="badge" :class="app.keyConfigured ? 'b-green' : 'b-gray'" title="API key 状态">
         {{ app.keyConfigured ? 'key 已配置' : '未配置' }}
       </span>

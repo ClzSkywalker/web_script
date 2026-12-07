@@ -196,6 +196,12 @@
         <button class="btn" :disabled="bk.running" @click="bk.manualNow()">完整备份（manual 轮次）</button>
       </div>
 
+      <div v-if="bk.conflictCount" class="form-row" style="margin-top:10px;align-items:center;flex-wrap:wrap">
+        <span class="badge b-yellow">跨设备同步冲突 {{ bk.conflictCount }} 行待裁决</span>
+        <button class="btn" @click="openConflicts">打开裁决</button>
+        <span class="dim" style="font-size:12px">裁决前冲突分片不上传也不被覆盖，其余数据照常同步</span>
+      </div>
+
       <div class="panel-title" style="margin-top:16px">恢复</div>
       <div class="dim" style="font-size:12px;margin-bottom:8px;line-height:1.8">
         <b>换设备（主力路径）</b>：① 在下方「WebDAV 云备份」填好网盘、勾选启用并「保存并测试」→ ② 点「从云端恢复」。
@@ -254,6 +260,10 @@
       <div class="kv" style="margin-top:8px">
         <span class="k">上次云同步</span>
         <span>{{ fmtTs(bk.wdLastSyncAt) }} <span v-if="bk.wdLastError" class="c-yellow">⚠ {{ bk.wdLastError }}</span></span>
+      </div>
+      <div v-if="bk.wdRemoteMeta" class="kv" style="margin-top:4px">
+        <span class="k">云端上次更新</span>
+        <span class="dim" style="font-size:12px">设备 {{ bk.wdRemoteMeta.deviceId.split('-')[0] }}<template v-if="bk.wdRemoteMeta.appVersion"> · v{{ bk.wdRemoteMeta.appVersion }}</template><template v-if="bk.wdRemoteMeta.lastSyncAt"> · {{ fmtTs(bk.wdRemoteMeta.lastSyncAt) }}</template></span>
       </div>
     </div>
 
@@ -314,18 +324,62 @@
         <button class="btn btn-pri" @click="report = null">好的</button>
       </div>
     </AppModal>
+    <AppModal :open="conflictOpen" @close="conflictOpen = false" width="640px">
+      <div class="panel-title">跨设备同步冲突（{{ items.length }} 行）</div>
+      <div class="dim" style="font-size:12px;margin-bottom:10px">两边在最近一次同步之后都改了这些行，请逐行裁决；落选一方的值会自动归档，选错可找回。采集数据（经营/快照/周报/日志）已按行内时间自动合并，不在此列。</div>
+      <div style="max-height:400px;overflow-y:auto;display:grid;gap:10px">
+        <div v-for="it in items" :key="it.id" style="border:1px solid var(--border,#2e353d);border-radius:8px;padding:10px;display:grid;gap:8px">
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <span class="dim" style="font-size:12px;font-family:var(--font-mono,monospace)">{{ fileLabel(it.domainId) }}</span>
+            <b>{{ domainLabel(it.domainId) }} · {{ it.key }}</b>
+            <span v-if="sugSide(it)" class="badge b-yellow" style="margin-left:auto">建议 · {{ sugSide(it) === 'local' ? '本机较新' : '云端较新' }}</span>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+            <div style="background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.1);border-radius:8px;padding:8px 10px;min-width:0" :style="pickStyle(it.id, 'local')">
+              <div class="dim" style="font-size:12px"><b style="color:inherit">本机</b> · {{ tsLabel(it.local) }}</div>
+              <div style="font-size:13px;overflow-wrap:anywhere">{{ rowDisplay(it.local, it.domainId) }}</div>
+            </div>
+            <div style="background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.1);border-radius:8px;padding:8px 10px;min-width:0" :style="pickStyle(it.id, 'cloud')">
+              <div class="dim" style="font-size:12px"><b style="color:inherit">云端</b> · {{ tsLabel(it.remote) }}</div>
+              <div style="font-size:13px;overflow-wrap:anywhere">{{ rowDisplay(it.remote, it.domainId) }}</div>
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <template v-if="!picks[it.id]">
+              <button class="btn" @click="setPick(it.id, 'local')">保留本机</button>
+              <button class="btn" @click="setPick(it.id, 'cloud')">采用云端</button>
+            </template>
+            <template v-else>
+              <span class="badge" :class="picks[it.id] === 'local' ? 'b-green' : 'b-yellow'">✓ {{ picks[it.id] === 'local' ? '保留本机' : '采用云端' }}</span>
+              <button class="btn" style="padding:2px 8px;font-size:12px" @click="picks[it.id] = undefined">重选</button>
+            </template>
+          </div>
+        </div>
+        <div v-if="!items.length" class="dim">没有待裁决的冲突。</div>
+      </div>
+      <div class="dim" style="font-size:12px;margin-top:10px">已裁决 <b style="color:inherit">{{ resolvedCount }}</b> / {{ items.length }} · 全部裁决后点「继续同步」把结果推上云端</div>
+      <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;align-items:center">
+        <button class="btn" :disabled="resolvedCount === items.length" @click="pickAll('local')">全部保留本机</button>
+        <button class="btn" :disabled="resolvedCount === items.length" @click="pickAll('cloud')">全部采用云端</button>
+        <span style="flex:1"></span>
+        <button class="btn" @click="conflictOpen = false">稍后处理</button>
+        <button class="btn btn-pri" :disabled="resolvedCount < items.length || applying" @click="onResolve">继续同步</button>
+      </div>
+    </AppModal>
   </div>
 </template>
 
 <script setup lang="ts">
 // 设置页（旧 js/pages/settings.js 的组件化，行为等价）：
 // key 校验先行后存 / 仅保存时 userBasic 补玩家名 / 成功后跳员工页 / 阈值保存 / wipe 确认弹窗 / 备份与恢复
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useSettingsStore } from '../lib/stores/settings';
 import { useBackupStore, fmtTs } from '../lib/stores/backup';
 import { useIndustryStore } from '../lib/stores/industry';
 import { type FileImportResult } from '../lib/core/backup/io';
+import { getDomain, rowTs, type ConflictDecision, type ConflictItem } from '../lib/core/backup/registry';
+import { fmtDateTimeAuto } from '../lib/utils/format';
 import { toast } from '../components/toast';
 import AppModal from '../components/AppModal.vue';
 import ConfigSyncPanel from './settings/ConfigSyncPanel.vue';
@@ -363,6 +417,73 @@ const filesInput = ref<HTMLInputElement | null>(null);
 const overwriteMode = ref(false);
 const report = ref<FileImportResult[] | null>(null);
 
+// —— 跨设备同步冲突裁决（P3，docs/common/备份模块-需求文档.md §8.1；交互形态见 UI demo 定稿） ——
+const conflictOpen = ref(false);
+const picks = ref<Record<string, 'local' | 'cloud' | undefined>>({});
+const applying = ref(false);
+const items = computed<ConflictItem[]>(() => bk.conflicts);
+const resolvedCount = computed(() => items.value.filter((it) => picks.value[it.id]).length);
+
+function openConflicts(): void { picks.value = {}; conflictOpen.value = true; }
+function setPick(id: string, p: 'local' | 'cloud'): void { picks.value[id] = p; }
+function pickAll(p: 'local' | 'cloud'): void { for (const it of items.value) if (!picks.value[it.id]) picks.value[it.id] = p; }
+
+/** 裁决回填：resolveAll 内部已把全部清空的队列补传上云；有剩余行时保持弹窗可继续处理 */
+async function onResolve(): Promise<void> {
+  applying.value = true;
+  try {
+    const decisions: ConflictDecision[] = items.value.map((it) => ({ id: it.id, pick: picks.value[it.id] as 'local' | 'cloud' }));
+    const remaining = await bk.resolveAll(decisions);
+    picks.value = {};
+    conflictOpen.value = false;
+    toast(remaining === 0 ? '冲突已裁决并同步到云端' : `已裁决，剩余 ${remaining} 行待处理`, 'success');
+  } catch (e) {
+    toast('裁决失败：' + (e as Error).message, 'error', 5000);
+  } finally {
+    applying.value = false;
+  }
+}
+
+function fileLabel(domainId: string): string {
+  const d = getDomain(domainId);
+  if (!d) return domainId;
+  return d.group ? `${d.group}/${d.fileBase ?? d.id}.json` : `${d.fileBase ?? d.id}.json`;
+}
+function domainLabel(domainId: string): string { return getDomain(domainId)?.label ?? domainId; }
+
+/** 行内容展示：剥掉 keyPath，优先取可读字段（备注文本 / 设置值），其余 JSON 截断；undefined = 该行已删除（删 vs 改冲突） */
+function rowDisplay(row: Record<string, unknown> | undefined, domainId: string): string {
+  if (!row) return '（该行已删除）';
+  const d = getDomain(domainId);
+  const rest: Record<string, unknown> = { ...row };
+  if (d) delete rest[d.keyPath];
+  for (const k of ['text', 'note', 'value']) {
+    const v = rest[k];
+    if (typeof v === 'string' && v) return v.length > 90 ? v.slice(0, 90) + '…' : v;
+  }
+  const s = JSON.stringify(rest) ?? '{}';
+  return s.length > 90 ? s.slice(0, 90) + '…' : s;
+}
+function tsLabel(row: Record<string, unknown> | undefined): string {
+  if (!row) return '该行已删除';
+  const t = rowTs(row);
+  return t ? '修改于 ' + fmtDateTimeAuto(t) : '无修改时间';
+}
+/** 建议：两边都有行内修改时间且不同 → 较新的一方（设备墙钟不参与） */
+function sugSide(it: ConflictItem): 'local' | 'cloud' | '' {
+  const lt = rowTs(it.local);
+  const rt = rowTs(it.remote);
+  if (lt === undefined || rt === undefined || lt === rt) return '';
+  return lt > rt ? 'local' : 'cloud';
+}
+/** 选中态盒样式：胜出 = 品牌描边，落选 = 变暗 */
+function pickStyle(id: string, side: 'local' | 'cloud'): Record<string, string> {
+  const p = picks.value[id];
+  if (!p) return {};
+  if (p === side) return { borderColor: 'var(--accent,#27d2bf)' };
+  return { opacity: '0.42' };
+}
+
 const LEVELS: Record<number, string> = { 1: 'Public Only', 2: 'Minimal Access', 3: 'Limited Access', 4: 'Full Access' };
 const FULL_LEVEL = 4;
 
@@ -375,6 +496,9 @@ onMounted(async () => {
   await bk.refresh();
   await bk.loadWebdavForm();
 });
+
+// 手动「立即备份」在 SW 里检出冲突 → 自动弹裁决弹窗（conflictPromptId 由 store 自增）
+watch(() => bk.conflictPromptId, (v) => { if (v) openConflicts(); });
 
 async function onWipe() {
   await st.wipe();

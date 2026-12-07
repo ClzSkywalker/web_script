@@ -346,3 +346,140 @@ export function planImport(existingKeys: ReadonlySet<string>, rows: BackupRow[],
   }
   return { toWrite, stats };
 }
+
+// —— 轻量同步（P3，需求 §8.1）：同步基线 / 增量检测 / 行级 3-way ——
+// 判定只看内容 hash 与行内时间戳（ts / updated，采集/编辑时刻），设备墙钟不参与（行业调研共识）。
+
+/** 参与行级 3-way 的用户数据域；其余域走自动策略（采集域取行内 ts 新 / logs 纯补缺），不需要行级基线 */
+export const BASELINE_DOMAINS: ReadonlySet<string> = new Set(['employee-notes', 'settings', 'economy-config', 'watch-targets']);
+
+/** 行内容 hash（基线按行存，键 = 行 keyPath 的 String 形式；与水位线同用 FNV-1a，仅变化检测） */
+export function rowHash(row: BackupRow): string {
+  return fnv1aHex(JSON.stringify(row));
+}
+
+/** 同步基线：用户域 id → 行 key → 上次同步对齐时刻的行 hash */
+export type SyncBaseline = Record<string, Record<string, string>>;
+
+/** 从域的当前行算基线快照（调用方保证 rows 已按 keepRow 过滤） */
+export function makeBaselineForDomain(rows: BackupRow[], keyPath: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const r of rows) {
+    const k = r?.[keyPath];
+    if (k === undefined || k === null || k === '') continue;
+    out[String(k)] = rowHash(r);
+  }
+  return out;
+}
+
+/** 行级新旧比较用的行内时间戳（finance/snapshots 的 ts、employee_notes 的 updated）；缺 → undefined（保守保留本机） */
+export function rowTs(row: BackupRow | undefined): number | undefined {
+  const v = row?.ts ?? row?.updated;
+  return typeof v === 'number' && Number.isFinite(v) ? v : undefined;
+}
+
+// —— 增量拉取检测：etag / lastmod 双通道；服务器两者都不给 → 保守视为变了（宁可多拉一次） ——
+
+export interface RemoteStamp { etag?: string; lastmod?: string; size?: number; }
+export type RemoteStamps = Record<string, RemoteStamp>;    // 远端文件路径（auto/ 相对段 join '/'）→ stamp
+
+export function remoteFileChanged(prev: RemoteStamp | undefined, next: RemoteStamp | undefined): boolean {
+  if (!prev || !next) return true;                         // 首次见到该文件 / 文件已从云端消失
+  if (prev.etag && next.etag) return prev.etag !== next.etag;
+  if (prev.lastmod && next.lastmod) return prev.lastmod !== next.lastmod;
+  return true;
+}
+
+/** 远端 auto/ 文件路径 → 所属域与分片键（davSegments 的逆运算；非备份布局文件 → undefined，不碰） */
+export function matchAutoPath(path: string): { domain: BackupDomainMeta; shardKey: string } | undefined {
+  if (!path.startsWith('auto/')) return undefined;
+  const rest = path.slice('auto/'.length);
+  for (const d of BACKUP_DOMAINS) {
+    const base = d.fileBase ?? d.id;
+    if (d.group) {
+      // 整名匹配且按「有无 dateKey」限定：employee-notes.json 不能撞上 employee-snapshots 的 'employee-' 前缀
+      if (!rest.startsWith(`${d.group}/`)) continue;
+      const name = rest.slice(d.group.length + 1);
+      if (d.dateKey) {
+        // 组内分片域（finance-2024.json）；stem 必须是日期键形态（YYYY / YYYY-MM）——
+        // 否则 employee-notes.json 会被 'employee-' 前缀撞给 employee-snapshots
+        if (name.startsWith(`${base}-`) && name.endsWith('.json')) {
+          const stem = name.slice(base.length + 1, -'.json'.length);
+          if (/^\d{4}(-\d{2})?$/.test(stem)) return { domain: d, shardKey: stem };
+        }
+        continue;
+      }
+      if (name === `${base}.json`) return { domain: d, shardKey: 'all' };                    // 组内单文件域（employee-notes.json）
+      continue;
+    }
+    if (d.dateKey) {
+      if (!rest.startsWith(`${d.id}/`) || !rest.endsWith('.json')) continue;
+      const stem = rest.slice(d.id.length + 1, -'.json'.length);
+      if (stem && stem !== d.id) return { domain: d, shardKey: stem };      // 平铺分片域（logs/2026-12.json）
+      continue;
+    }
+    if (rest === `${d.id}.json`) return { domain: d, shardKey: 'all' };     // 单文件域（settings.json）
+  }
+  return undefined;
+}
+
+// —— 行级 3-way（用户域）：对照基线判「谁改过」。基线缺失（新装/重装/首轮升级）→ 退化规则：值不同信任云端 ——
+
+export type RowAction =
+  | { kind: 'none' }                                       // 一致（含两边改成同值）；也用于「本机删过 & 云端未改」——保持删除，删除经上传段水位线传播到云端
+  | { kind: 'write-local'; row: BackupRow }                // 取云端写入本机（补缺 / 本机没改的更新 / 基线缺失信任云端）
+  | { kind: 'delete-local' }                               // 基线有 & 云端无 → 云端删过，本机同步删（删除传播；key 由调用方持有）
+  | { kind: 'keep-local' }                                 // 保留本机（上传自然覆盖云端；基线不动）
+  | { kind: 'conflict'; local: BackupRow | undefined; remote: BackupRow };  // 双边都改且互异 → 挂起待裁决；local undefined = 本机已删该行（删 vs 改）
+
+export function resolveRow3way(baselineHash: string | undefined, local: BackupRow | undefined, remote: BackupRow | undefined): RowAction {
+  if (local && remote) {
+    const lh = rowHash(local);
+    const rh = rowHash(remote);
+    if (lh === rh) return { kind: 'none' };
+    if (baselineHash === lh) return { kind: 'write-local', row: remote };   // 本机没改，云端改了
+    if (baselineHash === rh) return { kind: 'keep-local' };                 // 云端没改，本机改了
+    if (baselineHash === undefined) return { kind: 'write-local', row: remote };  // 无基线 → 信任云端
+    return { kind: 'conflict', local, remote };
+  }
+  if (remote) {
+    if (baselineHash === undefined) return { kind: 'write-local', row: remote };  // 无基线（新装/重装）→ 信任云端补缺
+    if (rowHash(remote) === baselineHash) return { kind: 'none' };  // 基线有 & 本机无 & 云端未改 → 本机删过：不复活（基线条目保留，
+                                                                    // 上传段水位线检测本机缺行把云端行删掉，基线随上传重建清除）
+    return { kind: 'conflict', local: undefined, remote };          // 本机删过 & 云端又改了 → 一边删一边改，真冲突（本机无行快照）
+  }
+  if (local) return baselineHash !== undefined ? { kind: 'delete-local' } : { kind: 'keep-local' };
+  return { kind: 'none' };
+}
+
+/** 采集域行级合并（company-finance / employee-snapshots / industry-weekly）：同键取行内 ts 较新，
+ *  一边独有 → 补入/保留；双方行都缺 ts → 保守保留本机。返回需要写入本机的行。 */
+export function mergeCollectRows(localByKey: ReadonlyMap<string, BackupRow>, remoteRows: BackupRow[], keyPath: string): BackupRow[] {
+  const toWrite: BackupRow[] = [];
+  for (const r of remoteRows) {
+    const k = r?.[keyPath];
+    if (k === undefined || k === null || k === '') continue;
+    const local = localByKey.get(String(k));
+    if (!local) { toWrite.push(r); continue; }
+    if (rowHash(local) === rowHash(r)) continue;
+    const lt = rowTs(local);
+    const rt = rowTs(r);
+    if (rt !== undefined && (lt === undefined || rt > lt)) toWrite.push(r);
+  }
+  return toWrite;
+}
+
+// —— 冲突队列 / 归档（P3；持久化在 io.ts，形态登记在此供 UI 与测试共用） ——
+
+export interface ConflictItem {
+  id: string;              // `${domainId}:${key}`
+  domainId: string;
+  key: string;             // 行 keyPath 值的 String 形式（基线键）
+  rawKey: string | number; // 行主键原始值（IndexedDB get/put 用；settings key 是 string，notes player_id 是 number）
+  shardPath: string;       // 所在远端分片路径（auto/ 相对段）——挂起期间该分片不上传也不再拉取
+  local?: BackupRow;       // 挂起时刻的本机行快照（本机已删该行时缺省；裁决 pick=cloud 时的落选归档源）
+  remote: BackupRow;       // 云端行（裁决 pick=cloud 的写入源）
+}
+
+export interface ConflictDecision { id: string; pick: 'local' | 'cloud'; }
+export interface ConflictArchiveEntry { ts: number; domainId: string; key: string; side: 'local' | 'cloud'; row?: BackupRow; }

@@ -130,7 +130,9 @@ export function sortCompanyCandidates<T extends Pick<Candidate, 'rating' | 'tenu
 /** 结果表排序；dir 1 = 升序，-1 = 降序；缺失值永远排在后面 */
 export function sortRows(rows: ResultRow[], key: string, dir: 1 | -1): ResultRow[] {
   const pick = (r: ResultRow): number | string => {
-    const v = (r as unknown as Record<string, unknown>)[key];
+    // 「最后活跃」列 key 与字段名不同名（列 key lastActive → 字段 lastActiveTs）——
+    // 此前直接按 key 取值拿到 undefined，表头点「最后活跃」排序一直无效（全 NaN 原序）
+    const v = key === 'lastActive' ? r.lastActiveTs : (r as unknown as Record<string, unknown>)[key];
     return typeof v === 'string' ? v.toLowerCase() : Number(v ?? Number.NaN);
   };
   return rows.slice().sort((a, b) => {

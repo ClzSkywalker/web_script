@@ -23,6 +23,7 @@ const K_PER_CO = 'headhunt.perCompany';
 /** 当前窗口内的发信 map（playerId → 最后发信时刻 ms）：每轮现取，不落库（D18） */
 const K_HITS = 'headhunt.hits';
 const K_HITS_CAP = 'headhunt.hitsCap';
+const K_FOLDED = 'headhunt.filtersFolded';   // 条件卡折叠（headhunt.* 键族已登记 local：本机屏幅/习惯偏好）
 /** 命中清单默认上限（D20：清单上限，不是「最近 N 次运行」的历史上限） */
 const HITS_CAP_DEFAULT = 300;
 
@@ -40,13 +41,16 @@ const K_COND_LEGACY = 'headhunt.conditions';
 
 export const DURATIONS = [5, 10, 20, 30];
 
+/** 扫描上限默认值（limits 初始化与折叠摘要 condChips「默认值不占位」判定共用，改默认两处同步） */
+export const HEADHUNT_DEFAULT_LIMITS: ScanLimits = { maxResults: 10, maxDurationMs: 10 * 60_000 };
+
 export const useHeadhuntStore = defineStore('headhunt', () => {
   // ── 条件 ──
   const source = ref<Source>('company');
   const sys = reactive<SysFilter>(emptySys());
   const custom = reactive<CustomFilter>(emptyCustom());
   const company = reactive<CompanyFilter>(emptyCompanyFilter());
-  const limits = reactive<ScanLimits>({ maxResults: 10, maxDurationMs: 10 * 60_000 });
+  const limits = reactive<ScanLimits>({ ...HEADHUNT_DEFAULT_LIMITS });
 
   // ── 运行态 ──
   const progress = ref<ScanProgress | null>(null);
@@ -164,6 +168,8 @@ export const useHeadhuntStore = defineStore('headhunt', () => {
   const savedAt = ref(0);
   /** 写库失败的原因（成功了就清空）；有值才在页面上显示红字，不成功不装作成功 */
   const saveError = ref('');
+  /** 条件卡折叠（2026-12-07，用户反馈「条件一大堆但列表很短」）：默认收起，摘要行上开始按钮常驻 */
+  const filtersFolded = ref(true);
 
   /** 弹窗随时会被点走：chrome.storage.local 的写由浏览器进程完成，页面死掉也不会跟着回滚 */
   function mirrorSet(key: string, value: unknown): void {
@@ -414,6 +420,10 @@ export const useHeadhuntStore = defineStore('headhunt', () => {
     // 触发 watcher，把「读到一半」的条件写回库
     await loadConditions();
     await Promise.all([loadSettings(), loadMineIds(), loadPoolStats(), loadRuns(), loadTypes()]);
+    try {
+      const folded = await DB.get<{ key: string; value: boolean }>('settings', K_FOLDED);
+      filtersFolded.value = folded?.value !== false;   // 缺省（首次用）= 收起
+    } catch { /* 读失败用默认值 */ }
     // 发信记录不在这里预取（D18）：每次「开始挖」之前现取一次就够，
     // 打开页面只是看看条件，没必要花最多 8 次 /user/log 翻页
     // 行业默认：我司行业 → 否则最小 typeId（花店）；上次选过的行业优先保留
@@ -461,6 +471,12 @@ export const useHeadhuntStore = defineStore('headhunt', () => {
 
   function onProgress(p: ScanProgress): void { progress.value = p; }
 
+  /** 折叠开关（持久化：重开页面保持上次的展开/收起选择） */
+  async function setFiltersFolded(on: boolean): Promise<void> {
+    filtersFolded.value = on;
+    try { await DB.put('settings', { key: K_FOLDED, value: on }); } catch { /* 存不上仅影响下次的默认态 */ }
+  }
+
   async function start(): Promise<void> {
     if (!canStart.value) return;
     running.value = true;
@@ -470,6 +486,8 @@ export const useHeadhuntStore = defineStore('headhunt', () => {
     lastStop.value = '';
     results.value = [];
     progress.value = null;
+    // 条件区自动收起：扫描期间用户盯的是进度与结果（展开态已落库，跑完不自动展开）
+    void setFiltersFolded(true);
 
     const input = {
       source: source.value,
@@ -628,7 +646,7 @@ export const useHeadhuntStore = defineStore('headhunt', () => {
 
   return {
     // state
-    source, sys, custom, company, limits, progress, results, running, paused, error, lastStop,
+    source, sys, custom, company, limits, progress, results, running, paused, error, lastStop, filtersFolded,
     runs, poolStats, companies, mineIds, industryTypes, myTypeId, searchTotal, positionNames, rateWait, diffBaseId,
     hitIds, hitIdsCap, contactedMap,
     refreshPoolFlags, syncSends, sendSync, syncingSends,
@@ -638,7 +656,7 @@ export const useHeadhuntStore = defineStore('headhunt', () => {
     // actions
     savedAt, saveError,
     loadContext, loadCompanies, loadPositions, refreshRoster, probeSearchTotal, start, pause, resume, cancel, setSource, clearPool, clearPoolByIndustry, exportCsv, suggestWsMin,
-    setNote, setHitsCap,
+    setNote, setHitsCap, setFiltersFolded,
     systemJobs: SYSTEM_JOBS,
   };
 });

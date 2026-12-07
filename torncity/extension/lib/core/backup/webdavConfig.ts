@@ -11,6 +11,7 @@ const log = logger('backup');
 export interface WebdavState {
   lastSyncAt: number;
   lastError: string | null;
+  lastRemoteMeta?: { deviceId: string; appVersion?: string; lastSyncAt?: number }; // 云端 meta.json（信息性：面板展示「云端上次由谁更新」）
 }
 
 const LS_KEY = 'tw.webdav';                 // 非扩展环境（localhost 预览）回退

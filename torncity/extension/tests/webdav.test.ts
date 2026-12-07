@@ -154,8 +154,8 @@ describe('WebdavClient（patcher fetch 注入）', () => {
 
     mockStatuses([207], XML);
     expect(await client.listDir(['auto'])).toEqual([
-      { name: 'settings.json', isDir: false },
-      { name: 'company-finance', isDir: true },
+      { name: 'settings.json', isDir: false, etag: undefined, lastmod: undefined, size: 0 },
+      { name: 'company-finance', isDir: true, etag: undefined, lastmod: undefined, size: 0 },
     ]);
   });
 
@@ -215,8 +215,8 @@ describe('WebdavClient（patcher fetch 注入）', () => {
     const client = new WebdavClient(cfg);
     const files = await client.listRecursive(['auto'], 3);
     expect(files).toEqual([
-      { path: ['auto', 'company-finance', '2026.json'], name: '2026.json' },
-      { path: ['auto', 'settings.json'], name: 'settings.json' },
+      { path: ['auto', 'company-finance', '2026.json'], name: '2026.json', etag: undefined, lastmod: undefined, size: 0 },
+      { path: ['auto', 'settings.json'], name: 'settings.json', etag: undefined, lastmod: undefined, size: 0 },
     ]);
     expect(methods.every((m) => m === 'PROPFIND')).toBe(true);
     expect(methods).toHaveLength(2);

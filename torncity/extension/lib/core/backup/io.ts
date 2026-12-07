@@ -6,11 +6,13 @@
 import { chromeApi } from '../chrome';
 import { DB, getSetting, setSetting } from '../db';
 import {
-  BACKUP_DOMAINS, BACKUP_ROOT, MANUAL_KEEP_ROUNDS, autoPath, cloudCutoff, davSegments, getDomain, makeShardPlan, manualPath,
-  planImport, roundStamp, shardChanged, shardKeyFromFileName, validateBackupFile,
-  type BackupDomainMeta, type ImportMode, type ImportStats, type WatermarkEntry, type Watermarks,
+  BACKUP_DOMAINS, BASELINE_DOMAINS, BACKUP_ROOT, MANUAL_KEEP_ROUNDS, autoPath, cloudCutoff, davSegments, getDomain, makeBaselineForDomain,
+  makeShardPlan, manualPath, matchAutoPath, mergeCollectRows, planImport, remoteFileChanged, resolveRow3way, roundStamp, rowHash, shardChanged,
+  shardKeyFromFileName, validateBackupFile,
+  type BackupFile, type BackupDomainMeta, type BackupRow, type ConflictArchiveEntry, type ConflictDecision, type ConflictItem,
+  type ImportMode, type ImportStats, type RemoteStamp, type RemoteStamps, type SyncBaseline, type WatermarkEntry, type Watermarks,
 } from './registry';
-import { forEachDomainShard, importDomainRows } from './domains';
+import { exportDomainRows, forEachDomainShard, importDomainRows } from './domains';
 import { WebdavClient, type WebdavConfig } from './webdav';
 import { getWebdavConfig, setWebdavState } from './webdavConfig';
 import { logger } from '../log';
@@ -27,6 +29,14 @@ const K_ROUNDS = 'backup.manualRounds';
 const K_AUTO_ENABLED = 'backup.autoEnabled';
 const K_REMIND_DAYS = 'backup.remindDays';
 const K_LAYOUT = 'backup.layoutVer';
+// —— 轻量同步（P3，需求 §8.1）——
+const K_DEVICE_ID = 'backup.deviceId';               // 本机设备身份（写入远端 meta.json，面板展示用）
+const K_BASELINE = 'backup.cloud.baseline';          // 同步基线：用户域行级 hash（3-way 判定 + 删除传播）
+const K_ETAGS = 'backup.cloud.etags';                // 增量拉取检测：远端文件 etag/lastmod 快照
+const K_CONFLICTS = 'backup.cloud.conflicts';        // 真冲突挂起队列
+const K_ARCHIVE = 'backup.conflictArchive';          // 裁决落选值归档（封顶 20 条，可找回）
+const META_PATH = ['meta.json'];                     // 远端根目录设备标记（信息性，auto/ 之外）
+const ARCHIVE_KEEP = 20;
 
 // 布局 v5（2026-12-06）：faction-targets / training-snapshots 彻底移除备份域——v2 公司分组、v3 economy-snapshots
 // 移除、v4 logs 按月分片照旧生效；noCloud 机制随最后两个使用域移除而退役（云备份模式下 noCloud 域本地同样
@@ -49,11 +59,12 @@ async function ensureLayoutMigrated(): Promise<boolean> {
 export type BackupChannel = 'alarm' | 'collect' | 'startup' | 'page' | 'manual-button';
 export const AUTO_THROTTLE_MS = 24 * 3600 * 1000;      // 非 alarm 通道的节流（需求 §6.1）
 
-export interface CloudSyncResult { uploaded: number; error?: string; }
+export interface CloudSyncResult { uploaded: number; error?: string; conflicts: number; }
 export interface BackupRunResult {
   wroteFiles: number;
   cloud?: CloudSyncResult;
   localSkipped?: boolean;         // 当前环境没有 downloads API（PWA / 预览页）：这一轮哪里都没写
+  conflicts?: number;             // 云同步后挂起的真冲突行数（>0 时 UI 弹裁决弹窗 / 面板提醒）
 }
 export interface ManualRunResult {
   stamp: string;
@@ -104,10 +115,11 @@ export async function runAutoBackup(): Promise<BackupRunResult> {
     // 云备份模式（2026-11-29）：分片只上传 WebDAV，不写本地下载目录。SW 内落盘只能走 data: URL，
     // Chrome 会忽略 filename 参数（Chromium 已知问题）→ 文件落成「下载 (N).json」且下载历史条目
     // 持续膨胀（用户实测反馈纯噪音）；云端已是完整副本，本地落盘仅保留给未配置网盘的降级路径。
-    const cloud = await syncCloud(version, migrated);
+    // P3（2026-12-07）：升级为双向轻量同步（增量拉取 → 行级合并 → 冲突裁决 → 上传），需求 §8.1。
+    const cloud = await syncTwoWay(version, migrated);
     await setSetting(K_LAST_ERROR, cloud.error ?? null);
     if (!cloud.error) await setSetting(K_LAST_AUTO, Date.now());
-    return { wroteFiles: cloud.uploaded, cloud };
+    return { wroteFiles: cloud.uploaded, cloud, conflicts: cloud.conflicts };
   }
   // 网页形态（PWA / 本地预览）没有 downloads API，本地这一层不存在。此前不判，分片逐个失败后带着
   // wroteFiles=0 返回，界面据此提示「数据无变化，备份已是最新」（2026-12-05 修复）。
@@ -151,42 +163,158 @@ export async function runAutoBackup(): Promise<BackupRunResult> {
   return { wroteFiles: wrote };
 }
 
-/** 云同步（auto 镜像，同名覆盖上传）：失败不影响本地备份，错误记录到 webdavState。
- *  与本地一样按分片流式导出（审核 F2），一次只持有一年的行。
- *  远端缺失自愈（2026-12-06，用户删空云端 auto 后只剩 1 个文件）：水位线只判「内容有没有变」，不判「云端文件在不在」
- *  ——手动删云端文件后，未变化的分片永远不重传。因此每轮先 PROPFIND 列云端 auto/ 全部文件，
- *  计划分片中云端缺失的强制重传（多一次列目录请求，换来删错也能自愈）。 */
-async function syncCloud(version: string, migrated = false): Promise<CloudSyncResult> {
+/** 轻量同步（P3，需求 §8.1）：auto 通道从「单向同名覆盖」升级为「增量拉取 → 行级合并 → 冲突裁决 → 上传」。
+ *  拉取：PROPFIND 清单逐文件比对 backup.cloud.etags（etag/lastmod，服务器都不给 → 保守拉一次），只 GET 变化分片；
+ *    采集域同键取行内 ts 新（mergeCollectRows）；logs 纯补缺（官方行不可变）；
+ *    用户域（BASELINE_DOMAINS）行级 3-way 对照 backup.cloud.baseline——含删除传播（基线行清单充当墓碑替代）。
+ *  真冲突挂起：记 backup.cloud.conflicts，所在分片本轮不上传不再拉取；页面上下文由调用方弹裁决弹窗。
+ *  上传：复用云端水位线增量；拉取合并改过的分片水位线判定「变了」→ 自动重传并集（对端回滚/删错由此自愈）。
+ *  收尾：写 meta.json（信息性）+ 基线 + etags + 冲突队列。手动完整备份 / 本地备份 / 文件恢复全部不动。 */
+async function syncTwoWay(version: string, migrated = false): Promise<CloudSyncResult> {
   const cfg = await getWebdavConfig();
-  if (!cfg?.enabled) return { uploaded: 0 };
+  if (!cfg?.enabled) return { uploaded: 0, conflicts: 0 };
   try {
     const client = new WebdavClient(cfg);
+    const deviceId = await getDeviceId();
+    // 云端上次写入者（信息性）：面板据此提示「云端上次由哪台设备更新」；老版本对端不写 meta → 读不到即无提示
+    const metaText = await client.getFile(META_PATH);
+    if (metaText !== null) {
+      const meta = parseCloudMeta(metaText);
+      if (meta) await setWebdavState({ lastRemoteMeta: meta }).catch(() => { /* ignore */ });
+    }
+
     const cloudWm = (await getSetting<Watermarks>(K_CLOUD_WATERMARKS)) ?? {};
-    const remote = new Set(
-      (await client.listRecursive(['auto'], 3)).map((f) => f.path.join('/')),
-    );
-    // 云端保留窗口（2026-12-06 用户裁定，logs=3）：超窗月份业务用不到，网盘没必要无限增长——
-    // 超窗分片不上传，云端已存的旧月份删除，水位线对应条目一并清掉。自愈不会复活它们：
-    // 「计划中应该存在」的集合本就不含超窗分片。
+    const baseline: SyncBaseline = (await getSetting<SyncBaseline>(K_BASELINE)) ?? {};
+    const prevStamps: RemoteStamps = (await getSetting<RemoteStamps>(K_ETAGS)) ?? {};
+    const pending = await getConflicts();
+    const heldPaths = new Set(pending.map((c) => c.shardPath));
+    const pendingIds = new Set(pending.map((c) => c.id));
+
+    // —— 拉取段：只 GET「远端清单里有 + etag/lastmod 变了 + 无挂起冲突」的文件 ——
+    const remoteFiles = await client.listRecursive(['auto'], 3);
+    const remoteByPath = new Map(remoteFiles.map((f) => [f.path.join('/'), f.path] as const));
     const cutoffs = new Map(BACKUP_DOMAINS.map((d) => [d.id, cloudCutoff(d)] as const));
+    const nextStamps: RemoteStamps = {};
+    const conflicts: ConflictItem[] = [];
+    for (const f of remoteFiles) {
+      const rel = f.path.join('/');
+      if (heldPaths.has(rel)) continue;                    // 挂起分片：不拉不推，等裁决
+      const m = matchAutoPath(rel);
+      if (!m) continue;                                    // 非备份布局文件：不碰
+      const { domain, shardKey } = m;
+      const cutoff = cutoffs.get(domain.id);
+      if (cutoff && shardKey < cutoff) continue;           // 超窗分片不拉（云端本不该有）
+      const stamp: RemoteStamp = { etag: f.etag, lastmod: f.lastmod, size: f.size };
+      const prev = prevStamps[rel];
+      // 自己上一轮上传的同长度结果不重复拉：长度比对只对采集大文件生效——用户域文件小，
+      // 同长度改值（阈值 25→30）完全可能，永远老实 GET 保正确性
+      const lenMatchesOwn = !BASELINE_DOMAINS.has(domain.id)
+        && prev?.size !== undefined && stamp.size !== undefined && stamp.size === prev.size;
+      if (!remoteFileChanged(prev, stamp) || lenMatchesOwn) {
+        nextStamps[rel] = stamp;                           // 未拉取也要回填当前戳：K_ETAGS 整体覆盖持久化，
+        continue;                                          // 漏回填会让未变文件下轮 prev 缺失 → 隔轮全量重拉
+      }
+      const text = await client.getFile(f.path);
+      if (text === null) continue;
+      let file: BackupFile;
+      try {
+        const v = validateBackupFile(JSON.parse(text));
+        if (!v.ok) continue;                               // 坏文件隔离：不拉不记戳（下轮保守重拉）
+        file = v.file;
+      } catch { continue; }
+      if (file.domain !== domain.id) continue;             // 文件头与路径不符（布局异常）：跳过
+      nextStamps[rel] = stamp;
+
+      if (domain.id === 'logs') {
+        // 纯补缺：官方日志行不可变，同 id 必同值（getAllKeys 与「从云端恢复」同口径；整表读内存）
+        const existing = new Set((await DB.getAllKeys(domain.store)).map(String));
+        const plan = planImport(existing, file.rows, domain.keyPath, 'merge');
+        await importDomainRows(domain, plan.toWrite);
+        continue;
+      }
+
+      // 只持有被拉分片对应的本机行（forEachDomainShard 流式遍历，内存安全；logs 已在上面分流）
+      let localRows: BackupRow[] = [];
+      // eslint-disable-next-line @typescript-eslint/require-await -- 接口要求 Promise；命中分片只是赋值
+      await forEachDomainShard(domain, async (shard) => {
+        if (shard.shardKey === shardKey) localRows = shard.rows;
+      });
+      const localByKey = new Map(localRows.map((r) => [String(r[domain.keyPath]), r] as const));
+
+      if (BASELINE_DOMAINS.has(domain.id)) {
+        const base = baseline[domain.id] ?? {};
+        const remoteKeys = new Set<string>();
+        const writes: BackupRow[] = [];
+        const removes: IDBValidKey[] = [];
+        for (const r of file.rows) {
+          const k = r?.[domain.keyPath];
+          if (k === undefined || k === null || k === '') continue;
+          const key = String(k);
+          remoteKeys.add(key);
+          const act = resolveRow3way(base[key], localByKey.get(key), r);
+          if (act.kind === 'write-local') {
+            writes.push(act.row);
+            baseline[domain.id] = { ...(baseline[domain.id] ?? {}), [key]: rowHash(act.row) };
+          } else if (act.kind === 'conflict') {
+            conflicts.push({ id: `${domain.id}:${key}`, domainId: domain.id, key, rawKey: k as string | number, shardPath: rel, local: act.local, remote: act.remote });
+          }
+        }
+        // 删除传播：基线有 & 本机有 & 云端此文件无 → 云端删过 → 本机同步删 + 基线条目清掉
+        for (const r of localRows) {
+          const k = r?.[domain.keyPath];
+          if (k === undefined || k === null || k === '') continue;
+          const key = String(k);
+          if (base[key] !== undefined && !remoteKeys.has(key)) {
+            removes.push(k as IDBValidKey);
+            const nb = { ...(baseline[domain.id] ?? {}) };
+            delete nb[key];
+            baseline[domain.id] = nb;
+          }
+        }
+        if (writes.length) await importDomainRows(domain, writes);
+        if (removes.length) await DB.removeMany(domain.store, removes);
+        continue;
+      }
+
+      // 采集域（company-finance / employee-snapshots / industry-weekly）：同键取行内 ts 较新
+      const collectWrites = mergeCollectRows(localByKey, file.rows, domain.keyPath);
+      if (collectWrites.length) await importDomainRows(domain, collectWrites);
+    }
+
+    // —— 上传段：云端水位线增量；挂起冲突的分片整片跳过（含本轮拉取新产生的冲突） ——
+    const nextQueue = [...pending, ...conflicts.filter((c) => !pendingIds.has(c.id))];
+    const uploadHeld = new Set(nextQueue.map((c) => c.shardPath));
     let uploaded = 0;
+    const uploadedUserDomains = new Set<string>();
     for (const domain of BACKUP_DOMAINS) {
       const cutoff = cutoffs.get(domain.id);
       await forEachDomainShard(domain, async (shard) => {
         if (cutoff && shard.shardKey < cutoff) return;         // 超窗：不上传（云端清理在后统一做）
-        const wm: Record<string, WatermarkEntry> = cloudWm[domain.id] ?? {};
         const path = davSegments('auto', undefined, domain, shard.shardKey);
+        const rel = path.join('/');
+        if (uploadHeld.has(rel)) return;                       // 挂起分片不上传
+        const wm: Record<string, WatermarkEntry> = cloudWm[domain.id] ?? {};
         const unchanged = !shardChanged(wm[shard.shardKey], shard.rows);
-        if (unchanged && remote.has(path.join('/'))) return;   // 内容没变且云端还在：跳过
+        if (unchanged && remoteByPath.has(rel)) return;        // 内容没变且云端还在：跳过
         await client.ensureDir(path.slice(0, -1));
         const plan = makeShardPlan(domain, shard, autoPath(domain, shard.shardKey), version, Date.now());
         await client.putFile(path, plan.json);
         wm[shard.shardKey] = plan.watermark;
         cloudWm[domain.id] = wm;
         uploaded++;
+        // 记录上传长度：下轮拉取时采集大文件可按「同长度 = 自己上传的结果」跳过（用户域仍老实 GET）
+        nextStamps[rel] = { size: plan.json.length };
+        // 用户域是单文件域：整文件上传成功 → 基线对齐到当前本机内容
+        if (BASELINE_DOMAINS.has(domain.id)) uploadedUserDomains.add(domain.id);
       });
     }
-    // 超窗清理：扫本轮开头列出的远端清单（不是猜分片键——反解不出分片键的文件不动，只认
+    for (const id of uploadedUserDomains) {
+      const d = getDomain(id) as BackupDomainMeta;
+      const rows = (await exportDomainRows(d)).filter((r) => (d.keepRow ? d.keepRow(r) : true));
+      baseline[id] = makeBaselineForDomain(rows, d.keyPath);
+    }
+
+    // 超窗清理：扫本轮列出的远端清单（不是猜分片键——反解不出分片键的文件不动，只认
     // davSegments 命名的文件，避免误删网盘上的其他东西）
     for (const domain of BACKUP_DOMAINS) {
       const cutoff = cutoffs.get(domain.id);
@@ -195,22 +323,114 @@ async function syncCloud(version: string, migrated = false): Promise<CloudSyncRe
       if (wm) for (const k of Object.keys(wm)) if (k < cutoff) delete wm[k];
       // 有 cutoff 的必然是分片域：用窗口键本身当占位分片键，保证拿到的是目录段（'all' 会走单文件形态）
       const dir = davSegments('auto', undefined, domain, cutoff).slice(0, -1).join('/');
-      for (const rp of remote) {
+      for (const f of remoteFiles) {
+        const rp = f.path.join('/');
         if (!rp.startsWith(`${dir}/`)) continue;
-        const key = shardKeyFromFileName(domain, rp.slice(dir.length + 1));
+        const key = shardKeyFromFileName(domain, f.name);
         if (!key || key >= cutoff) continue;
-        await client.deleteRec(rp.split('/')).catch((e) => log.warn(`云端超窗分片删除失败：${rp}`, e));
+        await client.deleteRec(f.path).catch((e) => log.warn(`云端超窗分片删除失败：${rp}`, e));
       }
     }
+
+    // —— 收尾持久化 ——
     await setSetting(K_CLOUD_WATERMARKS, cloudWm);
+    await setSetting(K_BASELINE, baseline);
+    await setSetting(K_ETAGS, nextStamps);
+    await setSetting(K_CONFLICTS, nextQueue);
     await setWebdavState({ lastSyncAt: Date.now(), lastError: null });
     if (migrated) await cleanupLegacyCloud(client);
-    return { uploaded };
+    await client.putFile(META_PATH, JSON.stringify({
+      format: CLOUD_META_FORMAT, metaVer: 1, deviceId, appVersion: version, lastSyncAt: Date.now(),
+    })).catch((e) => log.warn('meta.json 写入失败（不影响备份结果，下轮重写）', e));
+    return { uploaded, conflicts: nextQueue.length };
   } catch (e) {
     const error = (e as Error)?.message ?? '未知错误';
+    log.warn('轻量同步失败', e);
     await setWebdavState({ lastSyncAt: Date.now(), lastError: error }).catch(() => { /* ignore */ });
-    return { uploaded: 0, error };
+    return { uploaded: 0, error, conflicts: 0 };
   }
+}
+
+// —— 远端 meta.json（信息性设备标记）：面板展示「云端上次由谁更新」；不做任何拦截 ——
+
+const CLOUD_META_FORMAT = 'torn-workbench-backup-meta';
+export interface CloudMeta { deviceId: string; appVersion?: string; lastSyncAt?: number; }
+
+function parseCloudMeta(text: string): CloudMeta | undefined {
+  try {
+    const o = JSON.parse(text) as Record<string, unknown>;
+    if (o?.format !== CLOUD_META_FORMAT || typeof o.deviceId !== 'string') return undefined;
+    return {
+      deviceId: o.deviceId,
+      appVersion: typeof o.appVersion === 'string' ? o.appVersion : undefined,
+      lastSyncAt: typeof o.lastSyncAt === 'number' ? o.lastSyncAt : undefined,
+    };
+  } catch { return undefined; }
+}
+
+/** 本机设备身份：惰性生成（crypto.randomUUID，退化时间+随机），重装即新身份 */
+async function getDeviceId(): Promise<string> {
+  const existing = await getSetting<string>(K_DEVICE_ID);
+  if (existing) return existing;
+  const fresh = typeof crypto !== 'undefined' && 'randomUUID' in crypto
+    ? crypto.randomUUID()
+    : `dev-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  await setSetting(K_DEVICE_ID, fresh);
+  return fresh;
+}
+
+// —— 冲突队列与裁决（P3，需求 §8.1；UI 在 lib/stores/backup.ts + SettingsView 裁决弹窗） ——
+
+async function getConflicts(): Promise<ConflictItem[]> {
+  return (await getSetting<ConflictItem[]>(K_CONFLICTS)) ?? [];
+}
+
+/** 面板/弹窗读挂起冲突（含所在分片路径与双方行快照） */
+export async function listConflicts(): Promise<ConflictItem[]> {
+  await DB.init();
+  return getConflicts();
+}
+
+/** 裁决应用：pick=local 保留本机**当前行**（用户可能挂起后又改过——基线对齐到当前行，不写库）；
+ *  本机已删该行且选保留本机 → 删除生效：基线对齐到云端行内容（下轮拉取判「云端未改」不复活），
+ *  上传段水位线检测本机缺行把云端行删掉，基线随上传重建清除。
+ *  pick=cloud 把云端行写入本机。落选值进 backup.conflictArchive（封顶最近 20 条，可找回）。
+ *  基线对齐到胜出行 → 上传/下轮拉取不再判冲突。返回剩余挂起数；>0 还有未裁决行。
+ *  调用方在裁决后触发一次补传（runAutoBackup），把结果推上云端。 */
+export async function resolveConflicts(decisions: ConflictDecision[]): Promise<{ resolved: number; remaining: number }> {
+  await DB.init();
+  const queue = await getConflicts();
+  const byId = new Map(queue.map((c) => [c.id, c] as const));
+  const resolvedIds = new Set<string>();
+  const archive = (await getSetting<ConflictArchiveEntry[]>(K_ARCHIVE)) ?? [];
+  const baseline: SyncBaseline = (await getSetting<SyncBaseline>(K_BASELINE)) ?? {};
+  const now = Date.now();
+  for (const d of decisions) {
+    const item = byId.get(d.id);
+    if (!item) continue;
+    const domain = getDomain(item.domainId);
+    if (!domain) continue;
+    const keyAsIdb = item.rawKey ?? item.key;
+    let winner: BackupRow;
+    if (d.pick === 'cloud') {
+      const current = await DB.get<BackupRow>(domain.store, keyAsIdb);
+      await DB.put(domain.store, item.remote);
+      winner = item.remote;
+      archive.push({ ts: now, domainId: item.domainId, key: item.key, side: 'local', row: current ?? item.local });
+    } else {
+      // 保留本机：行还在 → 对齐当前行；本机已删（含挂起后补删）→ 删除生效（见函数头注释）
+      const current = await DB.get<BackupRow>(domain.store, keyAsIdb);
+      winner = current ?? item.remote;
+      archive.push({ ts: now, domainId: item.domainId, key: item.key, side: 'cloud', row: item.remote });
+    }
+    baseline[item.domainId] = { ...(baseline[item.domainId] ?? {}), [item.key]: rowHash(winner) };
+    resolvedIds.add(d.id);
+  }
+  const nextQueue = queue.filter((c) => !resolvedIds.has(c.id));
+  await setSetting(K_ARCHIVE, archive.slice(-ARCHIVE_KEEP));
+  await setSetting(K_BASELINE, baseline);
+  await setSetting(K_CONFLICTS, nextQueue);
+  return { resolved: resolvedIds.size, remaining: nextQueue.length };
 }
 
 /** 布局 v2 迁移的云端旧路径清理：新组目录确认非空（本轮全量重写已落）才删旧；
@@ -332,6 +552,7 @@ async function mirrorManualRound(stamp: string, version: string, migrated = fals
     return { cloudFiles };
   } catch (e) {
     const cloudError = (e as Error)?.message ?? '未知错误';
+    log.warn('云端镜像失败', e);
     await setWebdavState({ lastError: cloudError }).catch(() => { /* ignore */ });
     return { cloudError };
   }

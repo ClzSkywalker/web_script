@@ -156,9 +156,58 @@
 .aw-modal .track i { display: block; height: 100%; border-radius: 6px;
   background: linear-gradient(90deg, #b83247, var(--c-accent)); }
 
-/* ── 移动档（≤719px，布局规范 §3：纯 CSS 断点，零测量） ── */
+/* ── 移动档（≤719px，布局规范 §3：纯 CSS 断点，零测量） ──
+   卡片瘦身：列表页只承担「扫进度」，中英文条件全文归详情弹窗（弹窗移动端自动底部 sheet）
+   工具条筛选（§6.4 G5）：桌面档整体隐藏，状态/稀有度/排序/类别收进「筛选」底部抽屉；
+   先例 targets.css 帮派战抽屉（TargetsFilterBar），本页样式自持不跨页引用 */
+.aw-mob { display: none; }
 @media (max-width: 719px) {
+  .aw-desk { display: none; }
+  .aw-mob { display: block; margin-bottom: 12px; }
   .aw-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
-  .aw-toolbar .search { max-width: none; }
   .aw-recent { margin-left: 0; text-align: left; width: 100%; }
+  .aw-card .name-en,
+  .aw-card .desc-en { display: none; }
+  .aw-card .desc { -webkit-line-clamp: 1; min-height: 0; }
+
+  /* 行1：荣誉/奖章 tabs + 刷新；行2：筛选按钮 + 搜索（全局 .in 输入，移动档自动 16px 触控字号） */
+  .aw-mob-row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .aw-mob-spacer { flex: 1; }
+  .aw-mob-tabs { display: flex; background: var(--c-surface); border: 1px solid var(--c-border); border-radius: 6px; overflow: hidden; }
+  .aw-mob-tabs button { padding: 8px 12px; font-size: 12px; color: var(--c-dim); cursor: pointer; border: 0; background: transparent; }
+  .aw-mob-tabs button.active { background: #272d34; color: #fff; font-weight: 600; }
+  .aw-mob-tabs .cnt { font-size: 11px; color: var(--c-accent); margin-left: 4px; }
+  .aw-mob-q { flex: 1 1 auto; min-width: 0; }
+  .aw-mob-cnt { display: inline-block; background: var(--c-accent); color: #fff; border-radius: 8px;
+    font-size: 11px; padding: 0 6px; line-height: 16px; margin-left: 5px; vertical-align: 1px; }
+
+  /* 已激活条件 chips（含类别）：触控加大，可单独点掉 */
+  .aw-mob-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  .aw-mob-chips .chip { display: inline-flex; align-items: center; gap: 5px; font-size: 12px;
+    background: #272d34; border: 1px solid var(--c-border); border-radius: 999px; padding: 6px 12px; }
+  .aw-mob-chips .chip.warn { border-color: rgba(250, 204, 21, .5); color: var(--c-yellow); }
+  .aw-mob-chips .chip b { color: var(--c-accent); cursor: pointer; font-weight: 700;
+    font-size: 14px; line-height: 1; padding: 0 2px; }
+
+  /* 抽屉（AppModal ≤719 自动底部 sheet）内容层：触控目标 ≥40px */
+  .aw-sheet-h { display: flex; align-items: center; justify-content: space-between;
+    font-weight: 700; color: #fff; font-size: 14px; margin-bottom: 12px; }
+  .aw-sheet-x { background: none; border: 0; color: var(--c-dim); font-size: 20px; cursor: pointer;
+    padding: 2px 8px; line-height: 1; }
+  .aw-sheet-b { margin-bottom: 4px; }
+  .aw-sec { margin-bottom: 14px; }
+  .aw-sec-t { font-size: 11px; color: var(--c-dim); letter-spacing: .04em; margin-bottom: 8px; }
+  .aw-sec-c { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+  .aw-sec-c label { display: flex; align-items: center; gap: 8px; font-size: 13px; padding: 7px 2px;
+    cursor: pointer; white-space: nowrap; }
+  .aw-sec-c label input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--c-accent); }
+  .aw-mob-seg { display: flex; border: 1px solid var(--c-border); border-radius: 5px; overflow: hidden; }
+  .aw-mob-seg button { background: transparent; border: 0; color: var(--c-dim); font-size: 13px;
+    padding: 9px 14px; cursor: pointer; }
+  .aw-mob-seg button.active { background: #272d34; color: #fff; }
+  .aw-sheet-f { display: flex; gap: 8px; margin-top: 16px; }
+  .aw-sheet-f .btn { flex: 1; }
+
+  /* 类别条（CategoryBar 复用组件）在抽屉里：触控加大；桌面档 ≤719 已随 .aw-desk 隐藏 */
+  .aw-catbar button { padding: 7px 12px; }
 }

@@ -77,6 +77,7 @@ export const SETTINGS_KEYS: Readonly<Record<string, SettingsSyncClass>> = {
   'loghub:pokePages': 'local',               // poke 日累计页数软预算计数：本机配额口径
   'factionWar.autoRefresh': 'sync',
   'factionWar.lastFactionId': 'local',
+  'factionWar.topbarOpen': 'local',          // 手机档顶栏工具区展开（方案 A 摘要条折叠）：本机屏幅相关的 UI 偏好
   'tornSite.dmBridge': 'local',              // 依赖扩展内容脚本，PWA 没有这个能力
   'econ:coverage': 'sync',
   'econ:lastSync': 'local',                  // 只写不读的时间戳

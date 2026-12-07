@@ -56,7 +56,7 @@ function loadWebdav(): Promise<WebdavModule> {
 }
 
 
-export interface DavEntry { name: string; isDir: boolean; }
+export interface DavEntry { name: string; isDir: boolean; etag?: string; lastmod?: string; size?: number; }
 
 export class WebdavClient {
   private client: WebDAVClient | null = null;
@@ -104,12 +104,19 @@ export class WebdavClient {
     }
   }
 
-  /** Depth 1 列目录（404 = 目录不存在 → 空数组）；库名称已解码且已排除目录自身条目 */
+  /** Depth 1 列目录（404 = 目录不存在 → 空数组）；库名称已解码且已排除目录自身条目。
+   *  etag / lastmod / size 供轻量同步做增量检测（服务器不给就缺省 → 保守拉取，registry.remoteFileChanged） */
   async listDir(path: string[]): Promise<DavEntry[]> {
     try {
       const client = await this.dav();
       const items = await client.getDirectoryContents(remotePath(this.cfg, ...path));
-      return (Array.isArray(items) ? items : []).map((it) => ({ name: it.basename, isDir: it.type === 'directory' }));
+      return (Array.isArray(items) ? items : []).map((it) => ({
+        name: it.basename,
+        isDir: it.type === 'directory',
+        etag: typeof it.etag === 'string' ? it.etag : undefined,
+        lastmod: typeof it.lastmod === 'string' ? it.lastmod : undefined,
+        size: typeof it.size === 'number' ? it.size : undefined,
+      }));
     } catch (e) {
       if (errStatus(e) === 404) return [];
       throw toDavError(e, '列目录');
@@ -139,14 +146,14 @@ export class WebdavClient {
     return '连接成功，远端目录已创建';
   }
 
-  /** 递归列文件（Depth 1 逐层下钻；maxDepth 限制层数） */
-  async listRecursive(path: string[], maxDepth = 3): Promise<{ path: string[]; name: string }[]> {
-    const files: { path: string[]; name: string }[] = [];
+  /** 递归列文件（Depth 1 逐层下钻；maxDepth 限制层数）。条目带 etag/lastmod/size（增量拉取用） */
+  async listRecursive(path: string[], maxDepth = 3): Promise<{ path: string[]; name: string; etag?: string; lastmod?: string; size?: number }[]> {
+    const files: { path: string[]; name: string; etag?: string; lastmod?: string; size?: number }[] = [];
     const walk = async (p: string[], depth: number): Promise<void> => {
       if (depth > maxDepth) return;
       for (const e of await this.listDir(p)) {
         if (e.isDir) await walk([...p, e.name], depth + 1);
-        else files.push({ path: [...p, e.name], name: e.name });
+        else files.push({ path: [...p, e.name], name: e.name, etag: e.etag, lastmod: e.lastmod, size: e.size });
       }
     };
     await walk(path, 1);

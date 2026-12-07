@@ -2,11 +2,11 @@
 import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
 import { browser } from '#imports';
-import { isOverdue } from '../core/backup/registry';
+import { isOverdue, type ConflictDecision, type ConflictItem } from '../core/backup/registry';
 import {
-  getBackupState, importFromFiles, manualBackupToast, maybeAutoBackup, restoreFromCloud, runAutoBackup, runManualBackup,
+  getBackupState, importFromFiles, listConflicts, manualBackupToast, maybeAutoBackup, resolveConflicts, restoreFromCloud, runAutoBackup, runManualBackup,
   setAutoEnabled, setRemindDays, testWebdav,
-  type BackupRunResult, type BackupState, type FileImportResult, type ManualRunResult,
+  type BackupRunResult, type BackupState, type CloudMeta, type FileImportResult, type ManualRunResult,
 } from '../core/backup/io';
 import {
   ensureWebdavPermission, getWebdavConfig, getWebdavState, saveWebdavConfig,
@@ -48,6 +48,14 @@ export const useBackupStore = defineStore('backup', () => {
   const wdBusy = ref(false);
   const wdLastSyncAt = ref(0);
   const wdLastError = ref<string | null>(null);
+  /** 云端 meta.json（信息性）：设置页展示「云端上次由哪台设备更新」；对端老版本不写 meta → null 无提示 */
+  const wdRemoteMeta = ref<CloudMeta | null>(null);
+
+  // 轻量同步冲突（P3）：挂起队列 + 顶栏/面板提醒 + 裁决动作。
+  // conflictPromptId 自增作为「手动备份检出冲突 → 设置页自动弹裁决弹窗」的信号。
+  const conflicts = ref<ConflictItem[]>([]);
+  const conflictPromptId = ref(0);
+  const conflictCount = computed(() => conflicts.value.length);
 
   async function refresh() {
     const s: BackupState = await getBackupState();
@@ -60,6 +68,8 @@ export const useBackupStore = defineStore('backup', () => {
     const st = await getWebdavState();
     wdLastSyncAt.value = st.lastSyncAt;
     wdLastError.value = st.lastError;
+    wdRemoteMeta.value = st.lastRemoteMeta ?? null;
+    conflicts.value = await listConflicts();
   }
 
   /** 进设置页一次性回填 WebDAV 表单（password 回填到输入框；仅本机内存） */
@@ -75,6 +85,7 @@ export const useBackupStore = defineStore('backup', () => {
     const st = await getWebdavState();
     wdLastSyncAt.value = st.lastSyncAt;
     wdLastError.value = st.lastError;
+    wdRemoteMeta.value = st.lastRemoteMeta ?? null;
   }
 
   /** 保存并测试：先按 origin 申请 optional host 权限（用户手势上下文），再落配置 + 连接测试。
@@ -127,6 +138,10 @@ export const useBackupStore = defineStore('backup', () => {
       } else {
         msg = r.wroteFiles ? `备份完成：写入 ${r.wroteFiles} 个分片` : '数据无变化，备份已是最新';
       }
+      if (r.conflicts) {
+        conflictPromptId.value++;                          // SettingsView watch → 自动弹裁决弹窗
+        msg += `；${r.conflicts} 行跨设备冲突待裁决`;
+      }
       toast(msg, r.cloud?.error ? 'warning' : 'success', 5000);
     } catch (e) {
       toast('自动备份失败：' + (e as Error).message, 'error', 5000);
@@ -161,6 +176,18 @@ export const useBackupStore = defineStore('backup', () => {
       await maybeAutoBackup('page');
     } catch { /* SW 不可达等，静默 */ }
     await refresh();
+  }
+
+  /** 裁决应用（设置页裁决弹窗）：写回选中值 / 归档落选值 / 基线对齐；全部清空后自动补传一轮
+   *  把结果推上云端（无变化轮次只有 PROPFIND + meta 两条请求）。返回剩余挂起数。 */
+  async function resolveAll(decisions: ConflictDecision[]): Promise<number> {
+    const r = await resolveConflicts(decisions);
+    await refresh();
+    if (r.remaining === 0) {
+      try { await runBackupInSW<BackupRunResult>({ type: 'backup:run', kind: 'auto' }, () => runAutoBackup()); } catch { /* 补传失败下轮自愈 */ }
+      await refresh();
+    }
+    return r.remaining;
   }
 
   async function toggleAuto(v: boolean) {
@@ -199,8 +226,9 @@ export const useBackupStore = defineStore('backup', () => {
 
   return {
     lastAutoAt, lastManualAt, autoEnabled, remindDays, rounds, lastError, running, importing, overdue,
-    wdUrl, wdUser, wdPass, wdDir, wdEnabled, wdBusy, wdLastSyncAt, wdLastError,
-    refresh, loadWebdavForm, saveWebdav, autoNow, manualNow, pageCatchup,
+    wdUrl, wdUser, wdPass, wdDir, wdEnabled, wdBusy, wdLastSyncAt, wdLastError, wdRemoteMeta,
+    conflicts, conflictCount, conflictPromptId,
+    refresh, loadWebdavForm, saveWebdav, autoNow, manualNow, pageCatchup, resolveAll,
     toggleAuto, saveRemindDays, restore, restoreCloud,
   };
 });
