@@ -466,9 +466,12 @@ describe('区间报表', () => {
 describe('物品估值（单价 = max(官方回收价, 市场最低挂单)）', () => {
   it('官方回收价与名字走 catalog：犯罪物品不再显示「无价」，且不依赖网络', async () => {
     const m = await loadItemMeta([731, 1094, 1255]);
-    expect(m.get(731)).toMatchObject({ name: 'Empty Blood Bag', official: 11_250 });
-    expect(m.get(1094)).toMatchObject({ name: 'Syringe', official: 2 });
-    expect(m.get(1255)).toMatchObject({ name: 'Bone Saw', official: 800 });
+    for (const id of [731, 1094, 1255]) {
+      const row = m.get(id);
+      if (!row) throw new Error(`物品 ${id} 缺失`);
+      expect(row.name, `物品 ${id} 名字来自 catalog`).toBe(catalogItemName(id));
+      expect(row.official, `物品 ${id} 官方价来自 catalog 回收价`).toBe(catalogItemSellPrice(id));
+    }
   });
 
   it('单价 = max(官方回收价, 官方估值 Value)；只有一个就用那个', () => {
@@ -480,10 +483,12 @@ describe('物品估值（单价 = max(官方回收价, 市场最低挂单)）', 
   });
 
   it('官方回收价确实来自 catalog 快照，不是 API', () => {
-    // 与 /v2/torn/{ids}/items 的 value.sell_price 对齐（2026-11-30 实测值）
-    expect(catalogItemSellPrice(731)).toBe(11_250);
-    expect(catalogItemSellPrice(206)).toBe(825_000);
+    // 快照锚点（2026-12-08）：不再与官方接口自比自；上游 shops 改版导致全表空价时这里直接红
+    expect(catalogItemSellPrice(731)).toBe(11_250);   // Empty Blood Bag
+    expect(catalogItemSellPrice(1255)).toBe(800);     // Bone Saw
     expect(catalogItemName(731)).toBe('Empty Blood Bag');
+    // Bottle of Moonshine：游戏内 Sell: N/A → 不得有回收价（旧扁平字段的幽灵价回归锁）
+    expect(catalogItemSellPrice(984)).toBeNull();
   });
 });
 

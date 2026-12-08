@@ -2,6 +2,18 @@
 // 数据源：public/data/catalog/*.json（scripts/gen-catalog.mjs 生成的官方只读快照）
 // 只放"基本不变"的字段；会变的（市场价、流通量、股价市值、门店当前库存）一律不进来，运行时走缓存层。
 
+/** 物品在某家店的挂靠条目（官方 /v2/torn/items value.shops[]，含主城 Torn） */
+export interface RawItemShop {
+  /** 国家/地区，如 Japan、Canada、Torn（主城） */
+  country: string | null;
+  /** 店名，如 Pharmacy */
+  shop: string | null;
+  /** 该店售价（玩家从这里买的价），不出售为 null */
+  buy: number | null;
+  /** 该店收购价（卖给该店得到的钱），不收购为 null */
+  sell: number | null;
+}
+
 /** 物品固定信息（1509 种） */
 export interface ItemInfo {
   id: number;
@@ -18,10 +30,12 @@ export interface ItemInfo {
   requirement: number | null;
   /** 能否交易 */
   tradable: boolean;
-  /** NPC 商店买入价（玩家买要付的钱），非卖品为 null */
+  /** 官方买入价 = 各店售价最低者（官方 shops 派生），无店出售为 null */
   buyPrice: number | null;
-  /** 官方回收价（卖给 NPC 商店能得到的钱），1509 种里只有 589 种可回收，其余 null */
+  /** 官方回收价 = 主城 Torn 各店收购价最高者（官方 shops 派生）；主城无店收购 = null（游戏内 Sell: N/A，如 Bottle of Moonshine） */
   sellPrice: number | null;
+  /** 主城回收价最高的一家店（sellPrice 的出处，UI 溯源用）；主城无店收购为 null */
+  shopSell: { price: number; country: string; shop: string } | null;
   /** 图片地址（按 id 规则推导，生成时校验过；少数例外记录在 meta.imageOverrides） */
   image: string;
 }
@@ -99,8 +113,8 @@ export interface RawItem {
   effect: string | null;
   requirement: number | null;
   tradable: boolean;
-  buyPrice: number | null;
-  sellPrice: number | null;
+  /** 官方 shops 数组快照（buyPrice/sellPrice 由此派生；官方扁平字段已废弃且对无店物品带幽灵价） */
+  shops: RawItemShop[];
 }
 
 export interface RawStock {

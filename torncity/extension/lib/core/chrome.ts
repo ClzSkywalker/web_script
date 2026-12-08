@@ -36,6 +36,19 @@ export interface ChromeRuntime {
   getURL(path?: string): string;
   getManifest?(): ChromeManifest;
   sendMessage(message: unknown): Promise<unknown>;
+  getContexts?(o: { contextTypes: string[]; documentUrls?: string[] }): Promise<Array<{ contextType?: string; documentUrl?: string }>>;
+  onMessage?: { addListener(cb: (message: unknown) => void): void; removeListener(cb: (message: unknown) => void): void };
+}
+
+/** offscreen document：后台写剪贴板用（MV3 SW 无 DOM；reason=CLIPBOARD） */
+export interface ChromeOffscreen {
+  createDocument(o: { url: string; reasons: string[]; justification: string }): Promise<void>;
+  closeDocument(): Promise<void>;
+}
+
+export interface ChromeAlarms {
+  create(name: string, info: { when?: number; periodInMinutes?: number; delayInMinutes?: number }): Promise<void> | void;
+  clear(name?: string): Promise<boolean> | boolean;
 }
 
 export interface ChromeDownloads {
@@ -49,8 +62,10 @@ export interface ChromeLike {
   storage?: { local?: ChromeStorageLocal; session?: unknown };
   permissions?: ChromePermissions;
   notifications?: ChromeNotifications;
+  alarms?: ChromeAlarms;
   tabs?: ChromeTabs;
   downloads?: ChromeDownloads;
+  offscreen?: ChromeOffscreen;
 }
 
 /** chrome 句柄（非扩展环境返回 null） */

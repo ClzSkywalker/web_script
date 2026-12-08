@@ -55,7 +55,7 @@ const SETTINGS_KEY_FAMILIES: readonly SettingsKeyFamily[] = [
   { prefix: 'headhunt.', cls: 'local', why: '扫描运行状态与挖人条件：留在本机，不跨设备搬（用户 2026-12-05 定）' },
   { prefix: 'staffing.', cls: 'sync', why: '编制目标' },
   { prefix: 'travel.', cls: 'sync', why: '飞花偏好' },
-  { prefix: 'cred.', cls: 'sync', why: '凭据镜像（cred.tornKey / cred.ffKey / cred.oracleToken）' },
+  { prefix: 'cred.', cls: 'sync', why: '凭据镜像（cred.tornKey / cred.ffKey / cred.oracleToken / cred.w3bKey）' },
 ];
 
 /**
@@ -69,6 +69,8 @@ export const SETTINGS_KEYS: Readonly<Record<string, SettingsSyncClass>> = {
 
   'watch.settings': 'sync',
   'watch.stats': 'local',                    // 侧栏徽标用的命中计数，每拍由本机重算
+  'deals.settings': 'sync',                  // 扫货配置（docs/weav3r/需求文档-扫货.md F4/F5；随 settings 域走）
+  'deals.stats': 'local',                    // 扫货状态行数据（配额/轮次/灯态）：每轮由本机重算
   'training:params': 'sync',
   'training:focus': 'local',                 // 训练页当前聚焦的属性：界面记忆（需求 v0.4 补记）
   'training:lastGymId': 'local',
@@ -98,12 +100,12 @@ export function isSettingsKeySynced(key: string): boolean {
 
 // ── 凭据（需求 §2.2） ──
 
-/** settings 表里的三条凭据镜像键；与 lib/app/credentialsBackup.ts 的 CRED_KEYS 同值（tests/configSync.io.test.ts 对账） */
-export const CONFIG_CRED_KEYS = { torn: 'cred.tornKey', ff: 'cred.ffKey', oracle: 'cred.oracleToken' } as const;
+/** settings 表里的凭据镜像键；与 lib/app/credentialsBackup.ts 的 CRED_KEYS 同值（tests/configSync.io.test.ts 对账） */
+export const CONFIG_CRED_KEYS = { torn: 'cred.tornKey', ff: 'cred.ffKey', oracle: 'cred.oracleToken', w3b: 'cred.w3bKey' } as const;
 export type ConfigCredentialName = keyof typeof CONFIG_CRED_KEYS;
-export const CONFIG_CRED_NAMES: readonly ConfigCredentialName[] = ['torn', 'ff', 'oracle'];
+export const CONFIG_CRED_NAMES: readonly ConfigCredentialName[] = ['torn', 'ff', 'oracle', 'w3b'];
 export const CONFIG_CRED_LABELS: Readonly<Record<ConfigCredentialName, string>> = {
-  torn: 'Torn API key', ff: 'FF Scouter key', oracle: '飞花 token',
+  torn: 'Torn API key', ff: 'FF Scouter key', oracle: '飞花 token', w3b: 'weav3r key',
 };
 
 /** 凭据导入动作（需求 §2.2，2026-12-06 修订）：same = 包与本机一致，无需写入 */
@@ -525,7 +527,7 @@ export function planConfigImport(input: PlanConfigImportInput): ConfigImportPlan
   const selected = new Set(input.selectedDomains ?? DEFAULT_OVERWRITE_DOMAINS);
   const now = input.now ?? Date.now();
   const total: ConfigTotals = { applied: 0, overwritten: 0, skipped: 0, unknown: 0, notSelected: 0 };
-  const credentials: Record<ConfigCredentialName, ConfigCredentialAction> = { torn: 'none', ff: 'none', oracle: 'none' };
+  const credentials: Record<ConfigCredentialName, ConfigCredentialAction> = { torn: 'none', ff: 'none', oracle: 'none', w3b: 'none' };
   const credentialWrites: Partial<Record<ConfigCredentialName, string>> = {};
   const notices: string[] = [];
 
@@ -534,6 +536,7 @@ export function planConfigImport(input: PlanConfigImportInput): ConfigImportPlan
 
   const stale = now - pkg.createdAt > CONFIG_STALE_MS;
   if (stale) notices.push(`此包导出于 ${Math.floor((now - pkg.createdAt) / 86_400_000)} 天前：包越旧，覆盖时回滚掉的东西越多`);
+  const staleCredentialKept: ConfigCredentialName[] = [];
 
   const domains: ConfigDomainPlan[] = pkg.domains.map((block): ConfigDomainPlan => {
     // WebDAV 云备份配置（不在备份注册表里）：按凭据语义单独一条路
@@ -617,6 +620,12 @@ export function planConfigImport(input: PlanConfigImportInput): ConfigImportPlan
             credentials[name] = 'new';
             credentialWrites[name] = incoming;
             if (strategy === 'overwrite') plan.changes.push(changeOf(row, 'add', local, true));
+          } else if (strategy === 'fill' && stale) {
+            // 陈旧包不覆盖本机正在用的 key（review 2026-12-08）：24h+ 的旧包很可能带着已失效的 key，
+            // 覆盖进去用户还没感觉到就把现役凭据换坏了；overwrite 是显式动作，不受这条保护。
+            plan.skipped++;
+            credentials[name] = 'same';
+            staleCredentialKept.push(name);
           } else {
             plan.overwritten++;
             plan.toWrite.push(row);
@@ -648,6 +657,10 @@ export function planConfigImport(input: PlanConfigImportInput): ConfigImportPlan
     return plan;
   });
 
+  if (staleCredentialKept.length) {
+    const labels = staleCredentialKept.map((n) => CONFIG_CRED_LABELS[n]).join('、');
+    notices.push(`陈旧配置包不覆盖本机已有凭据：${labels}保持现值（要换成包里的值请用「覆盖」策略）`);
+  }
   return {
     strategy,
     appVersion: pkg.appVersion,

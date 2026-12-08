@@ -1,6 +1,6 @@
 // 固定信息查询模块：数据完整性与查询口径（数据源 public/data/catalog/*.json，setup.catalog.ts 已装载）
 import { describe, it, expect } from 'vitest';
-import { buildCatalog, catalogItemImage, catalogItemName, catalogItemSellPrice, catalogShopPrice, catalogStockName, catalogMeta, getCatalog, isCatalogReady } from '../lib/catalog';
+import { buildCatalog, catalogItemImage, catalogItemName, catalogItemSellPrice, catalogItemShopSell, catalogShopPrice, catalogStockName, catalogMeta, getCatalog, isCatalogReady, tornSellCoverage } from '../lib/catalog';
 import { itemName, placeName, stockName } from '../lib/economy/names';
 import { STOCK_ITEM_BASE, stockItemId } from '../lib/economy/types';
 
@@ -22,23 +22,40 @@ describe('固定信息表 · 装载', () => {
     expect(meta.generatedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
   });
 
-  it('物品：名字 / 类型 / 官方买卖价 / 图片规则', () => {
+  it('物品：名字 / 类型 / 图片规则（价格断言见派生不变式，随快照时点变化）', () => {
     expect(catalogItemName(206)).toBe('Xanax');
     const hammer = cat().item(1);
     if (!hammer) throw new Error('物品 1 缺失');
     expect(hammer.name).toBe('Hammer');
     expect(hammer.type).toBe('Weapon');
     expect(hammer.category).toBe('Melee');
-    expect(hammer.buyPrice).toBe(75);
-    expect(hammer.sellPrice).toBe(50);
     expect(catalogItemImage(1)).toBe('https://www.torn.com/images/items/1/large.png');
     expect(catalogItemImage(206)).toBe('https://www.torn.com/images/items/206/large.png');
   });
 
-  it('物品：不是每件都能回收（1514 里有 925 件 sellPrice 为 null）', () => {
-    expect(catalogItemSellPrice(206)).toBe(825000);
-    const noVendor = cat().allItems().filter((i) => i.sellPrice === null);
-    expect(noVendor.length).toBe(925);   // 占位：随目录条目数同步（1514 里 925 件无官方回收价）
+  it('物品：回收价派生不变式 + 幽灵价回归锁（2026-12-08 用户实测）', () => {
+    // Bottle of Moonshine：游戏内 Sell: N/A（无任何店收购），旧扁平 sell_price 却带 850000 幽灵价
+    // → 目录改从官方 shops 数组派生后必须为 null（配置 A 不得把它当回收套利标的）
+    expect(catalogItemSellPrice(984)).toBeNull();
+    expect(catalogItemShopSell(984)).toBeNull();
+    // 全表不变式：sellPrice ⇔ shopSell 且数值一致（对旧/新两代快照都成立）
+    for (const i of cat().allItems()) {
+      if (i.sellPrice === null) {
+        expect(i.shopSell === null, `物品 ${i.id} sellPrice 为 null 时 shopSell 也应为 null`).toBe(true);
+      } else {
+        expect(i.shopSell, `物品 ${i.id} shopSell 溯源`).toEqual({ price: i.sellPrice, country: 'Torn', shop: expect.any(String) });
+      }
+    }
+  });
+
+  it('快照锚点 + 覆盖率下限（防「shops 全空也能全绿」）', () => {
+    // 数值来自 2026-12-08 快照；快照重跑后价格变了就同步更新这里——这是故意钉住的回归锚点
+    expect(catalogItemSellPrice(1)).toBe(50);        // Hammer
+    expect(catalogItemSellPrice(731)).toBe(11_250);  // Empty Blood Bag
+    expect(catalogItemSellPrice(1255)).toBe(800);    // Bone Saw
+    const cov = tornSellCoverage(cat());
+    expect(cov.items).toBe(1514);
+    expect(cov.sellable).toBeGreaterThanOrEqual(400); // 当前 516；上游改版整表空 shops 时直接红
   });
 
   it('股票：名字 / 缩写 / 图片 / 分红信息', () => {
@@ -93,9 +110,21 @@ describe('经济账的 id 口径映射（names.ts 仍按点数/股票负号段�
 
 describe('buildCatalog · 纯构造（不依赖磁盘文件）', () => {
   const src = {
-    items: { schema: 1, generatedAt: '2026-01-01T00:00:00.000Z', count: 2, items: {
-      7: { name: 'Dagger', type: 'Weapon', subType: 'Piercing', category: 'Piercing', effect: null, requirement: null, tradable: true, buyPrice: 300, sellPrice: 150 },
-      8: { name: 'Axe', type: 'Weapon', subType: 'Slashing', category: 'Slashing', effect: null, requirement: null, tradable: false, buyPrice: null, sellPrice: null },
+    items: { schema: 1, generatedAt: '2026-01-01T00:00:00.000Z', count: 4, items: {
+      // Dagger：主城 150 / 日本 160（回收价只认主城 → 150），两家店出售（300 < 320 → 取 300）
+      7: { name: 'Dagger', type: 'Weapon', subType: 'Piercing', category: 'Piercing', effect: null, requirement: null, tradable: true,
+        shops: [
+          { country: 'Torn', shop: 'Test Shop', buy: 300, sell: 150 },
+          { country: 'Japan', shop: 'Docks', buy: 320, sell: 160 },
+        ] },
+      // Axe：无任何店挂靠 → 全 null
+      8: { name: 'Axe', type: 'Weapon', subType: 'Slashing', category: 'Slashing', effect: null, requirement: null, tradable: false, shops: [] },
+      // Moonshine 形态：店只卖不收（sell 全 null）→ 回收价必须为 null（幽灵价回归，2026-12-08）
+      9: { name: 'Bootleg Bottle', type: 'Alcohol', subType: null, category: null, effect: null, requirement: null, tradable: true,
+        shops: [{ country: 'Torn', shop: 'General Store', buy: 100, sell: null }] },
+      // 仅海外店收购：主城卖不掉 → 回收价必须为 null（官方数据里有 20 件这种）
+      10: { name: 'Bolt', type: 'Tool', subType: null, category: null, effect: null, requirement: null, tradable: true,
+        shops: [{ country: 'Mexico', shop: 'Black Market', buy: null, sell: 15 }] },
     } },
     stocks: { schema: 1, generatedAt: '2026-01-01T00:00:00.000Z', count: 1, stocks: {
       3: { name: 'Example Corp', acronym: 'EX', logo: null, image: null, bonus: null },
@@ -110,16 +139,35 @@ describe('buildCatalog · 纯构造（不依赖磁盘文件）', () => {
     const cat = buildCatalog(src);
     expect(cat.itemImage(7)).toBe('https://example.test/7.png');
     expect(cat.itemImage(8)).toBe('https://example.test/axe.png');
-    expect(cat.meta.counts).toEqual({ items: 2, stocks: 1, shops: 1 });
+    expect(cat.meta.counts).toEqual({ items: 4, stocks: 1, shops: 1 });
   });
 
-  it('tradable=false 与 null 价格原样保留（不拿 0 顶替）', () => {
+  it('shops 派生：回收价只认主城 Torn（取主城最高）、买入价取各店最低、溯源对准出价的那家店', () => {
+    const cat = buildCatalog(src);
+    const dagger = cat.item(7);
+    if (!dagger) throw new Error('物品 7 缺失');
+    expect(dagger.sellPrice).toBe(150);     // 日本 160 更高，但主城卖不到，不作基准
+    expect(dagger.shopSell).toEqual({ price: 150, country: 'Torn', shop: 'Test Shop' });
+    expect(dagger.buyPrice).toBe(300);
+  });
+
+  it('无店收购 → 回收价 null（不得拿幽灵价顶替）；只卖不收同理', () => {
     const cat = buildCatalog(src);
     const axe = cat.item(8);
     if (!axe) throw new Error('物品 8 缺失');
     expect(axe.tradable).toBe(false);
     expect(axe.buyPrice).toBeNull();
     expect(axe.sellPrice).toBeNull();
+    expect(axe.shopSell).toBeNull();
+    const bootleg = cat.item(9);
+    if (!bootleg) throw new Error('物品 9 缺失');
+    expect(bootleg.sellPrice).toBeNull();     // 店只卖不收：旧扁平字段在这里就是幽灵价
+    expect(bootleg.shopSell).toBeNull();
+    expect(bootleg.buyPrice).toBe(100);
+    const bolt = cat.item(10);
+    if (!bolt) throw new Error('物品 10 缺失');
+    expect(bolt.sellPrice).toBeNull();        // 仅海外店收购：主城卖不掉
+    expect(bolt.shopSell).toBeNull();
   });
 
   it('同一份数据里物品与股票 id 互不串号', () => {

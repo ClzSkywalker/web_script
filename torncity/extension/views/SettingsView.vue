@@ -121,6 +121,27 @@
     </div>
 
     <div class="page-section card">
+      <div class="panel-title">weav3r API Key（扫货 · 可选提速项）</div>
+      <div class="form-row">
+        <input v-model="st.w3bKeyInput" class="in" :type="showW3bKey ? 'text' : 'password'" autocomplete="off" spellcheck="false" style="flex:1"
+          placeholder="留空 = 使用匿名额度；注册 key 仅作提速"
+          @keydown.enter="st.saveW3bKey()">
+        <button class="btn" :title="showW3bKey ? '隐藏密钥' : '显示完整密钥（核对用）'" @click="showW3bKey = !showW3bKey">
+          {{ showW3bKey ? '隐藏' : '显示' }}
+        </button>
+        <button class="btn btn-pri" :disabled="st.w3bValidating" @click="st.saveW3bKey()">
+          {{ st.w3bValidating ? '校验中…' : (st.w3bHasCustomKey ? '更新并校验' : '保存并校验') }}
+        </button>
+      </div>
+      <div class="dim" style="font-size:12px;line-height:1.8">
+        扫货监控走 <a href="https://weav3r.dev/" target="_blank" rel="noopener">weav3r.dev</a> 的官方公开 API，
+        <b>匿名即可用</b>（filler 600 次/分）；注册 key 把完整查询小页档从 60 次/分提到 120 次/分，仅作提速。
+        到 weav3r.dev 登录后注册（找不到入口就去其 <a href="https://discord.gg/BrXXSG4Zpe" target="_blank" rel="noopener">Discord</a> 问）。
+        key 仅存本机；随备份/配置同步走（凭据域，恢复后自动补齐）。校验失败也会保存——可能你还没在站点端注册，生效档位以扫货页状态灯为准。
+      </div>
+    </div>
+
+    <div class="page-section card">
       <div class="panel-title">聊天页签恢复（帮派战看板）</div>
       <div class="dim" style="font-size:12px;line-height:1.8">
         <b>关闭（默认）</b>：看板点「私聊」= 新标签打开对方资料页并复制用户名，你自己点 Start chat——扩展完全不碰 torn.com 页面。
@@ -401,6 +422,7 @@ const showWipe = ref(false);
 // 例外：飞花 token 恒为明文（用户 2026-12-06 定：填了就应该展示，不需要隐藏）
 const showMainKey = ref(false);
 const showFfKey = ref(false);
+const showW3bKey = ref(false);
 const showWdPass = ref(false);
 
 const TZ_PRESETS = [

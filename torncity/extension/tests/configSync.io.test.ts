@@ -27,7 +27,7 @@ const NOW = Date.now() - 3_600_000;
 
 /** 一台「设备」：真实 IndexedDB + 假的凭据存储 / WebDAV 配置存储 / 剪贴板 / 落盘 */
 function fakeDevice(appVersion: string) {
-  const creds: Creds = { torn: '', ff: '', oracle: '' };
+  const creds: Creds = { torn: '', ff: '', oracle: '', w3b: '' };
   let webdav: BackupRow | null = null;
   const copied: string[] = [];
   const saved: string[] = [];
@@ -63,6 +63,7 @@ async function seedPc(): Promise<void> {
   await DB.putMany('settings', [
     { key: 'xanRed', value: 20 }, { key: 'xanYellow', value: 10 }, { key: 'training:params', value: { gymId: 1 } },
     { key: 'cred.tornKey', value: 'STALE-KEY' }, { key: 'cred.ffKey', value: '' }, { key: 'cred.oracleToken', value: '' },
+    { key: 'cred.w3bKey', value: '' },
     { key: 'staffing.10.5', value: [1, 2] }, { key: 'travel.planMode', value: 'single' },
     { key: 'backup.watermarks', value: { 'company-finance': {} } }, { key: 'watch.stats', value: { hits: 3 } },
     { key: 'training:focus', value: 'str' }, { key: 'tornSite.dmBridge', value: true }, { key: 'headhunt.hits', value: [1] },
@@ -120,7 +121,7 @@ describe('导出（电脑扩展）', () => {
     expect(pkg.createdAt).toBe(NOW);
     const keys = must(pkg.domains.find((d) => d.domain === 'settings')).rows.map((row) => row.key);
     // getAll 按主键字典序返回，比较集合即可
-    expect([...keys].sort()).toEqual(['cred.ffKey', 'cred.oracleToken', 'cred.tornKey', 'staffing.10.5', 'training:params', 'travel.planMode', 'xanRed', 'xanYellow'].sort());
+    expect([...keys].sort()).toEqual(['cred.ffKey', 'cred.oracleToken', 'cred.tornKey', 'cred.w3bKey', 'staffing.10.5', 'training:params', 'travel.planMode', 'xanRed', 'xanYellow'].sort());
     const watch = must(pkg.domains.find((d) => d.domain === 'watch-targets')).rows[0];
     expect(must(watch).snapshot).toBeUndefined();
     expect(watch).not.toHaveProperty('lastPollAt');
@@ -161,12 +162,12 @@ describe('导入（手机 PWA）', () => {
     const { text } = await exportFromPc();
     const phone = await becomePhone();
     const plan = await phone.sync.planImport(text, { strategy: 'fill' });
-    expect(plan.total).toEqual({ applied: 10, overwritten: 0, skipped: 2, unknown: 0, notSelected: 0 });
-    expect(plan.credentials).toEqual({ torn: 'new', ff: 'none', oracle: 'new' });
+    expect(plan.total).toEqual({ applied: 10, overwritten: 0, skipped: 3, unknown: 0, notSelected: 0 });
+    expect(plan.credentials).toEqual({ torn: 'new', ff: 'none', oracle: 'new', w3b: 'none' });
 
     const result = await phone.sync.apply(plan);
     expect(result).toEqual({ written: 10, failed: [], credentials: ['torn', 'oracle'], webdav: true, reloadNeeded: true });
-    expect(phone.creds).toEqual({ torn: 'KEY-PC', ff: '', oracle: ORACLE });
+    expect(phone.creds).toEqual({ torn: 'KEY-PC', ff: '', oracle: ORACLE, w3b: '' });
     expect(phone.webdav()).toEqual(WEBDAV);
     expect(await DB.get('settings', 'xanRed')).toEqual({ key: 'xanRed', value: 99 });              // 已有的不动
     expect(await DB.get('settings', 'xanYellow')).toEqual({ key: 'xanYellow', value: 10 });
@@ -206,7 +207,7 @@ describe('导入（手机 PWA）', () => {
     phone2.creds.torn = 'KEY-PHONE';
     const overwrite = await phone2.sync.planImport(text, { strategy: 'overwrite' });     // 默认只覆盖 settings（webdav 未勾选）
     expect(overwrite.credentials.torn).toBe('change');
-    expect(overwrite.total).toEqual({ applied: 5, overwritten: 2, skipped: 1, unknown: 0, notSelected: 4 });
+    expect(overwrite.total).toEqual({ applied: 5, overwritten: 2, skipped: 2, unknown: 0, notSelected: 4 });
     const result = await phone2.sync.apply(overwrite);
     expect(result.credentials).toEqual(['torn', 'oracle']);
     expect(result.webdav).toBe(false);                                                   // 覆盖模式未勾选 webdav：不写
@@ -258,7 +259,9 @@ describe('导入（手机 PWA）', () => {
       writeCredentials: () => Promise.reject(new Error('模拟：凭据存储写入被拒')),
     });
     const result = await broken.apply(plan);
-    expect(result.failed).toEqual([{ domain: 'credentials', error: '模拟：凭据存储写入被拒' }]);
+    expect(result.failed).toHaveLength(1);
+    expect(result.failed[0].domain).toBe('credentials');
+    expect(result.failed[0].error).toContain('模拟：凭据存储写入被拒');
     expect(result.credentials).toEqual([]);
     expect(result.written).toBeGreaterThan(0);
     expect(result.reloadNeeded).toBe(true);

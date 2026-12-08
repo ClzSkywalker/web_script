@@ -3,7 +3,7 @@
 //   - 扩展环境：browser.runtime.getURL('data/catalog/x.json')
 //   - localhost 预览：相对路径 data/catalog/x.json
 // 只在启动时读一次并常驻内存；再次调用复用同一个 Promise。
-import { buildCatalog, type CatalogSource } from './build';
+import { buildCatalog, tornSellCoverage, type CatalogSource } from './build';
 import { getCatalog, setCatalog } from './store';
 import { logger } from '../core/log';
 import type { Catalog } from './types';
@@ -45,6 +45,14 @@ export function loadCatalog(): Promise<Catalog | null> {
       ]);
       const catalog = buildCatalog({ items, stocks, shops, meta } as CatalogSource);
       setCatalog(catalog);
+      // 快照健康度（迁移提醒）：旧版扁平快照缺 shops → 全表回收价 null，扫货配置 A 会整体失效；
+      // 上游改版把 shops 回成空数组时同样会撞上这条——放生产加载层，别只留在测试 setup。
+      const cov = tornSellCoverage(catalog);
+      if (cov.items > 0 && cov.sellable === 0) {
+        log.warn('物品表疑似旧版快照（缺 shops），官方回收价不可用；请执行 TORN_API_KEY=xxx node scripts/gen-catalog.mjs --only items 重新生成');
+      } else if (cov.items > 0 && cov.sellable < 300) {
+        log.warn(`主城可回收物品数异常（${cov.sellable}/${cov.items}），疑似上游接口改版；请核对 /v2/torn/items value.shops`);
+      }
       log.info(
         `固定信息表已加载：物品 ${catalog.meta.counts.items} / 股票 ${catalog.meta.counts.stocks} / `
         + `商店 ${catalog.meta.counts.shops}（生成于 ${catalog.meta.generatedAt}）`,

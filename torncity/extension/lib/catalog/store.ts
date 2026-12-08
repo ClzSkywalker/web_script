@@ -28,6 +28,12 @@ export function setCatalog(catalog: Catalog | null): void {
 /** 测试与调试用：由 JSON 载荷直接构造并装载 */
 export function installCatalog(src: CatalogSource): Catalog {
   const catalog = buildCatalog(src);
+  // 旧版快照（扁平 sellPrice 时代）没有 shops 字段：派生出的回收价全为 null，配置 A 会整体失效。
+  // 这不是兼容场景而是迁移提醒——重新生成一次即恢复：TORN_API_KEY=xxx node scripts/gen-catalog.mjs --only items
+  const rows = Object.values(src.items.items ?? {});
+  if (rows.length > 0 && !rows.some((r) => Array.isArray(r.shops))) {
+    log.warn('物品表为旧版快照（缺 shops 字段），官方回收价不可用；请执行 TORN_API_KEY=xxx node scripts/gen-catalog.mjs --only items 重新生成');
+  }
   setCatalog(catalog);
   return catalog;
 }
@@ -59,7 +65,9 @@ export const catalogShopName = (id: unknown): string | null => getCatalog()?.sho
 export const catalogItemImage = (id: unknown): string | null => getCatalog()?.itemImage(id) ?? null;
 export const catalogShopPrice = (shopId: unknown, itemId: unknown): number | null =>
   getCatalog()?.shopPrice(shopId, itemId) ?? null;
-/** 官方回收价（能卖给 NPC 商店的物品才有，其余 null） */
+/** 官方回收价 = 主城 Torn 各店收购价最高者（shops 派生）；主城无店收购 → null（游戏内 Sell: N/A） */
 export const catalogItemSellPrice = (id: unknown): number | null => catalogItem(id)?.sellPrice ?? null;
-/** 官方买入价（NPC 商店售价，非卖品 null；按商店区分时用 catalogShopPrice） */
+/** 官方买入价（各店售价最低者，shops 派生；按单店区分时用 catalogShopPrice） */
 export const catalogItemBuyPrice = (id: unknown): number | null => catalogItem(id)?.buyPrice ?? null;
+/** 主城回收价出处（哪家店给得最高），UI 溯源用；主城无店收购 → null */
+export const catalogItemShopSell = (id: unknown): ItemInfo['shopSell'] => catalogItem(id)?.shopSell ?? null;

@@ -3,7 +3,7 @@
 // 用法：TORN_API_KEY=xxx node scripts/verify-catalog.mjs [--json]
 //
 // 查什么：
-//   items.json          /v2/torn/items        条目集合（新增/下架）、名字、官方买卖价
+//   items.json          /v2/torn/items        条目集合（新增/下架）、名字、官方 shops 快照（各店买卖价）
 //   stocks.json         /v2/torn/stocks       条目集合、缩写、分红文案与达标股数
 //   cityshops.json      /v2/torn/cityshops    商店与商品价
 //   company-types.json  /torn?selections=companies  成本、默认人数、岗位数、特殊能力（名/效果/所需星级）
@@ -47,14 +47,25 @@ const push = (name, api, r) => reports.push({ file: name, api, ...r });
   const removed = mine.filter((id) => !liveIds.includes(id));
   let priceDiff = 0;
   let nameDiff = 0;
+  let shopDiff = 0;
+  // 目录存的是官方 shops 快照（buyPrice/sellPrice 由 lib/catalog/build.ts 派生，不落盘），
+  // 所以逐店比对快照本身，而不是比对派生值
+  const normShops = (v) => (Array.isArray(v?.shops) ? v.shops : []).map((s) => ({
+    country: typeof s.country === 'string' ? s.country : null,
+    shop: typeof s.shop === 'string' ? s.shop : null,
+    buy: Number.isFinite(s.buy_price) ? s.buy_price : null,
+    sell: Number.isFinite(s.sell_price) ? s.sell_price : null,
+  }));
+  const sameShops = (a, b) => a.length === b.length
+    && a.every((x, i) => x.country === b[i].country && x.shop === b[i].shop && x.buy === b[i].buy && x.sell === b[i].sell);
   for (const it of list) {
     const c = cat.items[it.id];
     if (!c) continue;
     if (c.name !== it.name) nameDiff++;
-    if ((c.buyPrice ?? null) !== (it.value?.buy_price ?? null)) priceDiff++;
-    if ((c.sellPrice ?? null) !== (it.value?.sell_price ?? null)) priceDiff++;
+    if (!Array.isArray(c.shops)) shopDiff++;                 // 旧版扁平快照：需重新生成
+    else if (!sameShops(c.shops, normShops(it.value))) priceDiff++;
   }
-  push('items.json', '/v2/torn/items', { committed: mine.length, live: liveIds.length, missing, removed, nameDiff, priceDiff });
+  push('items.json', '/v2/torn/items', { committed: mine.length, live: liveIds.length, missing, removed, nameDiff, priceDiff, shopDiff });
 }
 
 // ---- 股票 -------------------------------------------------------------------
@@ -154,7 +165,11 @@ if (process.argv.includes('--json')) {
   console.log(JSON.stringify(reports, null, 1));
 } else {
   for (const r of reports) {
-    const stale = (r.missing?.length ?? 0) + (r.removed?.length ?? 0) + (r.diff?.length ?? r.diffCount ?? 0) + (r.nameDiff ?? 0);
+    // shops 快照大面积不一致（>10% 且 >20 件）= 上游大概率改版，不能当「正常调价」放行；
+    // priceDiff 的普通量级仍按信息性展示（官方商店价本来就会波动）。
+    const bigPriceDrift = (r.priceDiff ?? 0) > 20 && (r.priceDiff ?? 0) > Math.floor((r.live ?? 0) * 0.1);
+    const stale = (r.missing?.length ?? 0) + (r.removed?.length ?? 0) + (r.diff?.length ?? r.diffCount ?? 0)
+      + (r.nameDiff ?? 0) + (r.shopDiff ?? 0) + (bigPriceDrift ? r.priceDiff : 0);
     const flag = stale ? '⚠' : '✓';
     const detail = [
       `本地 ${r.committed} / 官方 ${r.live}`,
@@ -162,9 +177,13 @@ if (process.argv.includes('--json')) {
       r.removed?.length ? `下架 ${r.removed.length}` : null,
       r.nameDiff ? `改名 ${r.nameDiff}` : null,
       r.priceDiff ? `价格变动 ${r.priceDiff}` : null,
+      r.shopDiff ? `旧快照缺 shops ${r.shopDiff}` : null,
       (r.diffCount ?? r.diff?.length) ? `差异 ${r.diffCount ?? r.diff.length}` : null,
     ].filter(Boolean).join(' · ');
     console.log(`${flag} ${r.file.padEnd(20)} ${r.api.padEnd(34)} ${detail}`);
+    if (bigPriceDrift) {
+      console.log('    ⚠ shops 快照大面积不一致：先核对 /v2/torn/items value.shops 是否改版，再决定是否重跑 gen-catalog');
+    }
     for (const d of r.sample ?? r.diff?.slice(0, 5) ?? []) console.log('    ', JSON.stringify(d));
   }
   console.log('\n价格类字段变动属正常（市场/商店会调价）；条目集合或数值不一致时重跑：node scripts/gen-catalog.mjs');

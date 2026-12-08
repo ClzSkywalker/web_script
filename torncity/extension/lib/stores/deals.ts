@@ -1,0 +1,536 @@
+// 扫货页状态：物品池/事件/设置 + 页面侧调度
+// 一套逻辑：页面开着（持 Web Lock 'tci:deals-alive'）就是唯一扫描者，可见与否都一样按目标间隔跑。
+// 页面关闭/卸载 → 锁释放 → 一次性闹钟发现没人持锁就清空、不唤醒页面（零请求）。
+// 节拍由 chrome.alarms 一次性闹钟从外部唤醒，避开隐藏标签页 setInterval 被节流；
+// SW 只发消息，不自己跑扫描。所有页面都观察 meta.round 变化并重拉，非扫描页也能同步显示。
+import { computed, reactive, ref } from 'vue';
+import { defineStore } from 'pinia';
+import { apiErrorText } from '../core/errors';
+import { chromeApi } from '../core/chrome';
+import { logger } from '../core/log';
+import { webLocks } from '../core/locks';
+import { toast } from '../../components/toast';
+import { catalogItemImage, catalogItemName, catalogItemSellPrice, getCatalog, loadCatalog } from '../catalog';
+import {
+  addItems, bucketUsage, DEFAULT_SETTINGS, DEALS_ALIVE_LOCK, DEALS_SCAN_ALARM, DEALS_SCAN_KICK,
+  dueItemIds, effectiveThresholds, evaluateGroup, groupBySeller, listEvents, listItems, loadMeta, loadSettings,
+  liveStats, markSuppressedSeen, planFillerRate, profileLabel, publishStats, removeItem, resetSeenForItem,
+  clearItems,
+  runDealsTick, saveItem, saveSettings, type DealsEvent, type DealsItem, type DealsSettings,
+  type DealsStats, type DealListing, type ListingsSnapshot, type NotifyMode, type ProfileId,
+} from '../deals';
+
+const log = logger('deals-store');
+
+const UI_WATCH_MS = 5_000;
+const KICK_FALLBACK_MS = 1_000;
+// 状态行心跳固定 1s（原 LIVE_STATS_MS）：now 走动 + 60s 窗口计数与 429 倒计时每秒推进，不等下一批扫描
+
+/** 卡片/列表共用的行视图模型：一个卖家在该物品下的合计（全买口径，已按生效阈值判定） */
+export interface DealRow {
+  sellerId: number | null;
+  sellerName: string;
+  /** 卖家合计数量 */
+  qty: number;
+  /** 最低单价 */
+  price: number;
+  /** 合计买入成本 Σ(单价 × 数量) */
+  cost: number;
+  /** 挂单条数（不可堆叠物品一件一条） */
+  rowCount: number;
+  checkedAt: number;
+  /** 全买总利润 */
+  profit: number;
+  pct: number;
+  shown: boolean;
+  notifyLevel: boolean;
+  stale: boolean;
+  sold?: boolean;          // sold.out 后的灰显保留（O4：灰显 5 分钟，由事件 at 推算）
+}
+
+/** 卡片视图模型：一件物品 + 符合过滤的挂单行 */
+export interface DealCard {
+  item: DealsItem;
+  itemId: number;
+  itemName: string;
+  image: string | null;
+  profileId: ProfileId;
+  profileText: string;
+  base: number | null;
+  baseLabel: string;
+  marketPrice: number | null;
+  bazaarAverage: number | null;
+  totalCount: number | null;
+  /** 三价头（卡片头部参考价） */
+  npcPrice: number | null;
+  rows: DealRow[];          // 符合展示门槛的卖家组，按利润点位降序
+  /** 原始挂单行（抽屉明细用，未过滤） */
+  listings: DealListing[];
+  invalid: boolean;
+  baselinePending: boolean; // 冷启动基线轮未完成
+}
+
+export const useDealsStore = defineStore('deals', () => {
+  const items = ref<DealsItem[]>([]);
+  const events = ref<DealsEvent[]>([]);
+  // 用默认值兜底而非空对象：首帧渲染（init 未完成）时 ProfileCard/模板即可安全读取；
+  // 否则 DB 打开慢/被挡（如旧 SW 持连接阻塞升级）时首帧 TypeError → 页面永久空白
+  const settings = reactive<DealsSettings>(structuredClone(DEFAULT_SETTINGS));
+  const stats = ref<DealsStats | null>(null);
+  const snapshots = ref<Record<number, ListingsSnapshot>>({});
+  const loading = ref(false);
+  const error = ref<string | null>(null);
+  const isLeader = ref(false);
+  const now = ref(Date.now());
+  const refreshing = ref(false);
+  const catalogReady = ref(false);
+
+  // 列表视图筛选/排序（D20）与页内配置条状态
+  const viewMode = computed(() => settings.viewMode ?? 'card');
+  const listFilter = ref<'all' | 'A' | 'B' | 'new'>('all');
+  const listSort = ref<'new' | 'profit'>('new');
+  const cfgbarOpen = ref(false);
+  const modalOpen = ref(false);
+  const modalTab = ref<'pool' | 'filter' | 'notify'>('pool');
+  const drawerItemId = ref<number | null>(null);
+  const staleMs = computed(() => settings.staleMs ?? 600_000);
+  const soldKeepMs = 5 * 60_000;                    // O4：已售灰显 5 分钟后移除
+
+  let watchTimer: ReturnType<typeof setInterval> | undefined;
+  let kickTimer: ReturnType<typeof setTimeout> | undefined;
+  let nowTimer: ReturnType<typeof setInterval> | undefined;   // 1s 心跳：now 走动 + 状态行用量
+  let liveBusy = false;
+  let aliveWanted = false;            // 排队等锁期间 dispose 的话，拿到手立刻放手
+  let releaseAlive: (() => void) | null = null;
+  let generation = 0;                 // init/dispose 竞态代次：await 回来发现本代已作废就立刻收手
+  let seenRound = -1;                 // 已渲染过的扫描批次
+  let scanning = false;               // 一批可能跑好几秒，别叠出第二批
+
+  const onKick = (msg: unknown) => {
+    if ((msg as { type?: string } | null)?.type === DEALS_SCAN_KICK && isLeader.value) void scanNow();
+  };
+
+  /** 隐藏 → 可见：补一拍（scheduleKick 会按新的可见状态选 setTimeout 精确节拍） */
+  const onVisibility = () => {
+    if ((globalThis as { document?: { visibilityState?: string } }).document?.visibilityState === 'visible' && isLeader.value) {
+      void scanNow();
+    }
+  };
+
+  async function init() {
+    const gen = ++generation;
+    // 设置读失败不阻断后续 reload——让 reload 自身的 try/catch 走到错误横幅，而不是静默卡在骨架
+    try {
+      const loaded = await loadSettings();
+      if (gen !== generation) return;
+      Object.assign(settings, loaded);
+    } catch (e) {
+      log.warn('扫货设置读取失败，先按默认值渲染', e);
+    }
+    if (gen !== generation) return;
+    await reload();
+    if (gen !== generation) return;
+    try {
+      await loadCatalog();
+      if (gen !== generation) return;
+      catalogReady.value = true;
+    } catch (e) {
+      log.warn('物品目录加载失败（名称/图片退化）', e);
+    }
+    if (gen !== generation) return;
+    // 「N秒前」要实时走动：now 与状态行用量共用一个 1s 心跳（原 now 10s 一跳，时点显示会冻结在旧值）
+    nowTimer = setInterval(() => { now.value = Date.now(); void refreshLiveStats(); }, 1_000);
+    chromeApi()?.runtime?.onMessage?.addListener(onKick);
+    watchTimer = setInterval(() => { void maybeReload(); }, UI_WATCH_MS);
+    // 从隐藏切回可见：隐藏期间走的闹钟有 30s 粒度下限，切回瞬间补一拍并恢复 setTimeout 精确节拍
+    const doc = (globalThis as { document?: Document }).document;
+    doc?.addEventListener?.('visibilitychange', onVisibility);
+    acquireAlive();
+  }
+
+  function dispose() {
+    generation++;                       // 在途 init 的每个 await 后都会看到代次变化并退出
+    (globalThis as { document?: Document }).document?.removeEventListener?.('visibilitychange', onVisibility);
+    if (watchTimer) clearInterval(watchTimer);
+    if (kickTimer) clearTimeout(kickTimer);
+    if (nowTimer) clearInterval(nowTimer);
+    watchTimer = kickTimer = nowTimer = undefined;
+    chromeApi()?.runtime?.onMessage?.removeListener?.(onKick);
+    void chromeApi()?.alarms?.clear(DEALS_SCAN_ALARM);
+    aliveWanted = false;
+    isLeader.value = false;
+    releaseAlive?.();
+    releaseAlive = null;
+  }
+
+  /** 页面开着即持锁并成为唯一扫描者；可见与否不影响。锁释放 = 页面关闭 = 后台零请求。 */
+  function acquireAlive() {
+    if (aliveWanted) return;
+    aliveWanted = true;
+    const locks = webLocks();
+    if (!locks?.request) {
+      isLeader.value = true;
+      scheduleKick(0);
+      return;
+    }
+    void locks.request(DEALS_ALIVE_LOCK, async () => {
+      if (!aliveWanted) return;
+      isLeader.value = true;
+      scheduleKick(0);
+      await new Promise<void>((resolve) => { releaseAlive = resolve; });
+    });
+  }
+
+  /**
+   * 一次性唤醒。页面可见 → setTimeout 精确节拍（并清掉遗留闹钟防双拍）；
+   * 隐藏/失焦 → chrome.alarms（隐藏页的链式 timer 会被 Chrome 节流到约 1 次/分钟，必须走闹钟）。
+   * ⚠️ Chrome 120+ 闹钟粒度下限 30 秒（此前 60 秒）：目标间隔 < 30s 且页面隐藏时实际节拍会变慢——
+   * 平台约束，不是配置失效；盯着页面看时走 setTimeout，15s 配置照常生效。
+   * 原实现无条件走闹钟（旧注释误称「下限 1 秒」），导致 15s 配置实际按 30s/60s 跑。
+   */
+  function scheduleKick(delayMs: number) {
+    if (!aliveWanted || !isLeader.value) return;
+    if (kickTimer) { clearTimeout(kickTimer); kickTimer = undefined; }
+    const wait = Math.max(KICK_FALLBACK_MS, delayMs);
+    const visible = (globalThis as { document?: { visibilityState?: string } }).document?.visibilityState === 'visible';
+    const alarms = chromeApi()?.alarms;
+    if (visible) {
+      void alarms?.clear?.(DEALS_SCAN_ALARM);   // 遗留闹钟会多打一拍；dueItemIds 会让它变 no-op，但清掉更干净
+      kickTimer = setTimeout(() => { void scanNow(); }, wait);
+      return;
+    }
+    if (alarms?.create) {
+      void alarms.create(DEALS_SCAN_ALARM, { when: Date.now() + wait });
+      return;
+    }
+    kickTimer = setTimeout(() => { void scanNow(); }, wait);
+  }
+
+  /** 非扫描页也要看到最新数据：只比对 round，不发任何请求 */
+  async function maybeReload() {
+    try {
+      const meta = await loadMeta();
+      if (meta.round !== seenRound) await reload();
+    } catch (e) {
+      log.warn('页面观察异常', e);
+    }
+  }
+
+  /** 一批到期扫描：最后再排下一拍，周期不会被扫描耗时吃掉 */
+  async function scanNow(force = false) {
+    if (!isLeader.value || scanning) return;
+    scanning = true;
+    const started = Date.now();
+    let intervalMs = settings.targetInterval * 1000;
+    try {
+      const [s, meta, pool, usage] = await Promise.all([loadSettings(), loadMeta(), listItems(), bucketUsage()]);
+      const active = pool.filter((i) => !i.invalid);
+      const plan = planFillerRate(active.length, s.targetInterval, usage.fillerCap);
+      intervalMs = plan.effectiveInterval * 1000;
+      const targets = force
+        ? active.map((i) => i.itemId)
+        : dueItemIds(active.map((i) => i.itemId), meta.lastScannedAt ?? {}, Date.now(), intervalMs);
+      if (targets.length) {
+        await runDealsTick({ fromPage: true, targets });
+        await reload();
+      }
+    } catch (e) {
+      log.warn('页面扫描异常', e);
+    } finally {
+      scanning = false;
+      scheduleKick(intervalMs - (Date.now() - started));
+    }
+  }
+
+  async function reload() {
+    loading.value = true;
+    try {
+      // 必须先读 meta 再读 items/events，并把 seenRound 固定在本次读取之前的轮次：
+      // 原来先读数据后读 meta，若后台/别的页面在两次读之间跑完一轮，会拿到旧数据 + 新轮次，
+      // seenRound 记成新轮后 5s 心跳再也检测不到变化（通知弹了、流水却一直缺那条）。
+      // 现在若读取期间有轮次推进，seenRound 仍是旧值，下一拍必然再 reload 一次补齐。
+      const meta = await loadMeta();
+      items.value = await listItems();
+      events.value = await listEvents(200);
+      snapshots.value = meta.listings;
+      seenRound = meta.round;
+      stats.value = await publishStats();
+      error.value = null;
+    } catch (e) {
+      error.value = apiErrorText(e);
+    } finally {
+      loading.value = false;
+    }
+  }
+
+  /** 每秒刷新状态行的用量与 429 倒计时；只读本地桶状态和 meta，不发请求、不重算整份 stats */
+  async function refreshLiveStats() {
+    if (!stats.value || liveBusy) return;
+    liveBusy = true;
+    try {
+      stats.value = await liveStats(stats.value);
+    } catch {
+      // 本地状态读失败就保留上一拍的值，下一秒再试，别刷日志
+    } finally {
+      liveBusy = false;
+    }
+  }
+
+  /* ── 视图模型 ── */
+  const baseLabelOf = (profileId: ProfileId, subBase: string | null): string =>
+    profileId === 'A' ? 'NPC' : subBase === 'bazaar_average' ? 'AVG' : 'MRKT';
+
+  const cards = computed<DealCard[]>(() => {
+    const out: DealCard[] = [];
+    for (const item of items.value) {
+      const snap = snapshots.value[item.itemId];
+      const t = effectiveThresholds(item, settings);
+      const info = catalogItemImage(item.itemId);
+      const rows: DealRow[] = [];
+      // sold.out 后灰显保留 5 分钟：从事件流取该物品最近的 sold.out 卖家
+      const soldRecently = new Map<number, number>();
+      for (const e of events.value) {
+        if (e.itemId === item.itemId && e.type === 'sold.out' && e.sellerId && now.value - e.at < soldKeepMs) {
+          soldRecently.set(e.sellerId, e.at);
+        }
+      }
+      if (snap) {
+        for (const g of groupBySeller(snap.listings)) {
+          const ev = evaluateGroup(g.metrics, snap.base, t);
+          if (!ev.shown) continue;
+          const soldAt = g.sellerId != null ? soldRecently.get(g.sellerId) : undefined;
+          rows.push({
+            sellerId: g.sellerId, sellerName: g.sellerName ?? `#${g.sellerId ?? '?'}`,
+            qty: ev.qty, price: g.metrics.minPrice, cost: g.metrics.cost, rowCount: g.metrics.rows,
+            checkedAt: g.checkedAt,
+            profit: ev.profit, pct: ev.pct,
+            shown: ev.shown, notifyLevel: ev.notify,
+            stale: now.value - g.oldestCheckedAt * 1000 > staleMs.value,
+            sold: soldAt != null,
+          });
+        }
+      }
+      rows.sort((a, b) => b.pct - a.pct);
+      const sell = catalogItemSellPrice(item.itemId);
+      out.push({
+        item, itemId: item.itemId,
+        itemName: catalogItemName(item.itemId) ?? `物品 ${item.itemId}`,
+        image: info,
+        profileId: item.profileId,
+        profileText: profileLabel(item.profileId),
+        base: snap?.base ?? null,
+        baseLabel: baseLabelOf(item.profileId, snap?.baseSource ?? null),
+        marketPrice: snap?.marketPrice ?? null,
+        bazaarAverage: snap?.bazaarAverage ?? null,
+        totalCount: snap?.totalCount ?? null,
+        npcPrice: sell,
+        rows,
+        listings: snap?.listings ?? [],
+        invalid: !!item.invalid,
+        baselinePending: !snap,
+      });
+    }
+    return out;
+  });
+
+  /** 命中物品数（有展示级卖家组的卡片） */
+  const hitCards = computed(() => cards.value.filter((c) => !c.invalid && c.rows.length > 0));
+  const hitCount = computed(() => hitCards.value.reduce((n, c) => n + c.rows.length, 0));
+
+  /** 列表视图（新买点流）：全部命中卖家组扁平化 */
+  const listRows = computed(() => {
+    const rows: Array<DealRow & { card: DealCard }> = [];
+    for (const c of cards.value) {
+      if (c.invalid) continue;
+      for (const r of c.rows) rows.push({ ...r, card: c });
+    }
+    const filtered = rows.filter((r) => {
+      if (listFilter.value === 'A' && r.card.profileId !== 'A') return false;
+      if (listFilter.value === 'B' && r.card.profileId !== 'B') return false;
+      if (listFilter.value === 'new' && !isNewRow(r)) return false;
+      return true;
+    });
+    filtered.sort((a, b) => listSort.value === 'profit'
+      ? b.pct - a.pct
+      : b.checkedAt - a.checkedAt);
+    return filtered;
+  });
+
+  const isNewRow = (r: DealRow & { card: DealCard }): boolean => {
+    // 新卖家 = 事件流里该卖家最近的 alert.new（24h 内）
+    return events.value.some((e) => e.itemId === r.card.itemId && e.sellerId === r.sellerId
+      && (e.type === 'alert.new') && now.value - e.at < 24 * 3_600_000);
+  };
+
+  /** 流水（事件流展示，按时间降序，只留最近 30 条；库里另有 1000 条 / 30 天留存） */
+  const recentEvents = computed(() => events.value.slice(0, 30));
+
+  /** 免打扰错过横幅（D18） */
+  const suppressedBanner = computed(() => (stats.value?.suppressedCount ?? 0) > 0);
+
+  /* ── 物品池操作（F3） ── */
+  const allItems = () => getCatalog()?.allItems() ?? [];
+  const suggestProfile = (sellPrice: number | null, fallback: ProfileId): ProfileId =>
+    sellPrice != null ? 'A' : fallback;
+  const newItem = (id: number, profileId: ProfileId): DealsItem => ({
+    itemId: id,
+    profileId,
+    notify: 'inherit',
+    ovOn: false,
+    ignoredSellers: [],
+    addedAt: Date.now(),
+  });
+
+  async function addItemFromCatalog(id: number): Promise<boolean> {
+    if (items.value.some((i) => i.itemId === id)) { toast('已在池中'); return false; }
+    const sell = catalogItemSellPrice(id);
+    const profileId = suggestProfile(sell, settings.defaultProfile);
+    const n = await addItems([newItem(id, profileId)]);
+    if (n > 0) { await reload(); toast(`${catalogItemName(id) ?? id} 已入池（配置 ${profileId}${profileId === 'A' && sell == null ? '，基准待补' : ''}）`); }
+    else toast('添加失败');
+    return n > 0;
+  }
+
+  async function addBulkIds(raw: string): Promise<void> {
+    const parts = raw.split(/[\s,;，；\n]+/).filter(Boolean);
+    if (!parts.length) { toast('先粘贴物品 ID'); return; }
+    let ok = 0, dup = 0;
+    const bad: string[] = [];
+    const batch: DealsItem[] = [];
+    for (const p of parts) {
+      if (!/^\d+$/.test(p)) { bad.push(p); continue; }
+      const id = Number(p);
+      if (items.value.some((i) => i.itemId === id) || batch.some((i) => i.itemId === id)) { dup++; continue; }
+      if (!catalogItemName(id)) { bad.push(p); continue; }        // 内置物品表校验存在性（无效 ID 列出并跳过）
+      batch.push(newItem(id, suggestProfile(catalogItemSellPrice(id), settings.defaultProfile)));
+      ok++;
+    }
+    if (batch.length) await addItems(batch);
+    await reload();
+    toast(`批量添加：成功 ${ok} · 重复 ${dup}${bad.length ? ` · 无效 ID：${bad.slice(0, 8).join('、')}` : ''}`);
+  }
+
+  async function addCategory(type: string): Promise<void> {
+    const all = allItems().filter((i) => i.type === type);
+    const batch: DealsItem[] = [];
+    for (const c of all) {
+      if (items.value.some((i) => i.itemId === c.id)) continue;
+      batch.push(newItem(c.id, suggestProfile(c.sellPrice, settings.defaultProfile)));
+    }
+    if (!batch.length) { toast('该分类下没有可加入的物品'); return; }
+    await addItems(batch);
+    await reload();
+    toast(`从分类「${type}」加入 ${batch.length} 件`);
+  }
+
+  async function patchItem(itemId: number, fn: (i: DealsItem) => DealsItem): Promise<void> {
+    const item = items.value.find((i) => i.itemId === itemId);
+    if (!item) return;
+    const next = JSON.parse(JSON.stringify(fn(item))) as DealsItem;
+    await saveItem(next);
+    const i = items.value.findIndex((x) => x.itemId === itemId);
+    if (i >= 0) items.value[i] = next;
+  }
+
+  /** 切换归属配置：清空该物品去重记录（F4 #3） */
+  async function setProfile(itemId: number, profileId: ProfileId): Promise<void> {
+    await patchItem(itemId, (i) => ({ ...i, profileId }));
+    await resetSeenForItem(itemId);
+    await reload();
+    toast(`归属 → 配置 ${profileId}（已清空该物品的去重记录）`);
+  }
+
+  async function setNotifyMode(itemId: number, notify: NotifyMode): Promise<void> {
+    await patchItem(itemId, (i) => ({ ...i, notify }));
+  }
+
+  async function setOverride(itemId: number, on: boolean): Promise<void> {
+    await patchItem(itemId, (i) => {
+      if (on) {
+        const t = effectiveThresholds(i, settings);
+        return { ...i, ovOn: true, ov: { showAmt: t.showAmt, showPct: t.showPct, notifyAmt: t.notifyAmt, notifyPct: t.notifyPct, qtyMin: t.qtyMin } };
+      }
+      return { ...i, ovOn: false, ov: undefined };
+    });
+  }
+
+  async function patchOverride(itemId: number, key: keyof NonNullable<DealsItem['ov']>, value: number): Promise<void> {
+    await patchItem(itemId, (i) => (i.ov ? { ...i, ov: { ...i.ov, [key]: Math.max(0, value) } } : i));
+  }
+
+  async function del(itemId: number): Promise<void> {
+    await removeItem(itemId);
+    await reload();
+    toast('已移出监控池');
+  }
+
+  async function clearPool(): Promise<void> {
+    const n = await clearItems();
+    await reload();
+    toast(n ? `已清空物品池（移除 ${n} 件）` : '物品池本来就是空的');
+  }
+
+  /** 404 失效物品复活（O7：物品池手动复活入口） */
+  async function revive(itemId: number): Promise<void> {
+    await patchItem(itemId, (i) => ({ ...i, invalid: false, invalidAt: undefined }));
+    await reload();
+    toast('已复活，下一轮恢复监控');
+  }
+
+  /** 屏蔽卖家（D19：持久，物品 × 卖家） */
+  async function ignoreSeller(itemId: number, sellerId: number, sellerName: string): Promise<void> {
+    await patchItem(itemId, (i) => ({ ...i, ignoredSellers: [...i.ignoredSellers, sellerId] }));
+    await resetSeenForItem(itemId, sellerId);           // 只清该卖家：整件清空会让其他卖家被当冷启动基线漏报一次
+    await reload();
+    toast(`已持久屏蔽 ${sellerName}（该物品 × 该卖家）`);
+  }
+
+  /* ── 设置 ── */
+  async function updateSettings(patch: Partial<DealsSettings>): Promise<void> {
+    Object.assign(settings, patch);
+    await saveSettings(JSON.parse(JSON.stringify(settings)) as DealsSettings);
+    if ('targetInterval' in patch || 'interval' in patch || 'enabled' in patch) {
+      void publishStats();
+      if (isLeader.value) scheduleKick(0);   // 目标间隔变了，下一拍立刻按新节拍重排
+    }
+  }
+
+  async function updateProfile(profileId: ProfileId, patch: Partial<DealsSettings['profiles']['A']>): Promise<void> {
+    const next = { ...settings.profiles[profileId], ...patch };
+    Object.assign(settings.profiles[profileId], next);
+    await saveSettings(JSON.parse(JSON.stringify(settings)) as DealsSettings);
+    void publishStats();
+  }
+
+  async function setViewMode(mode: 'card' | 'list'): Promise<void> {
+    await updateSettings({ viewMode: mode });
+  }
+
+  /* ── 刷新 / 横幅 ── */
+  async function refresh(): Promise<void> {
+    refreshing.value = true;
+    try {
+      if (!isLeader.value) { await reload(); toast('当前页面不是扫描者，已重新拉取最新数据'); return; }
+      await scanNow(true);
+      toast('已强制扫描全池');
+    } catch (e) {
+      toast(`刷新失败：${apiErrorText(e)}`);
+    } finally {
+      refreshing.value = false;
+    }
+  }
+
+  async function dismissSuppressed(): Promise<void> {
+    await markSuppressedSeen();
+    await reload();
+  }
+
+  return {
+    items, events, settings, stats, snapshots, loading, error, isLeader, now, refreshing, catalogReady,
+    viewMode, listFilter, listSort, cfgbarOpen, modalOpen, modalTab, drawerItemId,
+    cards, hitCards, hitCount, listRows, recentEvents, suppressedBanner,
+    init, dispose, reload, addItemFromCatalog, addBulkIds, addCategory, del, clearPool, setProfile, setNotifyMode,
+    setOverride, patchOverride, revive, ignoreSeller, updateSettings, updateProfile, setViewMode,
+    refresh, dismissSuppressed, suggestProfile,
+  };
+});

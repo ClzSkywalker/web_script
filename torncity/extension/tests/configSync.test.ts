@@ -24,6 +24,7 @@ const pcRows = {
   settings: [
     setting('xanRed', 20), setting('xanYellow', 10), setting('training:params', { gymId: 1 }),
     setting('cred.tornKey', 'KEY-PC'), setting('cred.ffKey', ''), setting('cred.oracleToken', 'orc_TOKEN_0123456789abcdefghijklmn'),
+    setting('cred.w3bKey', ''),
     setting('staffing.10.5', [1, 2]), setting('travel.planMode', 'single'),
     // 以下都不该进包
     setting('backup.watermarks', { 'company-finance': {} }), setting('watch.stats', { hits: 3 }), setting('training:focus', 'str'),
@@ -38,7 +39,7 @@ const pcRows = {
   webdav: [webdavRow],
 };
 const pcPackage = buildConfigPackage({ appVersion: '0.16.1', exportedBy: 'extension', rows: pcRows, now: NOW });
-const NO_CREDS = { torn: '', ff: '', oracle: '' };
+const NO_CREDS = { torn: '', ff: '', oracle: '', w3b: '' };
 
 function planOf(pkg: ConfigPackage, overrides: Partial<PlanConfigImportInput> = {}): ConfigImportPlan {
   return planConfigImport({ pkg, localRows: {}, localCredentials: NO_CREDS, strategy: 'fill', now: NOW, ...overrides });
@@ -87,7 +88,7 @@ describe('配置包格式（需求 §4.1）', () => {
 describe('settings 键过滤（需求 §2.1）', () => {
   it('导出只带登记为同步的键：运行状态、备份自身状态、扩展专属开关、界面记忆、未登记键一律不进包', () => {
     const keys = block(pcPackage, 'settings').rows.map((r) => r.key);
-    expect(keys).toEqual(['xanRed', 'xanYellow', 'training:params', 'cred.tornKey', 'cred.ffKey', 'cred.oracleToken', 'staffing.10.5', 'travel.planMode']);
+    expect(keys).toEqual(['xanRed', 'xanYellow', 'training:params', 'cred.tornKey', 'cred.ffKey', 'cred.oracleToken', 'cred.w3bKey', 'staffing.10.5', 'travel.planMode']);
   });
 
   it('键分类：逐个登记的键 + 键族（staffing / travel / cred 同步，backup / headhunt 不同步），未登记为 null', () => {
@@ -109,7 +110,7 @@ describe('settings 键过滤（需求 §2.1）', () => {
   });
 
   it('凭据键与 lib/app/credentialsBackup.ts 的镜像键逐字一致', () => {
-    expect(CONFIG_CRED_KEYS).toEqual({ torn: 'cred.tornKey', ff: 'cred.ffKey', oracle: 'cred.oracleToken' });
+    expect(CONFIG_CRED_KEYS).toEqual({ torn: 'cred.tornKey', ff: 'cred.ffKey', oracle: 'cred.oracleToken', w3b: 'cred.w3bKey' });
   });
 });
 
@@ -198,11 +199,11 @@ describe('导入计划 · 补缺（需求 §5.3）', () => {
   it('空设备：全部写入；凭据按「新增」处理并带出要写回的值；包里的空凭据跳过；WebDAV 配置同批写入', () => {
     const plan = planOf(pcPackage);
     expect(plan.strategy).toBe('fill');
-    expect(plan.total).toEqual({ applied: 11, overwritten: 0, skipped: 1, unknown: 0, notSelected: 0 });
+    expect(plan.total).toEqual({ applied: 11, overwritten: 0, skipped: 2, unknown: 0, notSelected: 0 });
     expect(configWriteCount(plan)).toBe(11);
-    expect(plan.credentials).toEqual({ torn: 'new', ff: 'none', oracle: 'new' });
+    expect(plan.credentials).toEqual({ torn: 'new', ff: 'none', oracle: 'new', w3b: 'none' });
     expect(plan.credentialWrites).toEqual({ torn: 'KEY-PC', oracle: 'orc_TOKEN_0123456789abcdefghijklmn' });
-    expect(describeCredentials(plan.credentials)).toBe('Torn API key（新增）、飞花 token（新增）（FF Scouter key 无）');
+    expect(describeCredentials(plan.credentials)).toBe('Torn API key（新增）、飞花 token（新增）（FF Scouter key 无、weav3r key 无）');
     const webdav = must(plan.domains.find((d) => d.domain === 'webdav'));
     expect(webdav.status).toBe('ok');
     expect(webdav.applied).toBe(1);
@@ -216,19 +217,19 @@ describe('导入计划 · 补缺（需求 §5.3）', () => {
     const plan = planOf(pcPackage, { localRows: { settings: [setting('xanRed', 99), setting('xanYellow', 10)] } });
     const settings = must(plan.domains.find((d) => d.domain === 'settings'));
     expect(settings.applied).toBe(5);          // training:params、tornKey、oracleToken、staffing、planMode
-    expect(settings.skipped).toBe(3);          // xanRed（已有且不同）、xanYellow（相同）、ffKey（空）
+    expect(settings.skipped).toBe(4);          // xanRed（已有且不同）、xanYellow（相同）、ffKey（空）、w3bKey（空）
     expect(settings.toWrite.map((r) => r.key)).toEqual(['training:params', 'cred.tornKey', 'cred.oracleToken', 'staffing.10.5', 'travel.planMode']);
     expect(settings.changes).toEqual([]);
   });
 
   it('空凭据不清空本机已有值（§2.2）：包里 ffKey 为空、本机有独立 FF key → 跳过；与本机相同的凭据记为「same」', () => {
-    const plan = planOf(pcPackage, { localCredentials: { torn: 'KEY-PC', ff: 'FF-MINE', oracle: '' } });
-    expect(plan.credentials).toEqual({ torn: 'same', ff: 'none', oracle: 'new' });
+    const plan = planOf(pcPackage, { localCredentials: { torn: 'KEY-PC', ff: 'FF-MINE', oracle: '', w3b: '' } });
+    expect(plan.credentials).toEqual({ torn: 'same', ff: 'none', oracle: 'new', w3b: 'none' });
     expect(plan.credentialWrites).toEqual({ oracle: 'orc_TOKEN_0123456789abcdefghijklmn' });
   });
 
   it('本机已有不同的 key：凭据随包走（用户 2026-12-06 定），补缺也换成本包的，不提醒、不算跳过', () => {
-    const plan = planOf(pcPackage, { localCredentials: { torn: 'KEY-MINE', ff: '', oracle: '' } });
+    const plan = planOf(pcPackage, { localCredentials: { torn: 'KEY-MINE', ff: '', oracle: '', w3b: '' } });
     expect(plan.credentials.torn).toBe('change');
     expect(plan.credentials.oracle).toBe('new');
     expect(plan.credentialWrites).toEqual({ torn: 'KEY-PC', oracle: 'orc_TOKEN_0123456789abcdefghijklmn' });
@@ -252,7 +253,7 @@ describe('导入计划 · 补缺（需求 §5.3）', () => {
     };
     const settings = must(planOf(handMade).domains.find((d) => d.domain === 'settings'));
     expect(settings.toWrite.some((r) => ['tornSite.dmBridge', 'backup.lastError', ''].includes(String(r.key)))).toBe(false);
-    expect(settings.skipped).toBe(4);          // 空的 ffKey + 3 条被整理掉的行
+    expect(settings.skipped).toBe(5);          // 空的 ffKey/w3bKey + 3 条被整理掉的行
   });
 });
 
@@ -265,7 +266,7 @@ describe('导入计划 · 覆盖（需求 §5.2 / §5.3）', () => {
       { xid: 2, name: '本机独有', enabled: true },
     ],
   };
-  const phoneCreds = { torn: 'KEY-PHONE', ff: '', oracle: '' };
+  const phoneCreds = { torn: 'KEY-PHONE', ff: '', oracle: '', w3b: '' };
   const overwrite = (overrides: Partial<PlanConfigImportInput> = {}) =>
     planOf(pcPackage, { strategy: 'overwrite', localRows: phoneRows, localCredentials: phoneCreds, ...overrides });
 
@@ -275,13 +276,13 @@ describe('导入计划 · 覆盖（需求 §5.2 / §5.3）', () => {
     expect(settings.status).toBe('ok');
     expect(settings.overwritten).toBe(2);      // xanRed 99→20、cred.tornKey 换成 PC 的
     expect(settings.applied).toBe(4);          // training:params、oracleToken、staffing、planMode
-    expect(settings.skipped).toBe(2);          // xanYellow 相同、ffKey 空
-    expect(plan.total).toEqual({ applied: 4, overwritten: 2, skipped: 2, unknown: 0, notSelected: 4 });   // econ-config 2 + watch 1 + webdav 1
+    expect(settings.skipped).toBe(3);          // xanYellow 相同、ffKey/w3bKey 空
+    expect(plan.total).toEqual({ applied: 4, overwritten: 2, skipped: 3, unknown: 0, notSelected: 4 });   // econ-config 2 + watch 1 + webdav 1
     for (const id of ['economy-config', 'watch-targets', 'webdav']) {
       expect(must(plan.domains.find((d) => d.domain === id)).status).toBe('not-selected');
     }
-    expect(plan.credentials).toEqual({ torn: 'change', ff: 'none', oracle: 'new' });
-    expect(describeCredentials(plan.credentials)).toBe('Torn API key（将变更）、飞花 token（新增）（FF Scouter key 无）');
+    expect(plan.credentials).toEqual({ torn: 'change', ff: 'none', oracle: 'new', w3b: 'none' });
+    expect(describeCredentials(plan.credentials)).toBe('Torn API key（将变更）、飞花 token（新增）（FF Scouter key 无、weav3r key 无）');
   });
 
   it('逐键差异表：旧值 → 新值；凭据只标将变更、不显示值；本机独有的行不出现在计划里（不整表清空）', () => {
@@ -322,7 +323,7 @@ describe('导入计划 · 覆盖（需求 §5.2 / §5.3）', () => {
     const same = pcRows.settings.filter((r) => ['xanRed', 'xanYellow'].includes(String(r.key)));
     const settings = must(overwrite({ localRows: { settings: same }, localCredentials: NO_CREDS }).domains.find((d) => d.domain === 'settings'));
     expect(settings.overwritten).toBe(0);
-    expect(settings.skipped).toBe(3);          // xanRed、xanYellow 相同 + ffKey 空
+    expect(settings.skipped).toBe(4);          // xanRed、xanYellow 相同 + ffKey/w3bKey 空
   });
 });
 
@@ -359,6 +360,19 @@ describe('版本校验与提醒（需求 §5.1 / §5.4）', () => {
     expect(plan.stale).toBe(true);
     expect(plan.notices).toEqual(['此包导出于 3 天前：包越旧，覆盖时回滚掉的东西越多']);
     expect(planOf({ ...pcPackage, createdAt: NOW - 3_600_000 }).stale).toBe(false);
+  });
+
+  it('陈旧包（fill）不覆盖本机已有凭据：改值 24h+ 可能已失效，不能换坏现役 key；显式覆盖不受保护', () => {
+    const stalePkg = { ...pcPackage, createdAt: NOW - 3 * 86_400_000 - 1000 };
+    const fill = planOf(stalePkg, { localCredentials: { torn: 'KEY-MINE', ff: '', oracle: '', w3b: '' } });
+    expect(fill.credentials.torn).toBe('same');
+    expect(fill.credentialWrites.torn).toBeUndefined();
+    expect(fill.total.overwritten).toBe(0);
+    expect(fill.notices.some((n) => n.includes('不覆盖本机已有凭据') && n.includes('Torn API key'))).toBe(true);
+
+    const overwrite = planOf(stalePkg, { strategy: 'overwrite', localCredentials: { torn: 'KEY-MINE', ff: '', oracle: '', w3b: '' } });
+    expect(overwrite.credentials.torn).toBe('change');
+    expect(overwrite.credentialWrites.torn).toBe('KEY-PC');
   });
 });
 
@@ -410,10 +424,12 @@ describe('导入加固（代码审核 2026-12-05）', () => {
 
 describe('凭据文案（需求 §5.4）', () => {
   it('新增 / 将变更 / 与本机一致 / 包里没有，四种动作各有一句；不再出现会被读成「凭据不会导入」的「不含凭据」', () => {
-    expect(describeCredentials({ torn: 'none', ff: 'none', oracle: 'none' })).toBe('包里不含凭据');
-    expect(describeCredentials({ torn: 'same', ff: 'same', oracle: 'same' })).toBe('凭据与本机一致，无需写入');
-    expect(describeCredentials({ torn: 'change', ff: 'new', oracle: 'none' })).toBe('Torn API key（将变更）、FF Scouter key（新增）（飞花 token 无）');
-    expect(describeCredentials({ torn: 'change', ff: 'same', oracle: 'new' })).toBe('Torn API key（将变更）、FF Scouter key（与本机一致）、飞花 token（新增）');
+    expect(describeCredentials({ torn: 'none', ff: 'none', oracle: 'none', w3b: 'none' })).toBe('包里不含凭据');
+    expect(describeCredentials({ torn: 'same', ff: 'same', oracle: 'same', w3b: 'same' })).toBe('凭据与本机一致，无需写入');
+    expect(describeCredentials({ torn: 'change', ff: 'new', oracle: 'none', w3b: 'none' })).toBe('Torn API key（将变更）、FF Scouter key（新增）（飞花 token 无、weav3r key 无）');
+    expect(describeCredentials({ torn: 'change', ff: 'same', oracle: 'new', w3b: 'same' })).toBe('Torn API key（将变更）、FF Scouter key（与本机一致）、飞花 token（新增）、weav3r key（与本机一致）');
+    // 包里没带的凭据（undefined）按「无」处理，不炸
+    expect(describeCredentials({ torn: 'new', ff: 'same', oracle: 'none', w3b: 'none' })).toBe('Torn API key（新增）、FF Scouter key（与本机一致）（飞花 token 无、weav3r key 无）');
   });
 });
 

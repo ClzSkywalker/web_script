@@ -41,7 +41,7 @@ export async function getPointsUnitPrice(): Promise<number | null> {
 export interface ItemMeta {
   id: number;
   name: string;
-  official: number | null;    // 官方回收价（NPC 商店最高回收价，来自 catalog）
+  official: number | null;    // 官方回收价（主城 NPC 商店最高回收价，来自 catalog）
   market: number | null;      // 官方估值 Value（value.market_price，会变，6h 缓存）
   ts: number;                 // market 的取值时间
 }
@@ -49,11 +49,14 @@ export interface ItemMeta {
 /** 官方估值 Value（唯一会变的部分，逐物品缓存；取不到价不落盘） */
 const itemValue = defineCache<number>('econ:itemValue', CACHE_POLICIES['econ:itemValue']);
 
+/** 主城 Torn 各店收购价最高者（与 catalog 派生口径一致）；海外价在主城卖不到，扁平 sell_price 是幽灵价，一律不取 */
 const maxSell = (shops: unknown): number | null => {
   if (!Array.isArray(shops)) return null;
   let best: number | null = null;
   for (const s of shops) {
-    const p = Number((s as { sell_price?: unknown })?.sell_price);
+    const row = s as { country?: unknown; sell_price?: unknown };
+    if (row?.country !== 'Torn') continue;
+    const p = Number(row.sell_price);
     if (Number.isFinite(p) && p > 0 && (best === null || p > best)) best = p;
   }
   return best;
@@ -92,12 +95,10 @@ export async function loadItemMeta(ids: number[]): Promise<Map<number, ItemMeta>
       const j = await API.v2(`/torn/${batch.join(',')}/items`) as { items?: unknown[] };
       const items = Array.isArray(j.items) ? j.items : [];
       for (const raw of items) {
-        const it = raw as { id?: number; name?: string; type?: string; value?: { shops?: unknown; sell_price?: unknown; market_price?: unknown } };
+        const it = raw as { id?: number; name?: string; type?: string; value?: { shops?: unknown; market_price?: unknown } };
         const id = Number(it.id);
         if (!Number.isFinite(id)) continue;
-        const shopsSell = maxSell(it.value?.shops);
-        const legacySell = Number(it.value?.sell_price);
-        const netOfficial = shopsSell ?? (Number.isFinite(legacySell) && legacySell > 0 ? legacySell : null);
+        const netOfficial = maxSell(it.value?.shops);
         const marketValue = Number(it.value?.market_price);
         const market = Number.isFinite(marketValue) && marketValue > 0 ? marketValue : null;
         if (market == null) continue;            // 无价不落缓存（否则 6h 内一直是「无价」）

@@ -33,6 +33,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     items: [
       { to: '/targets', label: '帮派战', icon: 'faction' },
       { to: '/watch', label: '监视', icon: 'watch' },
+      { to: '/deals', label: '扫货', icon: 'watch' },
       { to: '/training', label: '训练规划', icon: 'training' },
       { to: '/economy', label: '经济收益', icon: 'economy' },
       { to: '/awards', label: '荣誉奖项', icon: 'awards' },

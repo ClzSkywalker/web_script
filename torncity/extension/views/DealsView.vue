@@ -1,0 +1,575 @@
+<template>
+  <div class="deals">
+    <div class="d-head">
+      <div>
+        <h1>扫货</h1>
+        <div class="dim" style="font-size:12.5px">{{ subline }}</div>
+      </div>
+      <div class="d-seg" style="margin-left:auto">
+        <button class="btn" :class="{ on: store.viewMode === 'card' }" @click="store.setViewMode('card')">▦ 卡片</button>
+        <button class="btn" :class="{ on: store.viewMode === 'list' }" @click="store.setViewMode('list')">☰ 列表 · 新买点流</button>
+      </div>
+      <div class="d-seg">
+        <button class="btn on">清单捡漏</button>
+        <button class="btn plan">$1 扫货（规划中）</button>
+        <button class="btn plan">全市场（规划中）</button>
+      </div>
+      <button class="btn" :disabled="store.refreshing" title="强制扫描全池；普通节拍按每件目标间隔只扫到期物品" @click="store.refresh">
+        {{ store.refreshing ? '刷新中…' : '立即刷新' }}
+      </button>
+      <button class="btn" @click="store.modalOpen = true">⚙ 监控配置</button>
+    </div>
+
+    <div class="d-status">
+      <span><i class="d-lamp" :class="lampClass"></i>{{ lampText }}</span>
+      <span>池 <b>{{ store.stats?.pool ?? 0 }}</b> 件 · 命中 <b>{{ store.hitCount }}</b> 个卖家 / {{ store.hitCards.length }} 物品</span>
+      <span>近 60s filler {{ store.stats?.fillerUsed ?? 0 }}/{{ store.stats?.fillerCap ?? 540 }} · full {{ store.stats?.fullUsed ?? 0 }}/{{ store.stats?.fullCap ?? 54 }}</span>
+      <span>每件约每 <b>{{ store.stats?.effectiveInterval ?? 60 }}</b>s 扫一次</span>
+      <span>数据时点 <b>{{ lastRoundText }}</b>（第 {{ store.stats?.round ?? 0 }} 批）</span>
+      <span v-if="store.stats && store.stats.suspendedMs > 0" class="badge b-yellow">429 挂起中，{{ Math.ceil(store.stats.suspendedMs / 1000) }}s 后恢复</span>
+      <span v-else-if="store.stats && store.stats.fillerUsed >= store.stats.fillerCap" class="badge b-yellow">filler 窗口已满，本轮中止</span>
+      <span v-else-if="store.stats?.quotaStretched" class="badge b-yellow">filler 额度紧张（已用 ≥80%）</span>
+    </div>
+
+    <div v-if="store.suppressedBanner" class="d-banner">
+      🌙 免打扰期间错过 <b>{{ store.stats?.suppressedCount }}</b> 个机会（保留 24 小时，事件已入流水）
+      <button class="btn" @click="openSuppressed">查看流水</button>
+      <button class="btn" @click="store.dismissSuppressed()">忽略</button>
+    </div>
+    <div v-if="store.error" class="d-banner"><span class="badge b-red">加载失败</span><span>{{ store.error }}</span></div>
+
+    <!-- 页内过滤配置条（D20：本页直接改，改动即时生效） -->
+    <div class="d-cfgbar">
+      <div class="hd" @click="store.cfgbarOpen = !store.cfgbarOpen">
+        🎛️ <b>过滤配置</b>（本页直接改，随物品归属配置生效）
+        <span class="sum">
+          <span class="badge cfgA">{{ layerBadge('A') }}</span>
+          <span class="badge cfgB">{{ layerBadge('B') }}</span>
+        </span>
+        <a @click.stop="store.modalOpen = true; store.modalTab = 'pool'">物品池与完整配置 ›</a>
+        <span class="arrow">{{ store.cfgbarOpen ? '▾' : '▸' }}</span>
+      </div>
+      <div class="d-cfgbody" :class="{ open: store.cfgbarOpen }">
+        <ProfileCard profile-id="A" />
+        <ProfileCard profile-id="B" />
+      </div>
+    </div>
+
+    <!-- ═══ 卡片视图（主形态） ═══ -->
+    <template v-if="store.viewMode === 'card'">
+      <div class="d-grid">
+        <article v-for="c in visibleCards" :key="c.itemId" class="d-card" :class="{ dim: c.invalid }">
+          <div class="d-card-h">
+            <img v-if="c.image" class="thumb" :src="c.image" alt="" loading="lazy">
+            <div class="thumb placeholder" v-else></div>
+            <div class="ttl">
+              <div class="nm">{{ c.itemName }} <span class="mini">[{{ c.itemId }}]</span>
+                <span class="badge" :class="c.profileId === 'A' ? 'cfgA' : 'cfgB'">配置 {{ c.profileId }}</span>
+              </div>
+              <div class="prices">
+                <span v-if="c.bazaarAverage != null">AVG <b>{{ kfmt(c.bazaarAverage) }}</b></span>
+                <span v-if="c.marketPrice != null">MRKT <b>{{ kfmt(c.marketPrice) }}</b></span>
+                <span class="npc">NPC <b>{{ c.npcPrice != null ? kfmt(c.npcPrice) : '—' }}</b></span>
+              </div>
+            </div>
+            <span class="close" title="移出监控池" @click="confirmDelete(c)">✕</span>
+          </div>
+
+          <div v-if="c.invalid" class="d-invalid-note">
+            ⚠️ 物品失效（404 Item not found）—— 已移出轮询
+            <button class="btn" @click="store.revive(c.itemId)">复活</button>
+          </div>
+          <template v-else-if="c.rows.length">
+            <div class="d-card-top"><b>TOP {{ Math.min(3, c.rows.length) }}</b> 符合过滤
+              <span v-if="c.rows.length > 3">（共 {{ c.rows.length }} 个卖家）</span>
+              <span class="n">基准 {{ c.baseLabel }} {{ c.base != null ? money(c.base) : '待补' }}</span>
+            </div>
+            <div v-for="(r, i) in c.rows.slice(0, 3)" :key="`${r.sellerId ?? 'x'}-${r.price}-${i}`" class="d-row" :class="{ dim: r.stale || r.sold }">
+              <span class="rank">{{ i + 1 }}</span>
+              <a class="seller seller-link" :href="bazaarUrl(r)" target="_blank" rel="noopener"
+                :title="`打开 ${r.sellerName} 的 bazaar，同时复制物品名「${c.itemName}」（由你自己下单）`"
+                @click="copyItemNameOnOpen(c.itemName)">{{ r.sellerName }}</a>
+              <span class="qty" :title="`全买合计 ${r.qty} 件 / ${r.rowCount} 条挂单 · 合计成本 ${money(r.cost)}`">×{{ r.qty }}<span v-if="r.rowCount > 1" class="mini"> · {{ r.rowCount }}条</span></span>
+              <span class="prc" :title="`该卖家 ${r.rowCount} 条挂单里的最低单价`">{{ money(r.price) }}</span>
+              <span class="pft up" title="全买该卖家该物品的总利润"><span>+{{ r.pct.toFixed(1) }}%</span><span class="pv">+{{ money(r.profit) }}</span></span>
+              <span class="ago" :title="`核实于 ${hhmm(r.checkedAt)}`">{{ agoText(r.checkedAt) }}</span>
+              <span v-if="r.sold" class="badge b-gray">已售</span>
+              <span v-else-if="r.stale" class="badge b-yellow">过期</span>
+              <span v-else-if="r.notifyLevel" class="badge b-green" title="达到通知门槛">通知级</span>
+            </div>
+            <div class="d-card-f">
+              门槛（全买合计）：展示 +{{ thresholdsOf(c).showPct }}%/{{ kfmt(thresholdsOf(c).showAmt) }} · 通知 +{{ thresholdsOf(c).notifyPct }}%/{{ kfmt(thresholdsOf(c).notifyAmt) }} · 最低赚 ≥{{ kfmt(thresholdsOf(c).minProfit) }}
+              <a class="lnk" style="cursor:pointer" @click="store.drawerItemId = c.itemId">全部挂单 ›</a>
+            </div>
+          </template>
+          <div v-else class="d-empty-note">{{ c.baselinePending ? '已入池，下一轮建立去重基线…' : '监控中，暂无击穿展示门槛的挂单' }}</div>
+        </article>
+        <div class="d-morechip">其余 {{ restCount }} 件监控中，暂无击穿展示门槛的挂单（不显示空卡）；事件流水在「列表」视图底部</div>
+      </div>
+    </template>
+
+    <!-- ═══ 列表视图（新买点流） ═══ -->
+    <template v-else>
+      <div class="d-toolbar">
+        <button class="btn" :class="{ on: store.listFilter === 'all' }" @click="store.listFilter = 'all'">全部</button>
+        <button class="btn" :class="{ on: store.listFilter === 'A' }" @click="store.listFilter = 'A'">配置 A</button>
+        <button class="btn" :class="{ on: store.listFilter === 'B' }" @click="store.listFilter = 'B'">配置 B</button>
+        <button class="btn" :class="{ on: store.listFilter === 'new' }" @click="store.listFilter = 'new'">只看新卖家</button>
+        <span style="width:1px;height:18px;background:var(--c-border)"></span>
+        <button class="btn" :class="{ on: store.listSort === 'new' }" @click="store.listSort = 'new'">⏱ 最新优先</button>
+        <button class="btn" :class="{ on: store.listSort === 'profit' }" @click="store.listSort = 'profit'">📈 利润优先</button>
+        <span class="hint">新卖家命中插入列表顶部；卡片模式看单件物品的完整挂单结构</span>
+      </div>
+      <div class="tbl-wrap tbl-stack tbl-compact">
+        <table class="emp" :style="shell.style">
+          <colgroup v-html="shell.colgroup"></colgroup>
+          <thead>
+            <tr>
+              <th v-for="col in cols" :key="col.key" :class="col.cls">{{ col.label }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="(r, i) in store.listRows" :key="`${r.card.itemId}-${r.sellerId}-${r.price}-${i}`"
+              :class="{ 'd-li-stale': r.stale, 'd-li-sold': r.sold }">
+              <td><b>{{ r.card.itemName }}</b> <span class="mini">[{{ r.card.itemId }}]</span></td>
+              <td><span class="badge" :class="r.card.profileId === 'A' ? 'cfgA' : 'cfgB'">配置 {{ r.card.profileId }}</span></td>
+              <td class="num" :title="`该卖家 ${r.rowCount} 条挂单里的最低单价 · 合计成本 ${money(r.cost)}`">{{ money(r.price) }}</td>
+              <td>{{ r.card.base != null ? money(r.card.base) : '待补' }} <span class="mini">{{ r.card.baseLabel }}</span></td>
+              <td class="num c-green" title="全买该卖家该物品的总利润">+{{ r.pct.toFixed(1) }}% / +{{ money(r.profit) }}</td>
+              <td><a class="seller-link" :href="bazaarUrl(r)" target="_blank" rel="noopener"
+                :title="`打开 ${r.sellerName} 的 bazaar，同时复制物品名「${r.card.itemName}」`"
+                @click="copyItemNameOnOpen(r.card.itemName)">{{ r.sellerName }}</a></td>
+              <td class="num" :title="`合计 ${r.qty} 件 / ${r.rowCount} 条挂单`">×{{ r.qty }}</td>
+              <td>
+                <span v-if="r.sold" class="badge b-gray">已售</span>
+                <span v-else-if="isNewRow(r)" class="badge b-green">新卖家</span>
+                <span v-else-if="r.notifyLevel" class="badge b-green">通知级</span>
+                <span v-else class="badge b-gray">仅列表</span>
+              </td>
+              <td class="mini">{{ agoText(r.checkedAt) }} · {{ hhmm(r.checkedAt) }}</td>
+              <td><button class="btn btn-danger" @click="blockSeller(r)">屏蔽</button></td>
+            </tr>
+            <tr v-if="!store.listRows.length">
+              <td :colspan="cols.length" style="padding:30px;text-align:center;color:var(--c-dim)">无命中 —— 池里 {{ store.stats?.pool ?? 0 }} 件物品正在监控，暂无击穿展示门槛的挂单</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="d-toolbar" style="margin-top:14px"><span class="dim" style="font-size:12.5px">事件流水</span>
+        <button class="btn" style="margin-left:auto" @click="store.modalOpen = true; store.modalTab = 'notify'">通知设置 ›</button>
+      </div>
+      <div class="d-ev">
+        <div v-for="e in store.recentEvents" :key="e.id ?? `${e.itemId}-${e.at}-${e.type}`" class="d-ev-row" :class="eventCls(e)">
+          <span class="t">{{ hhmmMs(e.at) }}</span>
+          <span class="ty">[{{ typeLabel(e.type) }}]</span>
+          <span>{{ eventText(e) }}</span>
+        </div>
+        <div v-if="!store.recentEvents.length" class="d-ev-row"><span>暂无流水。命中/降价/已售都会记在这里。</span></div>
+      </div>
+    </template>
+
+    <!-- ═══ 监控配置弹窗 ═══ -->
+    <div v-if="store.modalOpen" class="d-modal-scrim" @click.self="store.modalOpen = false">
+      <div class="d-modal">
+        <div class="d-modal-h">
+          <h2>⚙ 监控配置</h2>
+          <span class="mini">配置查哪些物品 · 利润过滤 · 通知行为</span>
+          <span class="x" @click="store.modalOpen = false">✕</span>
+        </div>
+        <div class="d-mtabs">
+          <button v-for="t in [['pool', '物品池'], ['filter', '利润过滤'], ['notify', '通知与运行']] as const" :key="t[0]"
+            :class="{ on: store.modalTab === t[0] }" @click="store.modalTab = t[0]">{{ t[1] }}</button>
+        </div>
+        <div class="d-mbody">
+          <!-- 物品池 -->
+          <template v-if="store.modalTab === 'pool'">
+            <div class="d-pooladd">
+              <div class="d-addbox">
+                <h4>① 搜索添加</h4>
+                <input v-model="search" class="in" placeholder="输入物品名或 ID，如 Xanax / 206" @input="onSearch">
+                <div class="d-sugg">
+                  <a v-for="s in suggestions" :key="s.id" :class="{ 'in-pool': inPool(s.id) }" @click="store.addItemFromCatalog(s.id)">
+                    {{ s.name }} [{{ s.id }}]{{ s.type ? ` · ${s.type}` : '' }} → 建议配置 {{ s.sellPrice != null ? 'A' : 'B' }}{{ inPool(s.id) ? ' · 已在池' : '' }}
+                  </a>
+                  <span v-if="!search.trim()" class="mini">输入至少 1 个字符显示候选（内置官方物品表 1509 件）</span>
+                  <span v-else-if="!suggestions.length" class="mini">无匹配候选</span>
+                </div>
+              </div>
+              <div class="d-addbox">
+                <h4>② 批量填充 ID</h4>
+                <textarea v-model="bulk" rows="3" placeholder="粘贴物品 ID，逗号 / 空格 / 换行分隔"></textarea>
+                <div style="margin-top:6px">
+                  <button class="btn" @click="store.addBulkIds(bulk); bulk = ''">校验并添加</button>
+                  <span class="mini" style="margin-left:8px">按内置物品表校验；无效 ID 列出并跳过；已在池中的去重</span>
+                </div>
+              </div>
+              <div class="d-addbox" style="grid-column:1/-1">
+                <h4>③ 从分类导入（按可回收价给配置归属默认建议：可回收 → A，否则 → B）</h4>
+                <div class="d-sugg" style="flex-direction:row;flex-wrap:wrap;max-height:none">
+                  <label v-for="cat in categories" :key="cat" style="display:flex;gap:6px;align-items:center;font-size:12.5px;color:var(--c-dim)">
+                    <input type="checkbox" v-model="checkedCats" :value="cat"> {{ cat }}（{{ typeCount(cat) }} 件）
+                  </label>
+                </div>
+                <div style="margin-top:8px"><button class="btn" @click="addCheckedCats">加入所选分类</button></div>
+              </div>
+            </div>
+            <div class="mini" style="margin-bottom:8px;display:flex;align-items:center;gap:10px">
+              <button class="btn btn-danger" style="margin-left:auto" :disabled="!store.items.length" @click="confirmClearPool">全部删除</button>
+            </div>
+            <table class="d-pool">
+              <thead><tr><th>物品</th><th>配置归属</th><th>门槛覆盖</th><th>通知三态</th><th>监控状态</th><th></th></tr></thead>
+              <tbody>
+                <tr v-for="it in store.items" :key="it.itemId">
+                  <td><b>{{ itemNameOf(it.itemId) }}</b> <span class="mini">[{{ it.itemId }}]</span></td>
+                  <td>
+                    <select :value="it.profileId" @change="store.setProfile(it.itemId, ($event.target as HTMLSelectElement).value as 'A' | 'B')">
+                      <option value="A">配置 A · 回收</option>
+                      <option value="B">配置 B · 市场</option>
+                    </select>
+                  </td>
+                  <td>
+                    <select :value="it.ovOn ? 'custom' : 'follow'" @change="store.setOverride(it.itemId, ($event.target as HTMLSelectElement).value === 'custom')">
+                      <option value="follow">跟随配置</option>
+                      <option value="custom">自定义覆盖</option>
+                    </select>
+                    <template v-if="it.ovOn && it.ov">
+                      <span class="mini" style="margin-left:6px">展示 +$</span>
+                      <input style="width:64px" type="number" :value="it.ov.showAmt" @change="store.patchOverride(it.itemId, 'showAmt', num($event))">
+                      <input style="width:46px" type="number" :value="it.ov.showPct" @change="store.patchOverride(it.itemId, 'showPct', num($event))">%
+                      <span class="mini">通知 +$</span>
+                      <input style="width:64px" type="number" :value="it.ov.notifyAmt" @change="store.patchOverride(it.itemId, 'notifyAmt', num($event))">
+                      <input style="width:46px" type="number" :value="it.ov.notifyPct" @change="store.patchOverride(it.itemId, 'notifyPct', num($event))">%
+                      <span class="mini">数量 ≥</span>
+                      <input style="width:46px" type="number" :value="it.ov.qtyMin" @change="store.patchOverride(it.itemId, 'qtyMin', num($event))">
+                    </template>
+                  </td>
+                  <td>
+                    <select :value="it.notify" @change="store.setNotifyMode(it.itemId, ($event.target as HTMLSelectElement).value as 'inherit' | 'on' | 'off')">
+                      <option value="inherit">跟随全局</option>
+                      <option value="on">要通知</option>
+                      <option value="off">只记录</option>
+                    </select>
+                  </td>
+                  <td class="mini">
+                    <span v-if="it.invalid" class="c-red">失效（404）</span>
+                    <span v-else-if="store.snapshots[it.itemId]">{{ store.snapshots[it.itemId]!.listings.length }} 条挂单 · 共 {{ store.snapshots[it.itemId]!.totalCount ?? '—' }}</span>
+                    <span v-else>监控中，暂无快照</span>
+                    <button v-if="it.invalid" class="btn" style="margin-left:6px" @click="store.revive(it.itemId)">复活</button>
+                  </td>
+                  <td><span class="del" title="移出监控池" @click="store.del(it.itemId)">✕</span></td>
+                </tr>
+              </tbody>
+            </table>
+          </template>
+
+          <!-- 利润过滤 -->
+          <template v-else-if="store.modalTab === 'filter'">
+            <div class="mini" style="margin-bottom:10px">
+              展示门槛与通知门槛是唯一阈值轴（$/ % 任一满足 + 最低收益额底线），按配置各存一份、互不相干；物品级覆盖在「物品池」页签逐件设置。
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">
+              <ProfileCard profile-id="A" />
+              <ProfileCard profile-id="B" />
+            </div>
+          </template>
+
+          <!-- 通知与运行 -->
+          <template v-else>
+            <div class="d-cfgcard" style="max-width:640px">
+              <h3>通知与运行</h3>
+              <div class="d-cfgrow">监控开关：<input type="checkbox" :checked="store.settings.enabled" @change="onEnabled"></div>
+              <div class="d-cfgrow">每件目标刷新间隔：
+                <select :value="store.settings.targetInterval" @change="onInterval">
+                  <option v-for="s in INTERVAL_OPTIONS" :key="s" :value="s">{{ s === 60 ? '60 秒（默认）' : `${s} 秒` }}</option>
+                </select>
+                <span class="u">（页面开着就按这个间隔扫，关了就停；filler 不返回新鲜度字段，15/30 秒是否带来新数据请自行看流水）</span>
+              </div>
+              <div class="d-cfgrow">系统通知：<input type="checkbox" :checked="store.settings.notify" @change="onNotify"></div>
+              <div class="d-cfgrow">免打扰时段：
+                <input type="checkbox" :checked="store.settings.quiet.on" @change="onQuietOn">
+                <input class="in" style="width:70px" :value="store.settings.quiet.from" @change="onQuietFrom">
+                <span class="u">—</span>
+                <input class="in" style="width:70px" :value="store.settings.quiet.to" @change="onQuietTo">
+                <span class="u">（事件照常入流水，次日页顶汇总「错过 N 个机会」；保留 24h 重提资格）</span>
+              </div>
+              <div class="d-cfgrow">通知聚合：单轮命中 &gt; {{ store.settings.aggregateThreshold }} 条合并为一条摘要通知</div>
+              <div class="d-cfgrow">频率保险丝：系统通知 ≤ {{ store.settings.fusePerMin }} 条/分钟，超出部分只入流水</div>
+              <div class="d-cfgrow">入池默认归属：
+                <select :value="store.settings.defaultProfile" @change="onDefaultProfile">
+                  <option value="A">配置 A · 回收（可回收物品的建议可覆盖此项）</option>
+                  <option value="B">配置 B · 市场</option>
+                </select>
+              </div>
+              <div class="d-cfgnote">展示/通知门槛在「利润过滤」页签按配置分别设置；此处只管通知通道与运行行为。</div>
+            </div>
+          </template>
+        </div>
+      </div>
+    </div>
+
+    <!-- ═══ 全部挂单抽屉（D19：详情展开发起屏蔽） ═══ -->
+    <template v-if="drawerCard">
+      <div class="d-drawer-scrim" @click="store.drawerItemId = null"></div>
+      <div class="d-drawer">
+        <div class="d-drawer-h">
+          <b>{{ drawerCard.itemName }}</b>
+          <span class="badge" :class="drawerCard.profileId === 'A' ? 'cfgA' : 'cfgB'">配置 {{ drawerCard.profileId }}</span>
+          <span class="mini">基准 {{ drawerCard.baseLabel }} {{ drawerCard.base != null ? money(drawerCard.base) : '待补' }}</span>
+          <span class="mini" v-if="drawerCard.totalCount != null">全站 {{ drawerCard.totalCount }} 条挂单 · 当前窗口 {{ drawerCard.listings.length }} 条</span>
+          <button class="btn" style="margin-left:auto" @click="store.drawerItemId = null">关闭</button>
+        </div>
+        <div class="d-drawer-b">
+          <table class="d-pool">
+            <thead><tr><th>卖家（全买合计）</th><th>合计数量</th><th>挂单条数</th><th>最低单价</th><th>合计成本</th><th>总利润</th><th>数据时点</th><th></th></tr></thead>
+            <tbody>
+              <tr v-for="(r, i) in drawerCard.rows" :key="`${r.sellerId ?? 'x'}-${r.price}-${i}`" :class="{ 'd-li-stale': r.stale }">
+                <td><a class="seller-link" :href="bazaarUrl(r)" target="_blank" rel="noopener"
+                  :title="`打开 ${r.sellerName} 的 bazaar，同时复制物品名「${drawerCard.itemName}」`"
+                  @click="copyItemNameOnOpen(drawerCard.itemName)">{{ r.sellerName }}</a></td>
+                <td>×{{ r.qty }}</td>
+                <td>{{ r.rowCount }}</td>
+                <td>{{ money(r.price) }}</td>
+                <td>{{ money(r.cost) }}</td>
+                <td class="c-green">+{{ r.pct.toFixed(1) }}% / +{{ money(r.profit) }}</td>
+                <td class="mini">{{ agoText(r.checkedAt) }} · {{ hhmm(r.checkedAt) }}<span v-if="r.stale" class="badge b-yellow" style="margin-left:4px">过期</span></td>
+                <td><button class="btn btn-danger" @click="blockSeller(r)">屏蔽此卖家</button></td>
+              </tr>
+              <tr v-if="!drawerCard.rows.length"><td colspan="8" style="padding:20px;text-align:center;color:var(--c-dim)">暂无符合展示门槛的卖家</td></tr>
+            </tbody>
+          </table>
+
+          <div class="mini" style="margin:14px 0 6px">窗口内原始挂单（聚合前的明细，未过滤）</div>
+          <table class="d-pool">
+            <thead><tr><th>卖家</th><th>数量</th><th>挂单价</th><th>数据时点</th></tr></thead>
+            <tbody>
+              <tr v-for="(l, i) in drawerCard.listings" :key="`${l.sellerId ?? 'x'}-${l.price}-${i}`">
+                <td>{{ l.sellerName ?? `#${l.sellerId ?? '?'}` }}</td>
+                <td>×{{ l.qty }}</td>
+                <td>{{ money(l.price) }}</td>
+                <td class="mini">{{ agoText(l.checkedAt) }} · {{ hhmm(l.checkedAt) }}</td>
+              </tr>
+              <tr v-if="!drawerCard.listings.length"><td colspan="4" style="padding:16px;text-align:center;color:var(--c-dim)">暂无快照</td></tr>
+            </tbody>
+          </table>
+          <div class="d-cfgnote" style="margin-top:10px">
+            利润口径 = 全买该卖家该物品：总利润 = 基准价 × 合计数量 − Σ(挂单价 × 数量)；点位 = 总利润 ÷ (基准价 × 合计数量)。
+            聚合范围 = 当前窗口内该卖家的全部挂单（窗口 = 最便宜 {{ drawerCard.listings.length }} 条）——卖家被窗口截断时合计偏小，可能凑不够门槛。
+            基准为参考价、不保证成交。「屏蔽此卖家」= 持久屏蔽该物品 × 该卖家（D19）。
+          </div>
+        </div>
+      </div>
+    </template>
+  </div>
+</template>
+
+<script setup lang="ts">
+// 扫货页（需求 docs/weav3r/需求文档-扫货.md v0.4 §3.1）：卡片/列表双视图 + 页内过滤配置条 + 监控配置弹窗
+// 视图只做展示与动作编排；I/O 一律走 lib/stores/deals（分层规则 §14.2）
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { toast } from '../components/toast';
+import { kfmt } from '../lib/utils/format';
+import { fmtTimeSecMs } from '../lib/utils/format';
+import { catalogItemName, getCatalog } from '../lib/catalog';
+import { useDealsStore, type DealCard, type DealRow } from '../lib/stores/deals';
+import { INTERVAL_OPTIONS, effectiveThresholds, fmtMoney, type DealsEvent } from '../lib/deals';
+import { tableShell, mobileTdClass, type TableCol } from '../lib/ui/tableShell';
+import ProfileCard from './deals/ProfileCard.vue';
+
+const store = useDealsStore();
+const search = ref('');
+const bulk = ref('');
+const suggestions = ref<Array<{ id: number; name: string; type: string | null; sellPrice: number | null }>>([]);
+const checkedCats = ref<string[]>([]);
+
+const cols: TableCol[] = [
+  { key: 'item', label: '物品', w: 150, group: 'basic', sticky: true },
+  { key: 'profile', label: '配置', w: 84, group: 'basic' },
+  { key: 'price', label: '最低单价', w: 110, group: 'basic', cls: 'num' },
+  { key: 'base', label: '基准', w: 130, group: 'basic' },
+  { key: 'profit', label: '总利润 $/%', w: 180, group: 'eff', cls: 'num' },
+  { key: 'seller', label: '卖家（跳 bazaar · 复制物品名）', w: 150, group: 'act' },
+  { key: 'qty', label: '合计数量', w: 60, group: 'basic', cls: 'num', m: 'hide' },
+  { key: 'level', label: '级别', w: 88, group: 'basic' },
+  { key: 'age', label: '时点', w: 120, group: 'act', m: 'popin' },
+  { key: 'ops', label: '操作', w: 80, group: 'ext' },
+];
+const shell = computed(() => tableShell(cols, { sortable: false }));
+
+const drawerCard = computed(() => store.cards.find((c) => c.itemId === store.drawerItemId) ?? null);
+
+const visibleCards = computed(() =>
+  store.cards.filter((c) => c.invalid || c.rows.length > 0),
+);
+const restCount = computed(() => store.cards.filter((c) => !c.invalid && !c.rows.length).length);
+
+const subline = computed(() => {
+  const s = store.stats;
+  if (!s) return '加载中…';
+  return `${s.pool} 件监控 · ${s.hits} 个卖家命中 · 目标 ${s.targetInterval}s/件${s.effectiveInterval > s.targetInterval ? ` → 实际 ${s.effectiveInterval}s（池子超出额度）` : ''} · ${lampText.value}`;
+});
+const lampClass = computed(() => store.stats?.lamp ?? 'ok');
+const lampText = computed(() => {
+  const lamp = store.stats?.lamp ?? 'ok';
+  const tier = store.stats?.hasKey ? '已注册额度' : '匿名额度';
+  return lamp === 'ok' ? `数据源正常（${tier}）` : lamp === 'degraded' ? '数据源降级（限速或数据过期）' : '数据源中断（连续失败）';
+});
+const lastRoundText = computed(() => (store.stats?.lastRoundAt ? fmtTimeSecMs(store.stats.lastRoundAt) : '—'));
+
+onMounted(() => { void store.init(); });
+onBeforeUnmount(() => store.dispose());
+
+/* ── 展示辅助 ── */
+const money = (n: number): string => fmtMoney(n);
+const hhmm = (unixSec: number): string => fmtTimeSecMs(unixSec * 1000);   // 扫货时点带秒：15s 节拍下分钟级没有区分度
+const hhmmMs = (ms: number): string => fmtTimeSecMs(ms);
+function agoText(unixSec: number): string {
+  // 秒级精度：数据时点含上游 ~60s 服务端缓存，分钟级四舍五入会把 30s 显示成「1分前」，夸大延迟
+  const s = Math.max(0, Math.floor((store.now - unixSec * 1000) / 1000));
+  if (s < 10) return '刚刚';
+  if (s < 120) return `${s}秒前`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}分前`;
+  return `${Math.round(m / 60)}时前`;
+}
+function thresholdsOf(c: DealCard) {
+  return effectiveThresholds(c.item, store.settings);
+}
+function bazaarUrl(r: DealRow): string {
+  return r.sellerId != null ? `https://www.torn.com/bazaar.php?userID=${r.sellerId}` : '#';
+}
+/** 点卖家名跳 bazaar 时顺手把该行命中的物品名放进剪贴板，到站后直接搜索定位 */
+function copyItemNameOnOpen(name: string): void {
+  const text = (name ?? '').trim();
+  if (!text) return;
+  void writeClipboard(text);
+}
+async function writeClipboard(text: string): Promise<void> {
+  try {
+    if (!navigator.clipboard?.writeText) throw new Error('clipboard API unavailable');
+    await navigator.clipboard.writeText(text);
+    toast(`已复制物品名「${text}」`, 'success');
+  } catch {
+    // 回退：非安全上下文 / 无剪贴板权限时用隐藏 textarea 同步复制（仍在点击手势内）
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;top:-1000px;left:-1000px;opacity:0';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch { ok = false; }
+    ta.remove();
+    toast(ok ? `已复制物品名「${text}」` : '复制失败，请手动复制', ok ? 'success' : 'warning');
+  }
+}
+function itemNameOf(id: number): string {
+  return catalogItemName(id) ?? `物品 ${id}`;
+}
+/** 配置条摘要徽章：展示层两栏全 0 时按退化口径显示（与 threshold.ts 语义一致） */
+function layerBadge(pid: 'A' | 'B'): string {
+  const p = store.settings.profiles?.[pid];
+  const showAmt = p?.showAmt ?? 0, showPct = p?.showPct ?? 0;
+  const min = p?.minProfit ?? 0;
+  const show = (showAmt > 0 || showPct > 0)
+    ? `展示 +${showPct}%/${kfmt(showAmt)}`
+    : min > 0 ? `展示 ≥最低赚${kfmt(min)}` : '展示 关';
+  return `${pid === 'A' ? 'A 回收' : 'B 市场'}：${show} · 通知 +${p?.notifyPct ?? 0}%/${kfmt(p?.notifyAmt ?? 0)} · 最低赚 ≥${kfmt(min)}`;
+}
+function inPool(id: number): boolean {
+  return store.items.some((i) => i.itemId === id);
+}
+function num(ev: Event): number {
+  return Math.max(0, Number((ev.target as HTMLInputElement).value) || 0);
+}
+
+/* ── 搜索 / 分类 ── */
+function onSearch(): void {
+  const q = search.value.trim().toLowerCase();
+  if (!q) { suggestions.value = []; return; }
+  suggestions.value = getCatalog()?.allItems()
+    .filter((i) => i.name.toLowerCase().includes(q) || String(i.id).includes(q))
+    .slice(0, 8) ?? [];
+}
+const categories = computed(() => {
+  const set = new Set<string>();
+  for (const i of getCatalog()?.allItems() ?? []) if (i.type) set.add(i.type);
+  return [...set].sort();
+});
+const typeCount = (cat: string): number => (getCatalog()?.allItems().filter((i) => i.type === cat).length ?? 0);
+async function addCheckedCats(): Promise<void> {
+  for (const cat of checkedCats.value) await store.addCategory(cat);
+  checkedCats.value = [];
+}
+
+/* ── 动作 ── */
+async function confirmDelete(c: DealCard): Promise<void> {
+  if (!confirm(`移出「${c.itemName}」的监控？去重记录与快照一并删除。`)) return;
+  await store.del(c.itemId);
+}
+async function confirmClearPool(): Promise<void> {
+  const n = store.items.length;
+  if (!n) return;
+  if (!confirm(`清空物品池？将移出全部 ${n} 件物品，去重记录与快照一并删除（不可撤销）。`)) return;
+  await store.clearPool();
+}
+async function blockSeller(r: DealRow & { card?: DealCard }): Promise<void> {
+  const card = r.card ?? drawerCard.value;
+  if (!card || r.sellerId == null) return;
+  await store.ignoreSeller(card.itemId, r.sellerId, r.sellerName);
+}
+function isNewRow(r: DealRow): boolean {
+  return store.events.some((e) => e.itemId === (r as DealRow & { card?: DealCard }).card?.itemId
+    && e.sellerId === r.sellerId && e.type === 'alert.new' && store.now - e.at < 24 * 3_600_000);
+}
+
+/* ── 流水文案 ── */
+function typeLabel(t: DealsEvent['type']): string {
+  return { 'alert.new': '新机会', 'alert.drop': '降价', 'sold.out': '已售', 'hit.sold': '命中即售', invalid: '失效', ignored: '屏蔽' }[t];
+}
+function eventCls(e: DealsEvent): string {
+  if (e.type === 'alert.new') return 'ty-new';
+  if (e.type === 'alert.drop') return 'ty-drop';
+  if (e.type === 'sold.out' || e.type === 'ignored') return 'ty-sold';
+  if (e.type === 'hit.sold') return 'ty-muted';
+  return 'ty-warn';
+}
+function eventText(e: DealsEvent): string {
+  const cfg = e.profileId ? `（${e.profileId === 'A' ? 'A 回收' : 'B 市场'}）` : '';
+  const profit = e.pct != null ? ` 全买总利润 +${e.pct.toFixed(1)}% / +${money(e.profit ?? 0)}` : '';
+  const price = e.price != null ? ` 最低 $${e.price.toLocaleString('en-US')}` : '';
+  const qty = e.qty != null ? ` ×${e.qty}` : '';
+  const seller = e.sellerName ? ` ← ${e.sellerName}` : '';
+  switch (e.type) {
+    case 'alert.new': return `${e.itemName}${seller} 新机会${price}${qty}${profit}${cfg}`;
+    case 'alert.drop': return `${e.itemName}${seller} 降价${price}${qty}${profit}${cfg}`;
+    case 'sold.out': return `${e.itemName}${seller} 挂单消失，记已售（灰显 5 分钟后移除）`;
+    case 'hit.sold': return `${e.itemName} filler 命中，完整查询时挂单已消失 → 命中即售，不通知`;
+    case 'invalid': return `${e.itemName} 物品 404（Item not found）→ 标记失效，可在物品池复活`;
+    case 'ignored': return `${e.itemName}${seller} 已持久屏蔽`;
+  }
+}
+
+/* ── 设置行内改 ── */
+async function onEnabled(ev: Event) { await store.updateSettings({ enabled: (ev.target as HTMLInputElement).checked }); }
+async function onInterval(ev: Event) { await store.updateSettings({ targetInterval: Number((ev.target as HTMLSelectElement).value) }); }
+async function onNotify(ev: Event) { await store.updateSettings({ notify: (ev.target as HTMLInputElement).checked }); }
+async function onQuietOn(ev: Event) { await store.updateSettings({ quiet: { ...store.settings.quiet, on: (ev.target as HTMLInputElement).checked } }); }
+async function onQuietFrom(ev: Event) { await store.updateSettings({ quiet: { ...store.settings.quiet, from: (ev.target as HTMLInputElement).value } }); }
+async function onQuietTo(ev: Event) { await store.updateSettings({ quiet: { ...store.settings.quiet, to: (ev.target as HTMLInputElement).value } }); }
+async function onDefaultProfile(ev: Event) { await store.updateSettings({ defaultProfile: (ev.target as HTMLSelectElement).value as 'A' | 'B' }); }
+function openSuppressed(): void {
+  store.listFilter = 'all';
+  void store.setViewMode('list');
+  void store.dismissSuppressed();
+}
+
+// mobileTdClass 在模板里没有直接用到（列 m 声明走 .tbl-stack 契约），这里显式引用避免未使用告警
+void mobileTdClass;
+</script>
+
+<style scoped>
+.d-li-stale { opacity: .5; }
+.d-li-sold { opacity: .35; }
+.thumb.placeholder { width: 44px; height: 44px; flex: none; background: #2a2f36; border-radius: 8px; }
+</style>

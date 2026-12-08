@@ -7,6 +7,11 @@
 // v6：econ_log 增加 ts 索引（区间报表按时间扫，跨年 10 万行时不必全表读）
 // v7：新增 cache 表（公共缓存 L2，规范 docs/common/公共缓存模块.md）；同时清掉旧版塞在 settings 里的缓存键
 // v11：新增 industry_company_staff（岗位分布规划的逐公司岗位构成；7 天 TTL、可重建、不进备份）
+// v13：新增扫货四表（docs/weav3r/技术文档-扫货.md §4）
+//   deals_items = 物品池（profileId + 阈值覆盖 + 屏蔽卖家 + lastKnownBase 缓存），keyPath itemId
+//   deals_seen  = 去重状态机（物品 × 卖家复合键），state/lastPrice/goneAt
+//   deals_events= 流水（append-only，自增 id + by_item/by_at），30 天 TTL、不进备份
+//   deals_meta  = 单行（轮次/失败计数/触发队列/每物品挂单快照——UI 卡片数据源，不进备份）
 // v12：econ_manual 并入 econ_config（行加 kind:'config'|'manual'），迁完删旧表——备份域 economy-manual 同步并入
 //     economy-config（registry.ts；老备份/老配置包靠域别名兼容导入）
 // v10：新增监视两表（watch_target = 目标+快照+规则，keyPath xid；watch_event = 事件流，自增 id + by_xid/by_at）
@@ -20,12 +25,13 @@
 export type StoreName = 'settings' | 'snapshots' | 'xan_cache' | 'positions_cache' | 'employee_notes' | 'finance_daily' | 'faction_targets' | 'training_daily' | 'econ_log' | 'econ_snapshot' | 'econ_config' | 'cache'
   | 'industry_company' | 'industry_prev' | 'industry_week' | 'industry_meta' | 'industry_company_staff'
   | 'headhunt_player' | 'headhunt_run'
-  | 'watch_target' | 'watch_event';
+  | 'watch_target' | 'watch_event'
+  | 'deals_items' | 'deals_seen' | 'deals_events' | 'deals_meta';
 
 export const DB = {
   db: null as IDBDatabase | null,
   NAME: 'torn-company-helper',
-  VERSION: 12,
+  VERSION: 13,
 
   init(): Promise<IDBDatabase> {
     if (this.db) return Promise.resolve(this.db);
@@ -113,6 +119,22 @@ export const DB = {
           const ev = db.createObjectStore('watch_event', { keyPath: 'id', autoIncrement: true });
           ev.createIndex('by_xid', 'xid');
           ev.createIndex('by_at', 'at');
+        }
+        // v13：扫货（物品池 + 去重状态机 + 流水 + meta）
+        if (!db.objectStoreNames.contains('deals_items')) {
+          db.createObjectStore('deals_items', { keyPath: 'itemId' });
+        }
+        if (!db.objectStoreNames.contains('deals_seen')) {
+          const seen = db.createObjectStore('deals_seen', { keyPath: ['itemId', 'sellerId'] });
+          seen.createIndex('by_item', 'itemId');
+        }
+        if (!db.objectStoreNames.contains('deals_events')) {
+          const dev = db.createObjectStore('deals_events', { keyPath: 'id', autoIncrement: true });
+          dev.createIndex('by_item', 'itemId');
+          dev.createIndex('by_at', 'at');
+        }
+        if (!db.objectStoreNames.contains('deals_meta')) {
+          db.createObjectStore('deals_meta', { keyPath: 'id' });
         }
         if (!db.objectStoreNames.contains('cache')) {
           const cacheStore = db.createObjectStore('cache', { keyPath: 'key' });

@@ -14,6 +14,26 @@ const toId = (id: unknown): number | null => {
   return null;
 };
 
+/** 官方回收价 = 主城 Torn 各店收购价最高者；主城无店收购 → null。海外价只留在 shops[]，在主城卖不到，不作基准 */
+const deriveShopSell = (raw: RawItem): ItemInfo['shopSell'] => {
+  let best: ItemInfo['shopSell'] = null;
+  for (const s of raw.shops ?? []) {
+    if (s.country !== 'Torn' || s.sell === null || !s.shop) continue;
+    if (!best || s.sell > best.price) best = { price: s.sell, country: s.country, shop: s.shop };
+  }
+  return best;
+};
+
+/** 官方买入价 = 各店售价最低者；无店出售 → null */
+const deriveBuyPrice = (raw: RawItem): number | null => {
+  let min: number | null = null;
+  for (const s of raw.shops ?? []) {
+    if (s.buy === null) continue;
+    if (min === null || s.buy < min) min = s.buy;
+  }
+  return min;
+};
+
 export interface CatalogSource {
   items: ItemsFile;
   stocks: StocksFile;
@@ -36,7 +56,14 @@ export function buildCatalog(src: CatalogSource): Catalog {
   for (const [key, raw] of Object.entries(src.items.items ?? {})) {
     const id = toId(key);
     if (id === null) continue;
-    items.set(id, { id, ...raw, image: itemImageOf(id, raw) });
+    const shopSell = deriveShopSell(raw);
+    items.set(id, {
+      id, ...raw,
+      buyPrice: deriveBuyPrice(raw),
+      sellPrice: shopSell?.price ?? null,
+      shopSell,
+      image: itemImageOf(id, raw),
+    });
   }
 
   const stocks = new Map<number, StockInfo>();
@@ -47,8 +74,7 @@ export function buildCatalog(src: CatalogSource): Catalog {
   }
 
   const shops = new Map<number, ShopInfo>();
-  for (const [key, raw] of Object.entries(src.shops.shops ?? {})) {
-    const id = toId(key);
+  for (const [key, raw] of Object.entries(src.shops.shops ?? {})) {    const id = toId(key);
     if (id === null) continue;
     const prices: Record<number, number> = {};
     for (const [itemKey, price] of Object.entries(raw.items ?? {})) {
@@ -90,4 +116,10 @@ export function buildCatalog(src: CatalogSource): Catalog {
     allStocks: () => [...stocks.values()],
     allShops: () => [...shops.values()],
   };
+}
+
+/** 主城回收价覆盖率（快照健康度）：旧版扁平快照缺 shops → 全表 null；上游改版可能整表空 shops。 */
+export function tornSellCoverage(catalog: Catalog): { items: number; sellable: number } {
+  const items = catalog.allItems();
+  return { items: items.length, sellable: items.filter((i) => i.sellPrice !== null).length };
 }

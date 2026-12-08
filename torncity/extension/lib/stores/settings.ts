@@ -12,6 +12,7 @@ import { storageGetFFKey, storageSetFFKey, checkFFKey, ensureFfPermission, type 
 import { checkLogAccess } from '../economy/collect';
 import { DM_BRIDGE_KEY, isDmBridgeEnabled } from '../torn-site/chatClient';
 import { Oracle, ensureOraclePermission, friendlyOracle, type OracleError } from '../travel';
+import { validateW3bKey, w3bKeyStore } from '../deals';
 import { mirrorCredentials } from '../app/credentialsBackup';
 import {
   DEFAULT_DISPLAY_TZ, DISPLAY_TZ_KEY, isValidTimeZone, resetDisplayTimezone, setDisplayTimezone,
@@ -50,6 +51,10 @@ export const useSettingsStore = defineStore('settings', () => {
   const oracleHasToken = ref(false);
   const oracleInfo = ref<{ torn_name: string | null; premium: boolean; discord_linked: boolean } | null>(null);
   const oracleValidating = ref(false);
+  // —— weav3r API key（扫货数据源，可选提速项；需求 docs/weav3r/需求文档-扫货.md F1/D2/D3） ——
+  const w3bKeyInput = ref('');
+  const w3bHasCustomKey = ref(false);
+  const w3bValidating = ref(false);
 
   /** 进入设置页的初始化：key 徽标 / 已存 key 明文回显 / 阈值回填 / 已配置 key 的静默校验 */
   async function init() {
@@ -67,6 +72,9 @@ export const useSettingsStore = defineStore('settings', () => {
     const ffKey = await storageGetFFKey();
     if (ffKey) ffKeyInput.value = ffKey;                // 独立 FF key 同样回显（掩码显示）；清空输入框再保存 = 回退主 key（语义不变）
     ffHasCustomKey.value = !!ffKey;
+    const w3bKey = await w3bKeyStore.get();
+    if (w3bKey) w3bKeyInput.value = w3bKey;
+    w3bHasCustomKey.value = !!w3bKey;
     if (key) await validateKey(false);
   }
 
@@ -182,6 +190,43 @@ export const useSettingsStore = defineStore('settings', () => {
     }
   }
 
+  /** weav3r key：保存并校验（空输入 = 清除，回落匿名额度）。未注册的 key 在站点侧无效（401），提示但不阻止保存——
+   *  F1 #2：可能用户还没去 weav3r.dev 注册，先存着无妨（额度档位在扫货页状态灯可见） */
+  async function saveW3bKey(): Promise<boolean> {
+    const typed = w3bKeyInput.value.trim();
+    w3bValidating.value = true;
+    try {
+      if (!typed) {
+        await w3bKeyStore.set(null);
+        await mirrorCredentials();
+        w3bHasCustomKey.value = false;
+        toast('已清除 weav3r key（扫货使用匿名额度）', 'info');
+        return true;
+      }
+      const r = await validateW3bKey(typed);
+      if (!r.ok) {
+        // 401 = 明确无效：按 F1 #2 提示但允许保存（用户可能随后才注册）；
+        // 限速 / 网络 / 其它 HTTP 失败不能判定 key 好坏，绝不落库——否则会把拼错的值写进备份/配置包。
+        if (r.kind !== 'invalid') {
+          toast(`校验未完成（${r.error ?? '未知原因'}），key 未保存；请稍后重试`, 'warning', 7000);
+          return false;
+        }
+        await w3bKeyStore.set(typed);
+        await mirrorCredentials();
+        w3bHasCustomKey.value = true;
+        toast(`key 已保存，但校验未通过：${r.error ?? '未知原因'}（生效档位以扫货页状态灯为准）`, 'warning', 7000);
+        return false;
+      }
+      await w3bKeyStore.set(typed);
+      await mirrorCredentials();
+      w3bHasCustomKey.value = true;
+      toast('weav3r key 已保存并通过校验', 'success');
+      return true;
+    } finally {
+      w3bValidating.value = false;
+    }
+  }
+
   /** 原生私聊调起开关（默认关闭；开启即接受 Torn《SCRIPTING ABUSE》相关风险） */
   async function setDmBridge(v: boolean): Promise<void> {
     dmBridge.value = v;
@@ -277,6 +322,7 @@ export const useSettingsStore = defineStore('settings', () => {
     await API.setKey(null);
     await storageSetFFKey(null);
     await Oracle.setToken(null);
+    await w3bKeyStore.set(null);
     oracleHasToken.value = false;
     oracleInfo.value = null;
     oracleTokenInput.value = '';
@@ -286,6 +332,8 @@ export const useSettingsStore = defineStore('settings', () => {
     ffKeyInput.value = '';
     ffHasCustomKey.value = false;
     ffInfo.value = null;
+    w3bKeyInput.value = '';
+    w3bHasCustomKey.value = false;
     app.setKeyBadge(false);
     app.companyLine = null;
     app.updatedAt = null;
@@ -297,7 +345,8 @@ export const useSettingsStore = defineStore('settings', () => {
     ffKeyInput, ffHasCustomKey, ffInfo, ffValidating,
     logAccess, logChecking, dmBridge,
     oracleTokenInput, oracleHasToken, oracleInfo, oracleValidating,
+    w3bKeyInput, w3bHasCustomKey, w3bValidating,
     init, validateKey, saveXan, saveDisplayTz, validateFFKey, setDmBridge, checkEconomyLog, wipe,
-    initOracle, saveOracleToken, clearOracleToken,
+    initOracle, saveOracleToken, clearOracleToken, saveW3bKey,
   };
 });

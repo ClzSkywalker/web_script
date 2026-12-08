@@ -6,6 +6,7 @@ import { sweepCaches } from '../lib/core/cache';
 import { logger } from '../lib/core/log';
 import { collectFinance } from '../lib/finance';
 import { bindNotificationClick, pruneEvents, runTick as runWatchTick } from '../lib/watch';
+import { bindDealsNotificationClick, dealsPageAlive, DEALS_SCAN_ALARM, DEALS_SCAN_KICK, pruneEvents as pruneDealsEvents } from '../lib/deals';
 import { canSync, ensureDay } from '../lib/loghub';
 import { LOGHUB_POLICY } from '../lib/loghub/policy';
 
@@ -32,6 +33,11 @@ const BACKUP_ALARM = 'backup-weekly';
 const WATCH_ALARM = 'watch-tick';
 const WATCH_TICK_MS = 30_000;
 
+// 扫货（docs/weav3r/技术文档-扫货.md §5）：一次性闹钟，由扫货页按「每件目标间隔」排下一拍。
+// SW 只负责：页面开着（持 'tci:deals-alive'）就发消息唤醒页面扫描；页面关了就清闹钟、零请求。
+// 页面可见与否同一套逻辑，不再有「后台降级到 1 分钟」的第二套节拍。
+const LEGACY_DEALS_ALARM = 'deals-poll';
+
 // 日志后台补采（docs/common/日志公共模块-技术方案.md §4，D1=5 分钟）：每轮缺口补采恰好 1–2 页
 // ≈288 条请求/天；只在浏览器运行时段发生，关浏览器零请求，下次启动/开页由缺口自愈补齐。
 // 失败静默 warn（SW 闹钟无 UI 可打扰）；无 key 跳过。
@@ -51,6 +57,8 @@ function ensureAlarms() {
   // 备份周闹钟：装上 2h 后先跑一轮，此后每 7 天兜底（页面/采集通道平时 24h 节流覆盖日常）
   void browser.alarms.create(BACKUP_ALARM, { delayInMinutes: 120, periodInMinutes: 7 * 1440 });
   void browser.alarms.create(WATCH_ALARM, { delayInMinutes: 0.5, periodInMinutes: 0.5 });
+  // 扫货：旧周期闹钟退役；新节拍由页面开着时排的一次性闹钟驱动，SW 不自建周期闹钟
+  void browser.alarms.clear(LEGACY_DEALS_ALARM);
   // 日志后台补采：装上 1 分钟后先跑一轮，此后固定 5 分钟（D1）
   void browser.alarms.create(LOG_ALARM, { delayInMinutes: 1, periodInMinutes: LOGHUB_POLICY.BG_ALARM_PERIOD_MIN });
 }
@@ -95,6 +103,7 @@ async function runCollect(tag: string) {
 
 export default defineBackground(() => {
   bindNotificationClick();
+  bindDealsNotificationClick();
   browser.runtime.onInstalled.addListener(ensureAlarms);
   browser.runtime.onStartup.addListener(async () => {
     ensureAlarms();
@@ -106,6 +115,13 @@ export default defineBackground(() => {
     if (ALARMS.some((a) => a.name === alarm.name)) await runCollect(alarm.name);
     else if (alarm.name === WATCH_ALARM) {
       try { await runWatchTick(WATCH_TICK_MS); await pruneEvents(); } catch (e) { log.warn('监视 tick 异常', e); }
+    } else if (alarm.name === DEALS_SCAN_ALARM) {
+      // 页面关了：没人持存活锁 → 清掉闹钟，不唤醒、不请求
+      if (!(await dealsPageAlive())) { await browser.alarms.clear(DEALS_SCAN_ALARM); return; }
+      try {
+        await browser.runtime.sendMessage({ type: DEALS_SCAN_KICK });
+        await pruneDealsEvents();
+      } catch (e) { log.warn('扫货闹钟唤醒异常', e); }
     } else if (alarm.name === LOG_ALARM) {
       await runLogSync('log-sync-bg');
     } else if (alarm.name === BACKUP_ALARM) {

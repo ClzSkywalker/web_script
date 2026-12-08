@@ -23,6 +23,7 @@ const PURE_LAYER_FILES = [
   'lib/economy/{parse,aggregate,coverage,manual,flows,logText,amount,classify,recurring,accounts}.ts',
   'lib/headhunt/filters.ts',               // 挖人域 · 条件层（纯函数，零 I/O）
   'lib/watch/{parse,diff,budget,format}.ts',
+  'lib/deals/{threshold,dedup,budget}.ts',  // 扫货域 · 阈值判定 / 去重状态机 / 额度与周期（纯函数，docs/weav3r/技术文档-扫货.md §2/§5/§7）
   'lib/awards/{types,model,translate,parse}.ts', // 荣誉奖项域：类型/视图模型/翻译查询/响应解析（docs/荣誉奖项/技术文档.md §4；v0.16.17 起无图标层）
   'lib/core/backup/{registry,davError}.ts', // 备份域注册表（纯函数）与 WebDAV 错误分类
   'lib/ui/tableShell.ts',
@@ -200,12 +201,13 @@ export default tseslint.config(
   },
 
   // ── lib/：禁裸 fetch（网络统一走客户端：core/api.ts 为官方 API，faction-war/ffscouter.ts 为
-  //    用户决策的第三方数据源；两处白名单放行，新增请求面必须先改这里 + compliance.scan.test.ts） ──
+  //    用户决策的第三方数据源；deals/client.ts 为 weav3r 官方公开 API（docs/weav3r/技术文档-扫货.md §3）；
+  //    三处白名单放行，新增请求面必须先改这里 + compliance.scan.test.ts） ──
   {
     files: ['lib/**/*.ts', 'lib/**/*.vue'],
     rules: {
       'no-restricted-globals': ['error',
-        { name: 'fetch', message: 'lib/ 禁裸 fetch：官方 API 走 core/api.ts，ffscouter 走 faction-war/ffscouter.ts（合规双保险，见 tests/compliance.scan.test.ts）' },
+        { name: 'fetch', message: 'lib/ 禁裸 fetch：官方 API 走 core/api.ts，ffscouter 走 faction-war/ffscouter.ts，weav3r 走 deals/client.ts（合规双保险，见 tests/compliance.scan.test.ts）' },
         { name: 'chrome', message: GLOBAL_BANS.chrome },
         { name: 'browser', message: GLOBAL_BANS.browser },
       ],
@@ -215,7 +217,7 @@ export default tseslint.config(
     // fetch 客户端白名单（重新声明禁令清单，仅去掉 fetch）
     // catalog/loader.ts 与 economy/logCatalogLoader.ts：读扩展包内 public/data/*.json（本地资源，非网络请求面，无外部 host）
     // lib/awards/{catalog,dict}.ts：同款——奖项目录与翻译词典快照（D7/D4，docs/荣誉奖项/技术文档.md §2）
-    files: ['lib/core/api.ts', 'lib/faction-war/ffscouter.ts', 'lib/travel/api.ts', 'lib/catalog/loader.ts', 'lib/industry/catalog.ts', 'lib/economy/logCatalogLoader.ts', 'lib/awards/catalog.ts', 'lib/awards/dict.ts'],
+    files: ['lib/core/api.ts', 'lib/faction-war/ffscouter.ts', 'lib/travel/api.ts', 'lib/catalog/loader.ts', 'lib/industry/catalog.ts', 'lib/economy/logCatalogLoader.ts', 'lib/awards/catalog.ts', 'lib/awards/dict.ts', 'lib/deals/client.ts'],
     rules: {
       'no-restricted-globals': ['error',
         { name: 'chrome', message: GLOBAL_BANS.chrome },

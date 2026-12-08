@@ -79,10 +79,20 @@ const nowIso = new Date().toISOString();
 const imageOverrides = {};
 
 const items = {};
+let shopRowCount = 0;
+let tornSellItemCount = 0;
 for (const it of itemList) {
   if (!it || !Number.isFinite(it.id) || !it.name) fail(`物品条目缺少 id/name：${JSON.stringify(it).slice(0, 120)}`);
   const expected = IMAGE_RULE(it.id);
   if (it.image && it.image !== expected) imageOverrides[it.id] = it.image;
+  // 官方 sell_price/buy_price 已废弃（2027-01-01 移除，规范原文：replaced with shops array）：
+  // 扁平字段对「无店收购」的物品也带幽灵价（如 Bottle of Moonshine Sell: N/A 却有 850000）。
+  // 改存 value.shops[]（每店 {country, shop, buy_price=该店售价, sell_price=该店收购价}，含主城 Torn）；
+  // sellPrice/buyPrice 由目录层（lib/catalog/build.ts）从 shops 派生，无店收购 → null。
+  // 注意：各店价格会波动，这里是生成当天的快照（与旧 sellPrice 口径一致），周期性重跑本脚本刷新。
+  const shopsOf = Array.isArray(it.value?.shops) ? it.value.shops : [];
+  shopRowCount += shopsOf.length;
+  if (shopsOf.some((s) => s?.country === 'Torn' && Number.isFinite(s.sell_price))) tornSellItemCount++;
   items[it.id] = {
     name: it.name,
     type: it.type ?? null,
@@ -91,8 +101,12 @@ for (const it of itemList) {
     effect: it.effect ?? null,
     requirement: it.requirement ?? null,
     tradable: it.is_tradable !== false,
-    buyPrice: it.value?.buy_price ?? null,
-    sellPrice: it.value?.sell_price ?? null,
+    shops: shopsOf.map((s) => ({
+      country: typeof s.country === 'string' ? s.country : null,
+      shop: typeof s.shop === 'string' ? s.shop : null,
+      buy: Number.isFinite(s.buy_price) ? s.buy_price : null,
+      sell: Number.isFinite(s.sell_price) ? s.sell_price : null,
+    })),
   };
 }
 
@@ -178,6 +192,12 @@ for (const [label, map] of [['items', items], ['stocks', stocks], ['shops', shop
 if (want('items') && Object.keys(items).length < 1000) fail(`物品数量异常（${Object.keys(items).length}），接口可能改版`);
 if (want('stocks') && Object.keys(stocks).length < 20) fail(`股票数量异常（${Object.keys(stocks).length}）`);
 if (want('shops') && Object.keys(shops).length < 10) fail(`城市商店数量异常（${Object.keys(shops).length}）`);
+// shops 数组存在 ≠ 数据可用：上游改版可能把所有物品都回成空数组。空表会让全表 sellPrice=null，
+// 扫货配置 A 整体失效，而「只查 Array.isArray」的旧校验直接放行——这里用硬下限兜住（2026-12-08 快照：758 行 / 516 件）。
+if (want('items')) {
+  if (shopRowCount < 400) fail(`官方 shops 总行数异常（${shopRowCount}），疑似接口改版`);
+  if (tornSellItemCount < 300) fail(`主城可回收物品数异常（${tornSellItemCount}），疑似接口改版`);
+}
 if (want('gyms') && Object.keys(gyms).length !== 33) fail(`健身房数量异常（${Object.keys(gyms).length}），接口可能改版`);
 for (const [id, g] of (want('gyms') ? Object.entries(gyms) : [])) {
   if (![0, 1, 2, 3, 4].includes(g.stage)) fail(`健身房 ${id} 档位非法：${g.stage}`);
@@ -195,14 +215,18 @@ if (want('education')) {
 }
 for (const [id, it] of (want('items') ? Object.entries(items) : [])) {
   if (typeof it.name !== 'string' || !it.name.trim()) fail(`物品 ${id} 名字为空`);
-  if (it.sellPrice !== null && !(it.sellPrice >= 0)) fail(`物品 ${id} 回收价非法：${it.sellPrice}`);
-  if (it.buyPrice !== null && !(it.buyPrice >= 0)) fail(`物品 ${id} 买入价非法：${it.buyPrice}`);
+  if (!Array.isArray(it.shops)) fail(`物品 ${id} shops 缺失（接口可能已改版）`);
+  for (const s of it.shops) {
+    if (s.buy !== null && !(s.buy >= 0)) fail(`物品 ${id} 商店买入价非法：${JSON.stringify(s)}`);
+    if (s.sell !== null && !(s.sell >= 0)) fail(`物品 ${id} 商店收购价非法：${JSON.stringify(s)}`);
+    if (!s.country || !s.shop) fail(`物品 ${id} 商店条目缺 country/shop：${JSON.stringify(s)}`);
+  }
 }
 
 // ---- 原子写入 ---------------------------------------------------------------
 
 const files = {
-  'items.json': { schema: 1, generatedAt: nowIso, count: Object.keys(items).length, items },
+  'items.json': { schema: 2, generatedAt: nowIso, count: Object.keys(items).length, items },
   'stocks.json': { schema: 1, generatedAt: nowIso, count: Object.keys(stocks).length, stocks },
   'cityshops.json': { schema: 1, generatedAt: nowIso, count: Object.keys(shops).length, shops },
   'gyms.json': { schema: 1, generatedAt: nowIso, count: Object.keys(gyms).length, gyms },

@@ -28,6 +28,8 @@ function hasBountyRule(r: WatchTarget['rules']): boolean {
 const EVENTS_KEEP = 500;
 const EVENTS_MAX_AGE_MS = 30 * 86_400_000;
 const QUIET = 'quiet';
+/** 本域系统通知 id 前缀：点击路由靠它认领自己的通知（notifications.onClicked 是全局事件，不按域分） */
+const NOTIFICATION_PREFIX = 'watch';
 
 /* ── 设置 ─────────────────────────────────────────────────── */
 export async function loadSettings(): Promise<WatchSettings> {
@@ -266,11 +268,11 @@ async function notifyEvents(events: Omit<WatchEvent, 'id'>[], settings: WatchSet
 
   if (events.length === 1) {
     const e = events[0] as WatchEvent;
-    api.notifications.create(`watch:${e.xid}:${e.at}`, { type: 'basic', title, message: eventText(e, nameOf(e.xid)), iconUrl, silent: false });
+    api.notifications.create(`${NOTIFICATION_PREFIX}:${e.xid}:${e.at}`, { type: 'basic', title, message: eventText(e, nameOf(e.xid)), iconUrl, silent: false });
     return;
   }
   const names = [...new Set(events.map((e) => nameOf(e.xid)))];
-  api.notifications.create(`watch:batch:${Date.now()}`, {
+  api.notifications.create(`${NOTIFICATION_PREFIX}:batch:${Date.now()}`, {
     type: 'basic', title,
     message: batchText(names, events.length),
     iconUrl, silent: false,
@@ -281,7 +283,8 @@ async function notifyEvents(events: Omit<WatchEvent, 'id'>[], settings: WatchSet
 export function bindNotificationClick(): void {
   const api = chromeApi();
   if (!api?.notifications?.onClicked) return;
-  api.notifications.onClicked.addListener(() => {
+  api.notifications.onClicked.addListener((id) => {
+    if (!id.startsWith(`${NOTIFICATION_PREFIX}:`)) return;      // 别域通知（如扫货 deals:）不归本域路由
     const url = api.runtime?.getURL?.('popup.html#/watch');
     if (url) { try { void api.tabs?.create?.({ url }); } catch { /* 打不开就算了 */ } }
   });

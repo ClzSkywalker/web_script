@@ -9,6 +9,7 @@ import { API } from '../core/api';
 import { storageGetKey } from '../core/keyStorage';
 import { storageGetFFKey, storageSetFFKey } from '../faction-war';
 import { Oracle } from '../travel';
+import { w3bKeyStore } from '../deals';
 import { getWebdavConfig, saveWebdavConfig } from '../core/backup/webdavConfig';
 import type { BackupRow } from '../core/backup/registry';
 import {
@@ -78,6 +79,7 @@ export function defaultConfigSyncPorts(): ConfigSyncPorts {
         torn: (await storageGetKey()) || '',
         ff: (await storageGetFFKey()) || '',
         oracle: (await Oracle.getToken()) || '',
+        w3b: (await w3bKeyStore.get()) || '',
       };
     },
     mirrorCredentials,
@@ -85,6 +87,7 @@ export function defaultConfigSyncPorts(): ConfigSyncPorts {
       if (writes.torn !== undefined) await API.setKey(writes.torn);
       if (writes.ff !== undefined) await storageSetFFKey(writes.ff);
       if (writes.oracle !== undefined) await Oracle.setToken(writes.oracle);
+      if (writes.w3b !== undefined) await w3bKeyStore.set(writes.w3b);
     },
     async readWebdav() {
       const cfg = await getWebdavConfig();
@@ -167,18 +170,25 @@ export function createConfigSync(ports: ConfigSyncPorts = defaultConfigSyncPorts
     const credentials = settingsFailed
       ? []
       : CONFIG_CRED_NAMES.filter((name) => plan.credentialWrites[name] !== undefined);
-    // 凭据写回失败不能抛到外面了事：各域这时已经落库，导入是「部分成功」——把失败单独列出来，界面才看得见
-    let credentialsFailed = false;
+    // 凭据写回失败不能抛到外面了事：各域这时已经落库，导入是「部分成功」——把失败单独列出来，界面才看得见。
+    // 逐凭据单独写、单独报错：w3b 写失败不该把已写入的 torn/oracle 也报成失败。
+    const credentialsApplied: ConfigCredentialName[] = [];
+    const credentialFailures: string[] = [];
     if (credentials.length) {
-      try {
-        await ports.writeCredentials(plan.credentialWrites);
-      } catch (e) {
-        credentialsFailed = true;
-        failed.push({ domain: 'credentials', error: (e as Error)?.message || String(e) });
+      for (const name of credentials) {
+        try {
+          await ports.writeCredentials({ [name]: plan.credentialWrites[name] });
+          credentialsApplied.push(name);
+        } catch (e) {
+          credentialFailures.push(`${name}: ${(e as Error)?.message || String(e)}`);
+        }
+      }
+      if (credentialFailures.length) {
+        failed.push({ domain: 'credentials', error: credentialFailures.join('；') });
       }
     }
     // 动过凭据存储就要重载（哪怕失败了）：三把凭据里可能已经写进去一部分，模块级缓存不会自己刷新
-    return { written, failed, credentials: credentialsFailed ? [] : credentials, webdav: webdavWritten, reloadNeeded: written > 0 || credentials.length > 0 };
+    return { written, failed, credentials: credentialsApplied, webdav: webdavWritten, reloadNeeded: written > 0 || credentials.length > 0 };
   }
 
   async function plan(pkg: ConfigPackage, options: ConfigImportOptions): Promise<ConfigImportPlan> {

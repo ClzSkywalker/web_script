@@ -13,6 +13,7 @@ export const router = createRouter({
     { path: '/finance', name: 'finance', component: () => import('../../views/FinanceView.vue') },
     { path: '/targets', name: 'targets', component: () => import('../../views/FactionWarView.vue') },
     { path: '/watch', name: 'watch', component: () => import('../../views/WatchView.vue') },
+    { path: '/deals', name: 'deals', component: () => import('../../views/DealsView.vue') },
     { path: '/training', name: 'training', component: () => import('../../views/TrainingView.vue') },
     { path: '/travel', name: 'travel', component: () => import('../../views/TravelView.vue') },
     { path: '/economy', name: 'economy', component: () => import('../../views/EconomyView.vue') },

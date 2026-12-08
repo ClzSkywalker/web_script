@@ -74,6 +74,9 @@ export const BACKUP_DOMAINS: BackupDomainMeta[] = [
   { id: 'economy-config', label: '经济收益配置', store: 'econ_config', keyPath: 'id', version: 2 },
   // 监视目标与规则：跨设备同步「盯谁、盯什么」——换机器不用重建；事件流水不同步（那是本机提醒，同步会重复弹窗）
   { id: 'watch-targets', label: '监视目标', store: 'watch_target', keyPath: 'xid', version: 1 },
+  // 扫货物品池（docs/weav3r/需求文档-扫货.md D14）：物品、归属配置与阈值覆盖跨设备同步；
+  // 去重记录（deals_seen）与流水（deals_events）不进备份——流水同步会重复弹旧通知，去重状态是本机轮询产物
+  { id: 'deals-items', label: '扫货物品池', store: 'deals_items', keyPath: 'itemId', version: 1 },
   { id: 'settings', label: '设置', store: 'settings', keyPath: 'key', version: 1, keepRow: filterSensitiveSetting },
 ];
 
@@ -351,7 +354,11 @@ export function planImport(existingKeys: ReadonlySet<string>, rows: BackupRow[],
 // 判定只看内容 hash 与行内时间戳（ts / updated，采集/编辑时刻），设备墙钟不参与（行业调研共识）。
 
 /** 参与行级 3-way 的用户数据域；其余域走自动策略（采集域取行内 ts 新 / logs 纯补缺），不需要行级基线 */
-export const BASELINE_DOMAINS: ReadonlySet<string> = new Set(['employee-notes', 'settings', 'economy-config', 'watch-targets']);
+// deals-items：用户逐件配置的池子（阈值/屏蔽/归属），同长度改值很常见（25→30），
+// 必须走行级 3-way + 删除传播；采集域的「同长度跳过 GET / 行内 ts 新者胜」对它不成立。
+export const BASELINE_DOMAINS: ReadonlySet<string> = new Set([
+  'employee-notes', 'settings', 'economy-config', 'watch-targets', 'deals-items',
+]);
 
 /** 行内容 hash（基线按行存，键 = 行 keyPath 的 String 形式；与水位线同用 FNV-1a，仅变化检测） */
 export function rowHash(row: BackupRow): string {

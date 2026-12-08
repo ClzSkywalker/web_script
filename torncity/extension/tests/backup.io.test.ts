@@ -183,7 +183,7 @@ describe('runManualBackup · 完整备份云端优先、本地按能力降级', 
     expect(r.cloudError).toBeUndefined();
     expect(dav.files()).toEqual([
       `${round}/company/employee-notes.json`, `${round}/company/finance-2024.json`, `${round}/company/finance-2025.json`,
-      `${round}/economy-config.json`, `${round}/settings.json`, `${round}/watch-targets.json`,
+      `${round}/deals-items.json`, `${round}/economy-config.json`, `${round}/settings.json`, `${round}/watch-targets.json`,
     ].sort());
     // 已移除备份域的 store（faction_targets / training_daily）数据再在库里也不产生备份文件
     expect(dav.files().some((f) => f.includes('faction-targets') || f.includes('training-snapshots'))).toBe(false);
@@ -206,7 +206,7 @@ describe('runManualBackup · 完整备份云端优先、本地按能力降级', 
     const ext = asExtension(); fakeDav();
     const r = await runManualBackup();
     // 云端：相对 WebDAV 根的路径；本地：云备份模式下完整备份不再写下载目录
-    expect(r).toMatchObject({ files: 0, localSkipped: true, localSkipReason: 'cloud', cloudFiles: 6 });
+    expect(r).toMatchObject({ files: 0, localSkipped: true, localSkipReason: 'cloud', cloudFiles: 7 });
     expect(ext.downloads).toEqual([]);                    // 一个下载都不该有
     expect(r.localError).toBeUndefined();
     expect(r.cloudError).toBeUndefined();
@@ -217,17 +217,17 @@ describe('runManualBackup · 完整备份云端优先、本地按能力降级', 
     const ext = asExtension(null);
     const r = await runManualBackup();
     expect(r.cloudFiles).toBeUndefined();                 // 没有云端副本
-    expect(r).toMatchObject({ files: 6 });                // 移除备份域后：公司三文件 + economy-config + settings + watch-targets
+    expect(r).toMatchObject({ files: 7 });                // 移除备份域后：公司三文件 + deals-items + economy-config + settings + watch-targets
     expect(r.localSkipped).toBeUndefined();
     expect(r.localError).toBeUndefined();
     expect(ext.downloads.map((d) => d.filename).sort()).toEqual([
       `TornWorkbench/manual/${r.stamp}/company/employee-notes.json`, `TornWorkbench/manual/${r.stamp}/company/finance-2024.json`,
-      `TornWorkbench/manual/${r.stamp}/company/finance-2025.json`, `TornWorkbench/manual/${r.stamp}/economy-config.json`,
+      `TornWorkbench/manual/${r.stamp}/company/finance-2025.json`, `TornWorkbench/manual/${r.stamp}/deals-items.json`, `TornWorkbench/manual/${r.stamp}/economy-config.json`,
       `TornWorkbench/manual/${r.stamp}/settings.json`, `TornWorkbench/manual/${r.stamp}/watch-targets.json`,
     ].sort());
     const last = (await getSetting<{ stamp: string; fileIds: number[] }[]>('backup.manualRounds'))?.at(-1);
     expect(last?.stamp).toBe(r.stamp);
-    expect(last?.fileIds).toHaveLength(6);
+    expect(last?.fileIds).toHaveLength(7);
   });
 
   it('云端认证失败：没有云端副本，错误带回来（云模式下本地段本就跳过，不算失败）', async () => {
@@ -427,6 +427,37 @@ describe('轻量同步 · auto 通道双向化（P3）', () => {
     const merged = cloudRows(dav);
     expect(merged.some((r) => r.player_id === 1)).toBe(true);
     expect(merged.some((r) => r.player_id === 2)).toBe(true);
+  });
+
+  it('deals-items 同长度改值跨设备同步（回归：非基线域时 25→30 被同长度跳过，永不落机）', async () => {
+    asPwa(); const dav = fakeDav();
+    await resetSyncState();
+    await DB.put('deals_items', {
+      itemId: 206, profileId: 'A', notify: 'inherit', ovOn: true,
+      ov: { showAmt: 500, showPct: 3, notifyAmt: 1_000, notifyPct: 8, qtyMin: 0 },
+      ignoredSellers: [], addedAt: 1,
+    });
+    const r1 = await runAutoBackup();
+    expect(r1.cloud?.error).toBeUndefined();
+
+    const dealsPath = '/TornWorkbench/auto/deals-items.json';
+    const file = JSON.parse(must(dav.content(dealsPath), '云端应有 deals-items 分片')) as {
+      format: string; containerVer: number; appVersion: string; createdAt: number;
+      domain: string; domainVer: number; shard: { type: string; count: number }; rows: Record<string, unknown>[];
+    };
+    const remoteRows = file.rows.map((r) => (r.itemId === 206
+      ? { ...r, ov: { ...(r.ov as Record<string, unknown>), notifyAmt: 2_000 } }
+      : r));
+    // 1000 → 2000 位数相同：旧逻辑靠文件大小判「没变」会跳过 GET，正是这次回归点
+    expect(JSON.stringify(remoteRows)).toHaveLength(JSON.stringify(file.rows).length);
+    const seed = new WebdavClient(WD);
+    await seed.putFile(['auto', 'deals-items.json'], JSON.stringify({ ...file, rows: remoteRows }));
+
+    const r2 = await runAutoBackup();
+    expect(r2.cloud?.error).toBeUndefined();
+    expect(r2.conflicts).toBe(0);
+    const after = await DB.get<{ ov?: { notifyAmt?: number } }>('deals_items', 206);
+    expect(after?.ov?.notifyAmt).toBe(2_000);
   });
 
   it('真冲突挂起与裁决：双边改同一行 → 不入库不上传；裁决回填 + 落选归档 + 补传', async () => {

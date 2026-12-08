@@ -18,10 +18,10 @@ const notes = must(getDomain('employee-notes'));
 const finRow = (date: string, income: number) => ({ date, ts: 0, source: 'collect', raw: { dailyIncome: income } });
 
 describe('备份域注册表', () => {
-  it('8 个域 id 与 store/keyPath 冻结映射（需求 §3；v0.6 增经济收益域（v12 起 manual 并入 config），v0.7 增行业周快照域、监视目标域；2026-12-06 移除 economy-snapshots / faction-targets / training-snapshots，economy-logs 改名 logs 按月分片）', () => {
+  it('9 个域 id 与 store/keyPath 冻结映射（需求 §3；v0.6 增经济收益域（v12 起 manual 并入 config），v0.7 增行业周快照域、监视目标域；v0.17 增扫货物品池域；2026-12-06 移除 economy-snapshots / faction-targets / training-snapshots，economy-logs 改名 logs 按月分片）', () => {
     expect(BACKUP_DOMAINS.map((d) => d.id)).toEqual([
       'company-finance', 'employee-snapshots', 'employee-notes', 'industry-weekly',
-      'logs', 'economy-config', 'watch-targets', 'settings',
+      'logs', 'economy-config', 'watch-targets', 'deals-items', 'settings',
     ]);
     expect(finance.store).toBe('finance_daily');
     expect(snapshots.store).toBe('snapshots');

@@ -1,7 +1,8 @@
 // 合规：URL 白名单扫描（移植自旧 tests/run-tests.js；扫描目标改为新架构 lib/ + entrypoints/ + views/ + components/）
 // 规则：源码中仅允许 api.torn.com（官方只读请求）、ffscouter.com（BS 估算/FF 数据源，
-//       第三方公开 API，用户明确决策采用并在 docs/帮派战目标看板/需求文档.md 记录）
-//       与 www.torn.com（profiles.php / page.php?sid=attack 展示链接，用户手点非请求）、
+//       第三方公开 API，用户明确决策采用并在 docs/帮派战目标看板/需求文档.md 记录）、
+//       weav3r.dev（扫货只读其官方公开 API，docs/weav3r/需求文档-扫货.md §0.1 红线评估已过）、
+//       www.torn.com（profiles.php / page.php?sid=attack 展示链接，用户手点非请求）、
 //       factiontags.torn.com（Torn 官方帮派徽章图片 CDN，<img> 展示资源）
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -9,10 +10,11 @@ import { join, dirname } from 'node:path';
 import { describe, it, expect } from 'vitest';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const ALLOWED_HOSTS = new Set(['api.torn.com', 'ffscouter.com', 'torn-oracle.duckdns.org']);
+const ALLOWED_HOSTS = new Set(['api.torn.com', 'ffscouter.com', 'torn-oracle.duckdns.org', 'weav3r.dev']);
 // www.torn.com 前缀整体放行：展示链接（profiles/attack，用户手点非请求）+ tabs.query 匹配模式
 // （https://www.torn.com/*，chatClient 定位 torn.com 标签页）——均为游戏站自身，非第三方
-const ALLOWED_LINKS = /^https:\/\/(www\.torn\.com\/|factiontags\.torn\.com\/)/;
+// discord.gg：weav3r 支持渠道的展示链接（设置页引导文案），非请求面——白名单精确到这一条，不放行整个域
+const ALLOWED_LINKS = /^https:\/\/(www\.torn\.com\/|factiontags\.torn\.com\/|discord\.gg\/BrXXSG4Zpe)/;
 
 function* walkFiles(dir: string, exts: string[]): Generator<string> {
   for (const name of readdirSync(dir)) {
@@ -55,6 +57,7 @@ describe('合规：请求面收口', () => {
       join(ROOT, 'lib/core/api.ts'),              // 官方 API 客户端
       join(ROOT, 'lib/faction-war/ffscouter.ts'), // 用户决策的第三方数据源
       join(ROOT, 'lib/travel/api.ts'),            // 同上：飞花（Torn Oracle 只读接口，用户提供的 token）
+      join(ROOT, 'lib/deals/client.ts'),          // 同上：weav3r 官方公开 API（扫货，docs/weav3r/技术文档-扫货.md §3）
       join(ROOT, 'lib/catalog/loader.ts'),        // 扩展包内静态 JSON（本地资源，不是网络面）
       join(ROOT, 'lib/industry/catalog.ts'),      // 同上
       join(ROOT, 'lib/economy/logCatalogLoader.ts'), // 日志索引表（扩展包内静态 JSON）
@@ -82,8 +85,10 @@ describe('合规：manifest 权限面', () => {
       if (!m) throw new Error(`wxt.config.ts 里找不到 ${key}`);
       return m[1].split(',').map((x) => x.trim().replace(/^['"]|['"]$/g, '')).filter(Boolean);
     };
-    expect(grab('permissions')).toEqual(['storage', 'alarms', 'downloads', 'notifications']);
-    expect(grab('host_permissions')).toEqual(['https://api.torn.com/*', 'https://www.torn.com/*']);
+    // clipboardWrite + offscreen（v0.17.6）：点扫货通知跳 bazaar 时把命中物品名写进本地剪贴板；
+    // SW 无 DOM，必须借 CLIPBOARD offscreen document。无网络请求、无游戏操作，只影响用户剪贴板。
+    expect(grab('permissions')).toEqual(['storage', 'alarms', 'downloads', 'notifications', 'clipboardWrite', 'offscreen']);
+    expect(grab('host_permissions')).toEqual(['https://api.torn.com/*', 'https://www.torn.com/*', 'https://weav3r.dev/*']);
     expect(grab('optional_host_permissions')).toEqual(['https://ffscouter.com/*', 'https://torn-oracle.duckdns.org/*', 'https://*/*', 'http://*/*']);
   });
 });
