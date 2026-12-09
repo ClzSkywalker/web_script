@@ -1,6 +1,6 @@
 {
   "name": "torn-workbench",
-  "version": "0.17.13",
+  "version": "0.17.14",
   "private": true,
   "type": "module",
   "description": "Torn City 工作台扩展（WXT + Vue 3 + TS）：多业务数据分析，公司经营为首个业务板块。",

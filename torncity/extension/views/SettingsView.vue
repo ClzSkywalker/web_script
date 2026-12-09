@@ -347,7 +347,7 @@
     </AppModal>
     <AppModal :open="conflictOpen" @close="conflictOpen = false" width="640px">
       <div class="panel-title">跨设备同步冲突（{{ items.length }} 行）</div>
-      <div class="dim" style="font-size:12px;margin-bottom:10px">两边在最近一次同步之后都改了这些行，请逐行裁决；落选一方的值会自动归档，选错可找回。采集数据（经营/快照/周报/日志）已按行内时间自动合并，不在此列。</div>
+      <div class="dim" style="font-size:12px;margin-bottom:10px">两边在最近一次同步之后都改了这些行，请逐行裁决；<b style="color:var(--accent,#27d2bf)">青色 = 本机</b>，<b style="color:#4da3e8">蓝色 = 云端</b>，表格只列有差异的字段；带「建议」徽章的行已按行内修改时间标出哪边较新。落选一方的值会自动归档，选错可找回。采集数据（经营/快照/周报/日志）已按行内时间自动合并，不在此列。</div>
       <div style="max-height:400px;overflow-y:auto;display:grid;gap:10px">
         <div v-for="it in items" :key="it.id" style="border:1px solid var(--border,#2e353d);border-radius:8px;padding:10px;display:grid;gap:8px">
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
@@ -355,20 +355,41 @@
             <b>{{ domainLabel(it.domainId) }} · {{ it.key }}</b>
             <span v-if="sugSide(it)" class="badge b-yellow" style="margin-left:auto">建议 · {{ sugSide(it) === 'local' ? '本机较新' : '云端较新' }}</span>
           </div>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
-            <div style="background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.1);border-radius:8px;padding:8px 10px;min-width:0" :style="pickStyle(it.id, 'local')">
-              <div class="dim" style="font-size:12px"><b style="color:inherit">本机</b> · {{ tsLabel(it.local) }}</div>
-              <div style="font-size:13px;overflow-wrap:anywhere">{{ rowDisplay(it.local, it.domainId) }}</div>
+          <!-- 2026-12-09 改版：色彩锚定（本机=品牌青 / 云端=蓝）+ 字段级 diff。
+               旧版两卡同款 + 整值截 90 字符，嵌套值（如 deals.stats）的真正差异被截断埋掉，无法判断选谁。 -->
+          <template v-if="diffOf(it).diffs.length">
+            <div style="border:1px solid var(--border,#2e353d);border-radius:8px;overflow:hidden">
+              <div style="display:grid;grid-template-columns:110px 1fr 1fr;background:rgba(255,255,255,.04)">
+                <div class="dim" style="padding:5px 10px;font-size:12px">差异字段</div>
+                <div style="padding:5px 10px;font-size:12px;color:var(--accent,#27d2bf)"><b style="color:inherit">■ 本机</b> · {{ tsLabel(it.local) }}</div>
+                <div style="padding:5px 10px;font-size:12px;color:#4da3e8"><b style="color:inherit">■ 云端</b> · {{ tsLabel(it.remote) }}</div>
+              </div>
+              <div v-for="d in diffOf(it).diffs.slice(0, 8)" :key="d.path" style="display:grid;grid-template-columns:110px 1fr 1fr;border-top:1px solid var(--border,#2e353d)">
+                <div class="dim" style="padding:5px 10px;font-size:12px;font-family:var(--font-mono,monospace);overflow-wrap:anywhere">{{ d.path }}</div>
+                <div style="padding:5px 10px;font-size:13px;background:rgba(39,210,191,.06);overflow-wrap:anywhere">{{ d.lv }}</div>
+                <div style="padding:5px 10px;font-size:13px;background:rgba(77,163,232,.06);overflow-wrap:anywhere">{{ d.rv }}</div>
+              </div>
+              <div v-if="diffOf(it).diffs.length > 8" class="dim" style="padding:5px 10px;font-size:12px;border-top:1px solid var(--border,#2e353d)">还有 {{ diffOf(it).diffs.length - 8 }} 项差异未列出</div>
             </div>
-            <div style="background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.1);border-radius:8px;padding:8px 10px;min-width:0" :style="pickStyle(it.id, 'cloud')">
-              <div class="dim" style="font-size:12px"><b style="color:inherit">云端</b> · {{ tsLabel(it.remote) }}</div>
-              <div style="font-size:13px;overflow-wrap:anywhere">{{ rowDisplay(it.remote, it.domainId) }}</div>
+            <div v-if="diffOf(it).sameCount" class="dim" style="font-size:12px">其余 {{ diffOf(it).sameCount }} 项两边相同（{{ diffOf(it).sameSample.join(' · ') }}）</div>
+          </template>
+          <template v-else>
+            <!-- 兜底：删 vs 改冲突 / 无叶子可列 → 保留旧的两卡整值展示 -->
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+              <div style="background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.1);border-radius:8px;padding:8px 10px;min-width:0" :style="pickStyle(it.id, 'local')">
+                <div class="dim" style="font-size:12px"><b style="color:var(--accent,#27d2bf)">■ 本机</b> · {{ tsLabel(it.local) }}</div>
+                <div style="font-size:13px;overflow-wrap:anywhere">{{ rowDisplay(it.local, it.domainId) }}</div>
+              </div>
+              <div style="background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.1);border-radius:8px;padding:8px 10px;min-width:0" :style="pickStyle(it.id, 'cloud')">
+                <div class="dim" style="font-size:12px"><b style="color:#4da3e8">■ 云端</b> · {{ tsLabel(it.remote) }}</div>
+                <div style="font-size:13px;overflow-wrap:anywhere">{{ rowDisplay(it.remote, it.domainId) }}</div>
+              </div>
             </div>
-          </div>
+          </template>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
             <template v-if="!picks[it.id]">
-              <button class="btn" @click="setPick(it.id, 'local')">保留本机</button>
-              <button class="btn" @click="setPick(it.id, 'cloud')">采用云端</button>
+              <button class="btn" style="color:var(--accent,#27d2bf);border-color:var(--accent,#27d2bf)" @click="setPick(it.id, 'local')">保留本机</button>
+              <button class="btn" style="color:#4da3e8;border-color:#4da3e8" @click="setPick(it.id, 'cloud')">采用云端</button>
             </template>
             <template v-else>
               <span class="badge" :class="picks[it.id] === 'local' ? 'b-green' : 'b-yellow'">✓ {{ picks[it.id] === 'local' ? '保留本机' : '采用云端' }}</span>
@@ -380,8 +401,8 @@
       </div>
       <div class="dim" style="font-size:12px;margin-top:10px">已裁决 <b style="color:inherit">{{ resolvedCount }}</b> / {{ items.length }} · 全部裁决后点「继续同步」把结果推上云端</div>
       <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;align-items:center">
-        <button class="btn" :disabled="resolvedCount === items.length" @click="pickAll('local')">全部保留本机</button>
-        <button class="btn" :disabled="resolvedCount === items.length" @click="pickAll('cloud')">全部采用云端</button>
+        <button class="btn" :disabled="resolvedCount === items.length" title="所有未裁决行以本机当前值为准，落选的云端值进归档可找回" @click="pickAll('local')">全部保留本机</button>
+        <button class="btn" :disabled="resolvedCount === items.length" title="所有未裁决行以云端值为准写入本机，落选的本机值进归档可找回" @click="pickAll('cloud')">全部采用云端</button>
         <span style="flex:1"></span>
         <button class="btn" @click="conflictOpen = false">稍后处理</button>
         <button class="btn btn-pri" :disabled="resolvedCount < items.length || applying" @click="onResolve">继续同步</button>
@@ -443,7 +464,10 @@ const report = ref<FileImportResult[] | null>(null);
 const conflictOpen = ref(false);
 const picks = ref<Record<string, 'local' | 'cloud' | undefined>>({});
 const applying = ref(false);
-const items = computed<ConflictItem[]>(() => bk.conflicts);
+const items = computed<ConflictItem[]>(() =>
+  // 有「较新」建议的行排前面（减少翻找），组内保持原顺序
+  [...bk.conflicts].sort((a, b) => Number(!!sugSide(b)) - Number(!!sugSide(a))),
+);
 const resolvedCount = computed(() => items.value.filter((it) => picks.value[it.id]).length);
 
 function openConflicts(): void { picks.value = {}; conflictOpen.value = true; }
@@ -489,7 +513,8 @@ function rowDisplay(row: Record<string, unknown> | undefined, domainId: string):
 function tsLabel(row: Record<string, unknown> | undefined): string {
   if (!row) return '该行已删除';
   const t = rowTs(row);
-  return t ? '修改于 ' + fmtDateTimeAuto(t) : '无修改时间';
+  // 「旧数据」：settings 行自 2026-12-09 起写入时才带 updated，老行没有行内时间，出不了较新建议
+  return t ? '修改于 ' + fmtDateTimeAuto(t) : '无时间记录（旧数据）';
 }
 /** 建议：两边都有行内修改时间且不同 → 较新的一方（设备墙钟不参与） */
 function sugSide(it: ConflictItem): 'local' | 'cloud' | '' {
@@ -498,12 +523,75 @@ function sugSide(it: ConflictItem): 'local' | 'cloud' | '' {
   if (lt === undefined || rt === undefined || lt === rt) return '';
   return lt > rt ? 'local' : 'cloud';
 }
-/** 选中态盒样式：胜出 = 品牌描边，落选 = 变暗 */
+/** 选中态盒样式：胜出 = 对应侧颜色描边（本机青 / 云端蓝），落选 = 变暗 */
 function pickStyle(id: string, side: 'local' | 'cloud'): Record<string, string> {
   const p = picks.value[id];
   if (!p) return {};
-  if (p === side) return { borderColor: 'var(--accent,#27d2bf)' };
+  if (p === side) return { borderColor: side === 'local' ? 'var(--accent,#27d2bf)' : '#4da3e8' };
   return { opacity: '0.42' };
+}
+
+// —— 字段级 diff（2026-12-09 改版，方案 A）：两边行剥掉 keyPath 与行内时间戳（ts/updated 由列头
+//    展示，进 diff 只是噪音）后扁平化到叶子路径，只列差异叶子；相同叶子折叠计数。
+//    settings 行的可读主体在 value 下，展示时剥掉 'value.' 前缀。 ——
+
+interface LeafDiff { path: string; lv: string; rv: string; }
+interface RowDiff { diffs: LeafDiff[]; sameCount: number; sameSample: string[]; }
+const EMPTY_DIFF: RowDiff = { diffs: [], sameCount: 0, sameSample: [] };
+const DIFF_META_KEYS = ['ts', 'updated'];
+const DIFF_MAX_LEAVES = 40;
+
+const diffMap = computed(() => {
+  const m = new Map<string, RowDiff>();
+  for (const it of items.value) m.set(it.id, computeRowDiff(it));
+  return m;
+});
+function diffOf(it: ConflictItem): RowDiff { return diffMap.value.get(it.id) ?? EMPTY_DIFF; }
+
+function flattenLeaves(v: unknown, prefix: string, out: Map<string, unknown>): void {
+  if (v !== null && typeof v === 'object' && !Array.isArray(v)) {
+    for (const [k, val] of Object.entries(v as Record<string, unknown>)) flattenLeaves(val, prefix ? `${prefix}.${k}` : k, out);
+  } else {
+    out.set(prefix, v);
+  }
+}
+
+function fmtLeaf(v: unknown): string {
+  if (v === undefined) return '（无）';
+  if (typeof v === 'string') return v.length > 60 ? v.slice(0, 60) + '…' : v;
+  const s = JSON.stringify(v) ?? String(v);
+  return s.length > 60 ? s.slice(0, 60) + '…' : s;
+}
+
+function leafPath(p: string): string { return p === 'value' ? '值' : p.replace(/^value\./, ''); }
+
+function computeRowDiff(it: ConflictItem): RowDiff {
+  if (!it.local || !it.remote) return EMPTY_DIFF;
+  const strip = (row: Record<string, unknown>): Record<string, unknown> => {
+    const rest = { ...row };
+    const d = getDomain(it.domainId);
+    if (d) delete rest[d.keyPath];
+    for (const k of DIFF_META_KEYS) delete rest[k];
+    return rest;
+  };
+  const lm = new Map<string, unknown>();
+  const rm = new Map<string, unknown>();
+  flattenLeaves(strip(it.local), '', lm);
+  flattenLeaves(strip(it.remote), '', rm);
+  const diffs: LeafDiff[] = [];
+  let sameCount = 0;
+  const sameSample: string[] = [];
+  for (const [p, lv] of lm) {
+    if (!rm.has(p)) { diffs.push({ path: leafPath(p), lv: fmtLeaf(lv), rv: '（云端无此字段）' }); continue; }
+    const rv = rm.get(p);
+    if (JSON.stringify(lv) !== JSON.stringify(rv)) diffs.push({ path: leafPath(p), lv: fmtLeaf(lv), rv: fmtLeaf(rv) });
+    else { sameCount++; if (sameSample.length < 3) sameSample.push(leafPath(p)); }
+  }
+  for (const [p, rv] of rm) {
+    if (!lm.has(p)) diffs.push({ path: leafPath(p), lv: '（本机无此字段）', rv: fmtLeaf(rv) });
+  }
+  diffs.sort((a, b) => a.path.localeCompare(b.path));
+  return { diffs: diffs.slice(0, DIFF_MAX_LEAVES), sameCount, sameSample };
 }
 
 const LEVELS: Record<number, string> = { 1: 'Public Only', 2: 'Minimal Access', 3: 'Limited Access', 4: 'Full Access' };

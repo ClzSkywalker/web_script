@@ -3,7 +3,7 @@
 import { computed, reactive, ref, watch } from 'vue';
 import { defineStore } from 'pinia';
 import { API } from '../core/api';
-import { DB } from '../core/db';
+import { DB, setSetting } from '../core/db';
 import { apiErrorText } from '../core/errors';
 import { logger } from '../core/log';
 import {
@@ -196,7 +196,7 @@ export const useHeadhuntStore = defineStore('headhunt', () => {
     const at = Date.now();
     const value: CondSnapshot = { ...conditionsSnapshot(src), at };
     mirrorSet(K_COND(src), value);
-    void DB.put('settings', { key: K_COND(src), value })
+    void setSetting(K_COND(src), value)
       .then(() => { savedAt.value = at; saveError.value = ''; })
       .catch((e: unknown) => { saveError.value = `条件没存进 IndexedDB（${(e as Error)?.name ?? e}），已用本地镜像兜底`; });
   }
@@ -205,7 +205,7 @@ export const useHeadhuntStore = defineStore('headhunt', () => {
     const at = Date.now();
     const value: ModeSnapshot = { source: source.value, limits: { ...limits }, at };
     mirrorSet(K_MODE, value);
-    void DB.put('settings', { key: K_MODE, value })
+    void setSetting(K_MODE, value)
       .then(() => { savedAt.value = at; saveError.value = ''; })
       .catch(() => { /* 上面 saveConditions 会报错，这里不重复喊 */ });
   }
@@ -218,7 +218,7 @@ export const useHeadhuntStore = defineStore('headhunt', () => {
     if (!fromMirror) return fromDb;
     if (at(fromMirror) <= at(fromDb)) return fromDb;
     // 镜像是更新的那份：顺手补回 IndexedDB，两边收敛
-    void DB.put('settings', { key, value: fromMirror }).catch(() => {});
+    void setSetting(key, fromMirror).catch(() => {});
     return fromMirror;
   }
 
@@ -248,7 +248,7 @@ export const useHeadhuntStore = defineStore('headhunt', () => {
       if (!co) seeds.push({ key: K_COND('company'), value: { company: v.company, custom: v.custom } });
       if (!se) seeds.push({ key: K_COND('search'), value: { sys: v.sys, custom: v.custom } });
       if (!mode) seeds.push({ key: K_MODE, value: { source: v.source ?? 'company', limits: v.limits ?? { ...limits } } });
-      for (const s of seeds) await DB.put('settings', s);
+      for (const s of seeds) await setSetting(s.key, s.value);
       await DB.remove('settings', K_COND_LEGACY);
     } catch { /* 迁移失败就按默认条件走，旧数据留在库里 */ }
   }
@@ -314,8 +314,8 @@ export const useHeadhuntStore = defineStore('headhunt', () => {
   function setHitsCap(n: number): void {
     hitIdsCap.value = Math.max(1, Math.floor(Number(n)) || HITS_CAP_DEFAULT);
     hitIds.value = hitIds.value.slice(0, hitIdsCap.value);
-    void DB.put('settings', { key: K_HITS, value: hitIds.value }).catch(() => {});
-    void DB.put('settings', { key: K_HITS_CAP, value: hitIdsCap.value }).catch(() => {});
+    void setSetting(K_HITS, hitIds.value).catch(() => {});
+    void setSetting(K_HITS_CAP, hitIdsCap.value).catch(() => {});
   }
 
   /** 记一次命中：并入清单头，按上限裁掉最老的（D20） */
@@ -323,7 +323,7 @@ export const useHeadhuntStore = defineStore('headhunt', () => {
     if (!ids.length) return;
     const merged = [...new Set([...ids, ...hitIds.value])].slice(0, hitIdsCap.value);
     hitIds.value = merged;
-    void DB.put('settings', { key: K_HITS, value: merged }).catch(() => {});
+    void setSetting(K_HITS, merged).catch(() => {});
   }
 
   /**
@@ -474,7 +474,7 @@ export const useHeadhuntStore = defineStore('headhunt', () => {
   /** 折叠开关（持久化：重开页面保持上次的展开/收起选择） */
   async function setFiltersFolded(on: boolean): Promise<void> {
     filtersFolded.value = on;
-    try { await DB.put('settings', { key: K_FOLDED, value: on }); } catch { /* 存不上仅影响下次的默认态 */ }
+    try { await setSetting(K_FOLDED, on); } catch { /* 存不上仅影响下次的默认态 */ }
   }
 
   async function start(): Promise<void> {
@@ -537,11 +537,11 @@ export const useHeadhuntStore = defineStore('headhunt', () => {
       // 用本轮观测校准下一次的预估：通过率 + 单公司产出
       if (stats.verifiedPlayers >= 5) {
         observed.passRate = Math.min(1, Math.max(0.02, outcome.results.length / stats.verifiedPlayers));
-        void DB.put('settings', { key: K_PASS, value: observed.passRate });
+        void setSetting(K_PASS, observed.passRate);
       }
       if (input.source === 'company' && stats.scannedCompanies > 0) {
         observed.perCompany = Math.max(1, Math.round(stats.verifiedPlayers / stats.scannedCompanies));
-        void DB.put('settings', { key: K_PER_CO, value: observed.perCompany });
+        void setSetting(K_PER_CO, observed.perCompany);
       }
       if (source.value === 'search' && stats.totalPlayers) searchTotal.value = stats.totalPlayers;
 

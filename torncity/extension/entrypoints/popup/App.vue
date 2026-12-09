@@ -21,7 +21,9 @@
       <span v-else class="dim">{{ app.updatedAt }}</span>
     </div>
     <div class="top-right">
-      <button class="btn" title="强制刷新数据" :disabled="refreshing" @click="onRefresh">{{ refreshing ? '⟳ 同步中…' : '⟳ 刷新' }}</button>
+      <button class="btn" title="拉取当日官方日志（经济流水等）：按覆盖表只补缺口，无缺口不发请求" :disabled="logBusy" @click="onPullLogs">{{ logBusy ? '⇣ 拉取中…' : '⇣ 拉日志' }}</button>
+      <button class="btn" title="立即执行一次云备份（WebDAV；未配置会提示）" :disabled="backup.running" @click="onCloudSync">{{ backup.running ? '☁ 同步中…' : '☁ 云同步' }}</button>
+      <button class="btn" title="刷新当前页面的数据（向官方接口重新拉取本页数据）" :disabled="refreshing" @click="onRefresh">{{ refreshing ? '⟳ 同步中…' : '⟳ 更新数据' }}</button>
       <button v-if="!IS_PWA" class="btn tb-full" title="在新标签页打开" @click="openFull">⛶ 全屏</button>
       <button class="btn" title="设置" @click="router.push('/settings')">⚙</button>
     </div>
@@ -75,7 +77,8 @@ import { useIndustryStore } from '../../lib/stores/industry';
 import { useBackupStore } from '../../lib/stores/backup';
 import { API } from '../../lib/core/api';
 import { adoptCredentials, mirrorCredentials } from '../../lib/app/credentialsBackup';
-import { poke as logHubPoke, refresh as logHubRefresh } from '../../lib/loghub';
+import { poke as logHubPoke, refresh as logHubRefresh, getLogHubStatus } from '../../lib/loghub';
+import { toast } from '../../components/toast';
 import { NAV_GROUPS, NAV_SETTINGS } from '../../lib/ui/nav';
 import { getSetting } from '../../lib/core/db';
 import { useWatchStore } from '../../lib/stores/watch';
@@ -181,6 +184,29 @@ function onRefresh() {
   else if (route.name === 'finance') void finance.refresh();
   else if (route.name === 'targets') void factionWar.refresh();
   else if (route.name === 'training') void training.refresh();
+}
+
+/** 顶栏「拉日志」：只补当日日志缺口，与「更新数据」（页面数据）分开，语义单一。
+ *  忙碌态本地 ref：loghub 的 syncing 是模块级非响应式字段，页面需要时自行接进来。 */
+const logBusy = ref(false);
+async function onPullLogs() {
+  if (logBusy.value || getLogHubStatus().syncing) return;   // 单飞已在跑，按钮直接短路
+  logBusy.value = true;
+  try {
+    const r = await logHubRefresh('manual');
+    if (r.stopped) toast(`日志拉取：本轮新增 ${r.saved} 条，但未拉完（撞页数上限），可稍后再点一次`, 'warning', 6000);
+    else if (r.saved > 0) toast(`日志拉取完成：新增 ${r.saved} 条（${r.pages} 页）`, 'success');
+    else toast('日志已是最新，无缺口，未发请求', 'info');
+  } catch (e) {
+    toast('日志拉取失败：' + (e as Error).message, 'error', 5000);
+  } finally {
+    logBusy.value = false;
+  }
+}
+
+/** 顶栏「云同步」：即 backup.autoNow（WebDAV 启用 = 云备份；未配置如实提示去设置页） */
+function onCloudSync() {
+  void backup.autoNow();
 }
 
 function openFull() {

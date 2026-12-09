@@ -34,4 +34,17 @@ describe('IndexedDB 落库口径', () => {
     expect(back?.value.capacity).toBe(28);
     await DB.remove('settings', 'travel.probe');
   });
+
+  // 2026-12-09：settings 行没有天然修改时间，跨设备冲突裁决出不了「哪边较新」建议（只能显示「无修改时间」）。
+  // setSetting 是 settings store 的统一业务写入口，顺手打 updated（rowTs 可读）；恢复/导入/裁决采用云端
+  // 走 importDomainRows / DB.put 原样落库，不重打——时间戳保真由这一条测试与 backup.io 的裁决流共同守住。
+  it('setSetting 落库带 updated 行内时间戳（冲突裁决「较新建议」的数据源）', async () => {
+    const before = Date.now();
+    await setSetting('travel.tsProbe', { capacity: 30 });
+    const row = await DB.get<{ key: string; value: { capacity: number }; updated?: number }>('settings', 'travel.tsProbe');
+    expect(row?.updated).toBeGreaterThanOrEqual(before);
+    expect(row?.updated).toBeLessThanOrEqual(Date.now());
+    expect(await getSetting('travel.tsProbe', null)).toEqual({ capacity: 30 });
+    await DB.remove('settings', 'travel.tsProbe');
+  });
 });

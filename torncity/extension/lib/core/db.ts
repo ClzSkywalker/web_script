@@ -297,7 +297,10 @@ export async function getSetting<T = unknown>(key: string, dflt: T | null = null
 export async function setSetting(key: string, value: unknown): Promise<IDBValidKey> {
   // 统一净化：Vue 的 reactive 代理 / 函数 / undefined 都不是 structured-clone 能吃的值，
   // 直接在写库前 JSON 往返一次（DataCloneError 的根因就是代理，且调用方很难都记得先转普通对象）
-  return DB.put('settings', { key, value: cloneable(value) });
+  // 行内 updated（2026-12-09）：settings 行没有天然修改时间，跨设备冲突裁决只能显示「无修改时间」、
+  // 出不了「哪边较新」建议。本函数是 settings store 的统一业务写入口，顺手打 updated（rowTs 可读）。
+  // 恢复 / 导入 / 裁决「采用云端」走 importDomainRows / DB.put 原样落库，不经这里——时间戳保真不重打。
+  return DB.put('settings', { key, value: cloneable(value), updated: Date.now() });
 }
 
 /** 转成 structured-clone 安全的值；JSON 往返失败时退回 null（宁可丢一次值，也不要整次保存炸掉） */
