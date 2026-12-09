@@ -92,7 +92,7 @@
               <span class="qty" :title="`全买合计 ${r.qty} 件 / ${r.rowCount} 条挂单 · 合计成本 ${money(r.cost)}`">×{{ r.qty }}<span v-if="r.rowCount > 1" class="mini"> · {{ r.rowCount }}条</span></span>
               <span class="prc" :title="`该卖家 ${r.rowCount} 条挂单里的最低单价`">{{ money(r.price) }}</span>
               <span class="pft up" title="全买该卖家该物品的总利润"><span>+{{ r.pct.toFixed(1) }}%</span><span class="pv">+{{ money(r.profit) }}</span></span>
-              <span class="ago" :title="`核实于 ${hhmm(r.checkedAt)}`">{{ agoText(r.checkedAt) }}</span>
+              <span class="ago" :title="`首次扫到 ${hhmm(r.firstSeenAt)} · 本轮核实于 ${hhmm(r.checkedAt)}（重复扫描不刷新时点）`">{{ agoText(r.firstSeenAt) }}</span>
               <span v-if="r.sold" class="badge b-gray">已售</span>
               <span v-else-if="r.stale" class="badge b-yellow">过期</span>
               <span v-else-if="r.notifyLevel" class="badge b-green" title="达到通知门槛">通知级</span>
@@ -133,7 +133,8 @@
               :class="{ 'd-li-stale': r.stale, 'd-li-sold': r.sold }">
               <td><b>{{ r.card.itemName }}</b> <span class="mini">[{{ r.card.itemId }}]</span></td>
               <td><span class="badge" :class="r.card.profileId === 'A' ? 'cfgA' : 'cfgB'">配置 {{ r.card.profileId }}</span></td>
-              <td class="num" :title="`该卖家 ${r.rowCount} 条挂单里的最低单价 · 合计成本 ${money(r.cost)}`">{{ money(r.price) }}</td>
+              <td class="num" :title="`该卖家 ${r.rowCount} 条挂单里的最低单价`">{{ money(r.price) }}</td>
+              <td class="num" :title="`买下该卖家全部 ${r.qty} 件 / ${r.rowCount} 条挂单的总成本 Σ(挂单价 × 数量)`">{{ money(r.cost) }}</td>
               <td>{{ r.card.base != null ? money(r.card.base) : '待补' }} <span class="mini">{{ r.card.baseLabel }}</span></td>
               <td class="num c-green" title="全买该卖家该物品的总利润">+{{ r.pct.toFixed(1) }}% / +{{ money(r.profit) }}</td>
               <td><a class="seller-link" :href="bazaarUrl(r)" target="_blank" rel="noopener"
@@ -146,7 +147,7 @@
                 <span v-else-if="r.notifyLevel" class="badge b-green">通知级</span>
                 <span v-else class="badge b-gray">仅列表</span>
               </td>
-              <td class="mini">{{ agoText(r.checkedAt) }} · {{ hhmm(r.checkedAt) }}</td>
+              <td class="mini" :title="`首次扫到 ${hhmm(r.firstSeenAt)} · 本轮核实于 ${hhmm(r.checkedAt)}（重复扫描不刷新时点）`">{{ agoText(r.firstSeenAt) }} · {{ hhmm(r.firstSeenAt) }}</td>
               <td><button class="btn btn-danger" @click="blockSeller(r)">屏蔽</button></td>
             </tr>
             <tr v-if="!store.listRows.length">
@@ -332,7 +333,7 @@
                 <td>{{ money(r.price) }}</td>
                 <td>{{ money(r.cost) }}</td>
                 <td class="c-green">+{{ r.pct.toFixed(1) }}% / +{{ money(r.profit) }}</td>
-                <td class="mini">{{ agoText(r.checkedAt) }} · {{ hhmm(r.checkedAt) }}<span v-if="r.stale" class="badge b-yellow" style="margin-left:4px">过期</span></td>
+                <td class="mini" :title="`首次扫到 ${hhmm(r.firstSeenAt)} · 本轮核实于 ${hhmm(r.checkedAt)}（重复扫描不刷新时点）`">{{ agoText(r.firstSeenAt) }} · {{ hhmm(r.firstSeenAt) }}<span v-if="r.stale" class="badge b-yellow" style="margin-left:4px">过期</span></td>
                 <td><button class="btn btn-danger" @click="blockSeller(r)">屏蔽此卖家</button></td>
               </tr>
               <tr v-if="!drawerCard.rows.length"><td colspan="8" style="padding:20px;text-align:center;color:var(--c-dim)">暂无符合展示门槛的卖家</td></tr>
@@ -386,6 +387,7 @@ const cols: TableCol[] = [
   { key: 'item', label: '物品', w: 150, group: 'basic', sticky: true },
   { key: 'profile', label: '配置', w: 84, group: 'basic' },
   { key: 'price', label: '最低单价', w: 110, group: 'basic', cls: 'num' },
+  { key: 'cost', label: '成本', w: 120, group: 'basic', cls: 'num' },
   { key: 'base', label: '基准', w: 130, group: 'basic' },
   { key: 'profit', label: '总利润 $/%', w: 180, group: 'eff', cls: 'num' },
   { key: 'seller', label: '卖家（跳 bazaar · 复制物品名）', w: 150, group: 'act' },

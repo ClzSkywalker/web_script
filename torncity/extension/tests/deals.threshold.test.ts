@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_SETTINGS, PROFILE_DEFAULTS,
   aggregateRows, effectiveThresholds, estimateBase, evaluate, evaluateGroup, groupBySeller, pickBase,
+  marketQuote, recycleQuote,
   type DealsItem, type DealsSettings,
 } from '../lib/deals';
 
@@ -152,30 +153,43 @@ describe('effectiveThresholds（A7 覆盖合并）', () => {
   });
 });
 
-describe('pickBase / estimateBase（O1 + A8）', () => {
-  it('A 配置基准 = 内置物品表 sellPrice（官方回收价）', () => {
-    expect(pickBase('sellPrice', { sellPrice: 4200, marketPrice: 5200, bazaarAverage: 5100 }))
-      .toEqual({ value: 4200, source: 'sellPrice' });
-    // 不可回收物品 → null（基准待补，不参与触发）
-    expect(pickBase('sellPrice', { sellPrice: null, marketPrice: 5200, bazaarAverage: 5100 })).toBeNull();
+describe('pickBase / estimateBase（价格体系分层：显式选体系、零跨体系兜底）', () => {
+  const book = (recycle: number | null, marketPrice: number | null, bazaarAverage: number | null) => ({
+    recycle: recycleQuote(recycle, 'catalog', 0),
+    market: marketQuote(marketPrice ?? bazaarAverage, marketPrice != null ? 'market_price' : 'bazaar_average', 0),
   });
 
-  it('B 配置按细分基准取 weav3r 实时字段', () => {
-    expect(pickBase('market_price', { sellPrice: 4200, marketPrice: 5200, bazaarAverage: 5100 })).toEqual({ value: 5200, source: 'market_price' });
-    expect(pickBase('bazaar_average', { sellPrice: 4200, marketPrice: 5200, bazaarAverage: 5100 })).toEqual({ value: 5100, source: 'bazaar_average' });
+  it('A 配置基准 = 回收价体系', () => {
+    expect(pickBase('sellPrice', book(4200, 5200, 5100))).toEqual({ value: 4200, source: 'sellPrice' });
+    // Sell:N/A → value:null，即使市场价有值也绝不补位（架构铁律）
+    expect(pickBase('sellPrice', book(null, 5200, 5100))).toBeNull();
   });
 
-  it('estimateBase：A 恒可用；B 用 lastKnownBase 缓存，缺失 → null（首轮必发完整查询建基线）', () => {
+  it('B 配置按细分基准取市场价体系，口径不匹配不换用另一口径', () => {
+    expect(pickBase('market_price', book(4200, 5200, null))).toEqual({ value: 5200, source: 'market_price' });
+    expect(pickBase('bazaar_average', book(4200, null, 5100))).toEqual({ value: 5100, source: 'bazaar_average' });
+    // 缓存只有 market_price，配置要 bazaar_average → null（不退回 market_price，更不拿回收价补）
+    expect(pickBase('bazaar_average', book(4200, 5200, null))).toBeNull();
+    // 市场价无数据，回收价有值 → 仍为 null
+    expect(pickBase('market_price', book(4200, null, null))).toBeNull();
+  });
+
+  it('estimateBase：从 priceBook 选体系；旧 lastKnownBase 按 source 迁移到对应体系', () => {
     const s = S();
-    const a = item({ profileId: 'A' });
-    expect(estimateBase(a, s, 4200)).toEqual({ value: 4200, source: 'sellPrice' });
+    const a = item({ profileId: 'A', priceBook: book(4200, null, null) });
+    expect(estimateBase(a, s)).toEqual({ value: 4200, source: 'sellPrice' });
     const b = item({ profileId: 'B' });
-    expect(estimateBase(b, s, 4200)).toBeNull();
-    const bCached = item({ profileId: 'B', lastKnownBase: { value: 828_875, source: 'market_price', at: 0 } });
-    expect(estimateBase(bCached, s, null)).toEqual({ value: 828_875, source: 'market_price' });
-    // 缓存来源与当前细分基准不一致时不采用（切换细分基准后旧缓存失效）
-    const bWrong = item({ profileId: 'B', lastKnownBase: { value: 828_875, source: 'market_price', at: 0 } });
+    expect(estimateBase(b, s)).toBeNull();
+    const bCached = item({ profileId: 'B', priceBook: book(4200, 828_875, null) });
+    expect(estimateBase(bCached, s)).toEqual({ value: 828_875, source: 'market_price' });
+    // 旧格式迁移：source 决定归位到哪套体系，不混用
+    const legacy = item({ profileId: 'B', lastKnownBase: { value: 828_875, source: 'market_price', at: 0 } });
+    expect(estimateBase(legacy, s)).toEqual({ value: 828_875, source: 'market_price' });
+    const legacyA = item({ profileId: 'A', lastKnownBase: { value: 4200, source: 'sellPrice', at: 0 } });
+    expect(estimateBase(legacyA, s)).toEqual({ value: 4200, source: 'sellPrice' });
+    // 配置口径变了：缓存是 market_price，要 bazaar_average → null
+    const bWrong = item({ profileId: 'B', priceBook: book(4200, 828_875, null) });
     s.profiles.B.subBase = 'bazaar_average';
-    expect(estimateBase(bWrong, s, null)).toBeNull();
+    expect(estimateBase(bWrong, s)).toBeNull();
   });
 });

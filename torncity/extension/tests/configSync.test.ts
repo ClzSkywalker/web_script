@@ -37,6 +37,8 @@ const pcRows = {
     snapshot: { online: true }, lastPollAt: 5, lastSlowAt: 6, failCount: 2, lastError: 'x',
   }],
   webdav: [webdavRow],
+  // 锁定物品域：格式测试只验「域在包里、顺序对」，行内容由 locked.model / locked.store 的用例覆盖
+  'locked-items': [],
 };
 const pcPackage = buildConfigPackage({ appVersion: '0.16.1', exportedBy: 'extension', rows: pcRows, now: NOW });
 const NO_CREDS = { torn: '', ff: '', oracle: '', w3b: '' };
@@ -57,7 +59,7 @@ function expectConfigError(fn: () => unknown, code: string, partOfMessage: strin
 }
 
 describe('配置包格式（需求 §4.1）', () => {
-  it('自描述文件头 + 一包多域；域顺序固定为 4 个配置域（economy-manual 已并入 economy-config），registry 域 domainVer 取自备份注册表、webdav 独立记版', () => {
+  it('自描述文件头 + 一包多域；域顺序固定为 5 个配置域（economy-manual 已并入 economy-config，2026-12-09 增锁定物品），registry 域 domainVer 取自备份注册表、webdav 独立记版', () => {
     expect(pcPackage.format).toBe('torn-workbench-config');
     expect(pcPackage.containerVer).toBe(CONFIG_CONTAINER_VER);
     expect(CONFIG_SUPPORTED_VERS).toEqual([CONFIG_CONTAINER_VER]);

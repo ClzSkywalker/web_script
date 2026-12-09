@@ -37,7 +37,9 @@ export const useBackupStore = defineStore('backup', () => {
   const lastError = ref<string | null>(null);
   const running = ref(false);
   const importing = ref(false);
-  const overdue = computed(() => isOverdue(lastAutoAt.value, remindDays.value));
+  /** WebDAV 配置且启用：自动备份唯一运行条件；提醒横幅只在配置后按 lastAutoAt 判逾期 */
+  const cloudOn = ref(false);
+  const overdue = computed(() => cloudOn.value && isOverdue(lastAutoAt.value, remindDays.value));
 
   // WebDAV（P2）：表单独立于 refresh（避免同步后回填打断编辑）；凭据不入 Pinia 持久化
   const wdUrl = ref('');
@@ -65,6 +67,7 @@ export const useBackupStore = defineStore('backup', () => {
     remindDays.value = s.remindDays;
     rounds.value = s.rounds;
     lastError.value = s.lastError;
+    cloudOn.value = !!(await getWebdavConfig())?.enabled;
     const st = await getWebdavState();
     wdLastSyncAt.value = st.lastSyncAt;
     wdLastError.value = st.lastError;
@@ -115,19 +118,14 @@ export const useBackupStore = defineStore('backup', () => {
   }
 
   /** 手动「立即自动备份」（不受节流限制；SW 执行）。
-   *  WebDAV 启用 → 仅云同步（无下载 UI，弹窗开启时也立即执行）；未启用 → 本地下载目录落盘。
-   *  本地落盘路径在弹窗开启时 SW 返回 {deferred:true}（下载 UI 会顶掉弹窗）→ 排到弹窗关闭后执行。
-   *  网页形态（PWA / 预览）未启用 WebDAV 时没有可写的地方：如实报错，不提示「已是最新」。 */
+   *  自动备份 = 云端备份（2026-12-09）：WebDAV 启用 → 云同步（无下载 UI，弹窗开启时也立即执行）；
+   *  未配置 → 不运行也不落任何本地文件，如实提示（数据保留在扩展 IndexedDB）。 */
   async function autoNow() {
     running.value = true;
     try {
-      const r = await runBackupInSW<BackupRunResult & { deferred?: boolean }>({ type: 'backup:run', kind: 'auto' }, () => runAutoBackup());
-      if (r?.deferred) {
-        toast('本地备份已排队：关闭本窗口后自动执行', 'info');
-        return;
-      }
+      const r = await runBackupInSW<BackupRunResult>({ type: 'backup:run', kind: 'auto' }, () => runAutoBackup());
       if (r.localSkipped) {
-        toast('备份未执行：当前环境不支持写入下载目录，请先启用云同步（WebDAV）', 'error', 6000);
+        toast('自动备份只在配置 WebDAV 后运行；当前未配置，数据保留在本机扩展存储', 'info', 6000);
         return;
       }
       let msg: string;
@@ -225,7 +223,7 @@ export const useBackupStore = defineStore('backup', () => {
   }
 
   return {
-    lastAutoAt, lastManualAt, autoEnabled, remindDays, rounds, lastError, running, importing, overdue,
+    lastAutoAt, lastManualAt, autoEnabled, remindDays, rounds, lastError, running, importing, overdue, cloudOn,
     wdUrl, wdUser, wdPass, wdDir, wdEnabled, wdBusy, wdLastSyncAt, wdLastError, wdRemoteMeta,
     conflicts, conflictCount, conflictPromptId,
     refresh, loadWebdavForm, saveWebdav, autoNow, manualNow, pageCatchup, resolveAll,

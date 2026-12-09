@@ -40,6 +40,32 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe('API · 跨上下文 key 同步（检视 H-002）', () => {
+  it('storage.onChanged 广播 apiKey 变更 → 本上下文 _key 同步；键被移除 → null', async () => {
+    // installKeySync 在模块加载时注册：resetModules + 先 stub chrome 再动态 import，拿到带监听的实例
+    const listeners: Array<(c: Record<string, { newValue?: unknown }>, area: string) => void> = [];
+    vi.resetModules();
+    vi.stubGlobal('chrome', {
+      storage: { onChanged: { addListener: (cb: (c: Record<string, { newValue?: unknown }>, area: string) => void) => { listeners.push(cb); } } },
+    });
+    try {
+      const mod = await import('../lib/core/api');
+      expect(listeners.length).toBe(1);
+      void mod.API.setKey('old');                // 预置对照值（Node 环境无 storage，仅为语义完整）；被测行为是监听器同步赋值
+      listeners[0]({ apiKey: { newValue: 'new' } }, 'local');
+      expect(mod.API._key).toBe('new');          // 其它上下文改 key，本上下文立即跟随（旧实现会一直拿 'old'）
+      listeners[0]({ apiKey: { newValue: undefined } }, 'local');
+      expect(mod.API._key).toBeNull();           // storage.remove('apiKey') → newValue undefined → 清空
+      listeners[0]({ unrelated: { newValue: 1 } }, 'local');
+      expect(mod.API._key).toBeNull();           // 其它键变更不触碰 key
+      listeners[0]({ apiKey: { newValue: 'x' } }, 'session');
+      expect(mod.API._key).toBeNull();           // 非 local 区域不触碰
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 describe('API · 串行时隙', () => {
   it('两次请求之间至少间隔 MIN_REQUEST_INTERVAL_MS（并发调用也不穿透）', async () => {
     const { sleeps } = clock();

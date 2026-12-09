@@ -16,10 +16,15 @@ export const CACHE_POLICIES = {
 
   /** 经济收益 · 点数单价（数量 ≥10 挂单的中位数；1h） */
   'econ:pointsPrice': { ttl: HOUR, persist: true, maxStale: 7 * DAY } satisfies CachePolicy<number>,
-  /** 经济收益 · 物品官方估值 Value（会天天变；6h；取不到价不落盘） */
-  'econ:itemValue': { ttl: 6 * HOUR, persist: true, maxStale: 7 * DAY, storeIf: (v: number) => Number.isFinite(v) && v > 0 } satisfies CachePolicy<number>,
   /** 经济收益 · 逐物品估值（单价 = max(官方回收价, Value)；6h；无价不落盘） */
   'econ:quote': { ttl: 6 * HOUR, persist: true, maxStale: 7 * DAY, storeIf: (v: { unitPrice: number | null }) => v.unitPrice != null } satisfies CachePolicy<{ unitPrice: number | null }>,
+
+  /** 物品价格池 · 全站回收价 + 官方估值（一次全量 /torn/items；6h；空池不落盘。
+   *  逐物品的 econ:itemValue 已被本池子取代退役：全站 1 行缓存 + 1 次请求刷新，失效原子 */
+  'items:pricePool': {
+    ttl: 6 * HOUR, persist: true, maxStale: 7 * DAY,
+    storeIf: (v: { rows?: Record<string, unknown> }) => !!v?.rows && Object.keys(v.rows).length > 0,
+  } satisfies CachePolicy<{ rows?: Record<string, unknown> }>,
 
   /** 员工 / 公司数据（页面内 24h；保持既有行为：不跨会话持久化） */
   'employees:companyData': { ttl: CONFIG.TTL_COMPANY_MS } satisfies CachePolicy<unknown>,

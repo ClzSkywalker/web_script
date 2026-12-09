@@ -23,13 +23,15 @@ const PURE_LAYER_FILES = [
   'lib/economy/{parse,aggregate,coverage,manual,flows,logText,amount,classify,recurring,accounts}.ts',
   'lib/headhunt/filters.ts',               // 挖人域 · 条件层（纯函数，零 I/O）
   'lib/watch/{parse,diff,budget,format}.ts',
-  'lib/deals/{threshold,dedup,budget}.ts',  // 扫货域 · 阈值判定 / 去重状态机 / 额度与周期（纯函数，docs/weav3r/技术文档-扫货.md §2/§5/§7）
+  'lib/deals/{threshold,dedup,budget,bazaarAssist,firstSeen,prices}.ts',  // 扫货域 · 阈值判定 / 去重状态机 / 额度与周期 / bazaar 侧栏判定 / 首次命中时点 / 价格体系内核（纯函数，docs/weav3r/技术文档-*.md）
   'lib/awards/{types,model,translate,parse}.ts', // 荣誉奖项域：类型/视图模型/翻译查询/响应解析（docs/荣誉奖项/技术文档.md §4；v0.16.17 起无图标层）
   'lib/core/backup/{registry,davError}.ts', // 备份域注册表（纯函数）与 WebDAV 错误分类
   'lib/ui/tableShell.ts',
   'lib/ui/pwaInstall.ts',                 // PWA 安装提示的状态判定与文案（docs/common/PWA-技术文档.md §4.6）
   'lib/core/configSync/model.ts',         // 配置同步内核：包格式 / 编解码 / 导入计划（docs/common/配置同步-需求文档.md）
   'lib/catalog/{types,build,store}.ts',
+  'lib/itemprices/model.ts',               // 物品价格池 · 官方响应解析与三级回收价派生（纯函数，Node 可测；docs/物品价格/需求文档.md §4）
+  'lib/locked/{protocol,parse,detailCache,render}.ts', // 锁定物品域 · 消息守卫 / HTML 载荷解析 / 详情 LRU / 详情卡视图模型（纯函数，Node 可测）
   'lib/utils/date.ts',
   'lib/utils/timezone.ts',          // 展示时区内核：IANA 名 + 逐时刻偏移（Node 可测，零 IO）
   'lib/utils/format.ts',

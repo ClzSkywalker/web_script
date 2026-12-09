@@ -1,14 +1,16 @@
 // 经济收益模块 · 物品元数据与估值（需求 §4：单价 = max(官方回收价, 官方估值 Value)）
-// 官方回收价与名字：共享固定信息模块 lib/catalog（public/data/catalog/items.json，离线查，零请求零失败）。
-// Value（游戏物品弹窗里那个 Value，官方算的市值）：/v2/torn/{ids}/items 的 value.market_price，
-// 每批 50 个 id、6h 缓存——它会变，所以不进 catalog 快照，只在运行时取。
+// 名字 / 官方回收价 / Value 统一来自物品价格池 lib/itemprices：全量 /torn/items 一次拉全站、6h 缓存；
+// 回收价口径 = Torn 本地店 → 海外最高店 → 官方 vendor 扁平价（黑市类物品不再丢回收价），见 docs/物品价格/需求文档.md。
+// catalog（lib/catalog）降级为兜底：池子不可用（首次安装 + 断网 / 限速）时用静态快照的官方价。
 // 不取 /market/{id}/itemmarket 的最低挂单：那是「现在能买到的最便宜一条」，既容易被钓鱼单拉低，
 // 也不是玩家在游戏里看到的市值（用户口径：用弹窗里的 Value）。
-// 缓存统一走 core/cache（v0.6.27）：逐物品一条（`econ:itemValue` / `econ:quote`），不再整表读改写。
+// 逐物品估值结果仍走 econ:quote 缓存（无价不落盘）；逐物品的 econ:itemValue 已被价格池取代退役（2026-12-09）。
 import { API } from '../core/api';
 import { defineCache } from '../core/cache';
 import { CACHE_POLICIES } from '../core/cachePolicies';
 import { catalogItemName, catalogItemSellPrice } from '../catalog/store';
+import { getPricePool, poolName } from '../itemprices/pool';
+import type { PricePool } from '../itemprices/model';
 import type { ItemQuote } from './types';
 import { logger } from '../core/log';
 
@@ -41,28 +43,12 @@ export async function getPointsUnitPrice(): Promise<number | null> {
 export interface ItemMeta {
   id: number;
   name: string;
-  official: number | null;    // 官方回收价（主城 NPC 商店最高回收价，来自 catalog）
-  market: number | null;      // 官方估值 Value（value.market_price，会变，6h 缓存）
-  ts: number;                 // market 的取值时间
+  official: number | null;    // 官方回收价（价格池：Torn 本地店 → 海外最高店 → vendor 扁平价；catalog 兜底）
+  market: number | null;      // 官方估值 Value（value.market_price，池子 6h 统一刷新）
+  ts: number;                 // 池子的拉取时刻（market 的取值时间）
 }
 
-/** 官方估值 Value（唯一会变的部分，逐物品缓存；取不到价不落盘） */
-const itemValue = defineCache<number>('econ:itemValue', CACHE_POLICIES['econ:itemValue']);
-
-/** 主城 Torn 各店收购价最高者（与 catalog 派生口径一致）；海外价在主城卖不到，扁平 sell_price 是幽灵价，一律不取 */
-const maxSell = (shops: unknown): number | null => {
-  if (!Array.isArray(shops)) return null;
-  let best: number | null = null;
-  for (const s of shops) {
-    const row = s as { country?: unknown; sell_price?: unknown };
-    if (row?.country !== 'Torn') continue;
-    const p = Number(row.sell_price);
-    if (Number.isFinite(p) && p > 0 && (best === null || p > best)) best = p;
-  }
-  return best;
-};
-
-/** catalog 里的名字与官方回收价（离线）；取不到返回 null */
+/** catalog 里的名字与官方回收价（离线快照，池子不可用时的兜底） */
 function fromCatalog(id: number): { name: string; official: number | null } | null {
   const name = catalogItemName(id);
   if (!name) return null;
@@ -70,53 +56,28 @@ function fromCatalog(id: number): { name: string; official: number | null } | nu
 }
 
 /**
- * 批量取物品元数据（名字 / 官方回收价 / Value）。
- * 名字与官方回收价来自 catalog（离线）；Value 只能来自 API，每批 50 个 id、6h 缓存。
+ * 批量取物品元数据（名字 / 官方回收价 / Value）——全部读价格池（全量 1 请求 / 6h，单飞），
+ * 不再逐物品按批打 API。池子不可用时 official 退 catalog 快照、market 置 null（估值显示「无价」，
+ * 与旧实现的兜底下限一致；quoteCache 的「无价不落盘」语义保证下一轮还会重试）。
  */
 export async function loadItemMeta(ids: number[]): Promise<Map<number, ItemMeta>> {
   const out = new Map<number, ItemMeta>();
-  const cached = await itemValue.getMany(ids.map(String));
-  const need: number[] = [];
-  for (const id of ids) {
-    const loc = fromCatalog(id);
-    const hit = cached.get(String(id));
-    const fresh = hit?.fresh ? hit : null;
-    // catalog 优先于任何缓存：它是随扩展打包的官方快照，先查它既能省掉名字与官方价的请求，
-    // 也不会被旧版本写坏的缓存（official 为 null 的行）挡住。
-    const base: ItemMeta | null = loc
-      ? { id, name: loc.name, official: loc.official, market: fresh?.value ?? null, ts: fresh?.ts ?? 0 }
-      : fresh ? { id, name: `#${id}`, official: null, market: fresh.value, ts: fresh.ts } : null;
-    if (base) out.set(id, base);
-    if (base?.market == null) need.push(id);   // Value 缺了（或过期）才值得请求
+  let pool: PricePool | null = null;
+  try {
+    pool = (await getPricePool()).pool;
+  } catch (e) {
+    log.debug('价格池不可用，估值退化为 catalog 兜底', e);
   }
-  for (let i = 0; i < need.length; i += 50) {
-    const batch = need.slice(i, i + 50);
-    try {
-      const j = await API.v2(`/torn/${batch.join(',')}/items`) as { items?: unknown[] };
-      const items = Array.isArray(j.items) ? j.items : [];
-      for (const raw of items) {
-        const it = raw as { id?: number; name?: string; type?: string; value?: { shops?: unknown; market_price?: unknown } };
-        const id = Number(it.id);
-        if (!Number.isFinite(id)) continue;
-        const netOfficial = maxSell(it.value?.shops);
-        const marketValue = Number(it.value?.market_price);
-        const market = Number.isFinite(marketValue) && marketValue > 0 ? marketValue : null;
-        if (market == null) continue;            // 无价不落缓存（否则 6h 内一直是「无价」）
-        const prev = out.get(id);
-        const meta: ItemMeta = {
-          id,
-          name: prev?.name ?? it.name ?? `#${id}`,
-          official: prev?.official ?? netOfficial,
-          market,
-          ts: Date.now(),
-        };
-        out.set(id, meta);
-        await itemValue.set(String(id), market);  // 只写这一条，不再整表重写
-      }
-    } catch (e) {
-      // 单批失败：该批物品本轮无元数据、估值退化为「无价」——留一条 debug，否则用户只能看到「无价」猜原因
-      log.debug('物品元数据批次失败（估值退化为兜底）', e);
-    }
+  for (const id of ids) {
+    const row = pool?.rows[String(id)];
+    const loc = fromCatalog(id);
+    out.set(id, {
+      id,
+      name: poolName(pool, id),
+      official: row?.recycle ?? loc?.official ?? null,
+      market: row?.market ?? null,
+      ts: pool?.asOf ?? 0,
+    });
   }
   return out;
 }
@@ -132,7 +93,7 @@ const quoteCache = defineCache<ItemQuote>('econ:quote', CACHE_POLICIES['econ:quo
 
 /**
  * 解析一组物品的估值：单价 = max(官方回收价, 官方估值 Value)，只有一边就用那一边。
- * 两条腿都有缓存（官方价离线、Value 6h），所以一次打开页面最多 5 个请求（每批 50 个 id）。
+ * 元数据全部来自价格池（6h 内 0 请求），所以一次打开页面通常 0 个行情请求。
  * onProgress 用于页面展示进度（n/total）。
  */
 export async function resolveQuotes(ids: number[], onProgress?: (done: number, total: number) => void): Promise<Map<number, ItemQuote>> {

@@ -1,14 +1,23 @@
 import { defineBackground, browser } from '#imports';
-import { maybeAutoBackup, runAutoBackup, runManualBackup } from '../lib/core/backup/io';
-import { getWebdavConfig } from '../lib/core/backup/webdavConfig';
+import { getBackupState, listConflicts, maybeAutoBackup, runAutoBackup, runManualBackup } from '../lib/core/backup/io';
+import { getWebdavConfig, getWebdavState } from '../lib/core/backup/webdavConfig';
+import { uiClosed, uiOpened } from '../lib/core/backup/uiGate';
 import { DB, setSetting } from '../lib/core/db';
+import { installDownloadNameListener, sweepDownloadNames } from '../lib/core/downloadName';
 import { sweepCaches } from '../lib/core/cache';
 import { logger } from '../lib/core/log';
 import { collectFinance } from '../lib/finance';
 import { bindNotificationClick, pruneEvents, runTick as runWatchTick } from '../lib/watch';
-import { bindDealsNotificationClick, dealsPageAlive, DEALS_SCAN_ALARM, DEALS_SCAN_KICK, pruneEvents as pruneDealsEvents } from '../lib/deals';
+import { bindDealsNotificationClick, dealsPageAlive, DEALS_SCAN_ALARM, DEALS_SCAN_KICK, evaluateBazaar, MSG_BAZAAR_EVAL, pruneEvents as pruneDealsEvents, type BazaarRow } from '../lib/deals';
 import { canSync, ensureDay } from '../lib/loghub';
 import { LOGHUB_POLICY } from '../lib/loghub/policy';
+import {
+  MSG_LOCKED_CHANGED, MSG_LOCKED_CLEAR, MSG_LOCKED_GET, MSG_LOCKED_IMPORT_LEGACY, MSG_LOCKED_NOTE,
+  MSG_LOCKED_OPEN, MSG_LOCKED_REMOVE, MSG_LOCKED_RESTORE, MSG_LOCKED_SEEN, MSG_LOCKED_SYNC_STATUS,
+  MSG_LOCKED_TOGGLE, MSG_LOCKED_TRASH, MSG_LOCKED_VERIFY, clearLocked, clearTrash as clearTrashSetting, getLastScanAt, importLegacy, isStringArray,
+  isToggleInput, legacyDone, listLocked, lockInstance, lockKeyOf, lockType, markLegacyDone,
+  markScanComplete, markSeen, normalizeSnapshot, readTrash, removeLocked, restoreFromTrash, setNote,
+} from '../lib/locked';
 
 const log = logger('background');
 
@@ -102,6 +111,10 @@ async function runCollect(tag: string) {
 }
 
 export default defineBackground(() => {
+  // 下载命名兜底（core/downloadName.ts）：Chromium 150+ 对 blob: URL 忽略 download() 的 filename 参数
+  // （用户 158 实测备份文件落成 blob UUID.json）。顶层注册——每扩展仅允许一个监听器，必须在任何下载发起前就位。
+  installDownloadNameListener();
+  void sweepDownloadNames();
   bindNotificationClick();
   bindDealsNotificationClick();
   browser.runtime.onInstalled.addListener(ensureAlarms);
@@ -152,33 +165,162 @@ export default defineBackground(() => {
   browser.runtime.onConnect.addListener((port) => {
     if (port.name !== 'backup-ui') return;
     uiPorts.add(port);
+    uiOpened();                                  // 同步给 io.ts 的落盘闸：未走 pendingJobs 的触发点也在此被拦
     port.onDisconnect.addListener(() => {
       uiPorts.delete(port);
+      uiClosed();
       if (uiPorts.size === 0) void flushJobs();
     });
   });
-  // 云备份模式（WebDAV 启用）不产生本地下载 → 无下载 UI 抢焦点，弹窗开启期间也立即执行；
-  // 仅本地落盘路径需要门控延迟（2026-11-29，随 runAutoBackup 云优先一并调整）
-  const cloudOnly = async () => await getWebdavConfig().then((c) => !!c?.enabled).catch(() => false);
-
-  /** 备份消息编排：返回给页面的结果（deferred / 各轮次结果） */
+  /** 备份消息编排：返回给页面的结果（deferred / 各轮次结果）。
+   *  自动备份（2026-12-09）= 云端 only：配置网盘走云同步、未配置内部直接跳过——都不产生本地下载，
+   *  弹窗开启也无须排队；手动完整备份未配置网盘时仍写本地 manual/ → 保留弹窗门控。 */
   async function routeBackup(m: { type?: string; kind?: string; channel?: string }): Promise<unknown> {
     if (m.type === 'backup:maybe') {
       const ch = m.channel === 'collect' || m.channel === 'startup' || m.channel === 'alarm' ? m.channel : 'page';
-      if (await cloudOnly()) return await maybeAutoBackup(ch);
-      if (isUiOpen()) { pendingJobs.push(() => maybeAutoBackup(ch)); return { deferred: true }; }
       return await maybeAutoBackup(ch);
     }
-    if (m.kind !== 'manual' && await cloudOnly()) return await runAutoBackup();
-    const job = m.kind === 'manual' ? runManualBackup : runAutoBackup;
-    if (isUiOpen()) { pendingJobs.push(job); return { deferred: true }; }
-    return await job();
+    if (m.kind !== 'manual') return await runAutoBackup();
+    if (isUiOpen()) { pendingJobs.push(runManualBackup); return { deferred: true }; }
+    return await runManualBackup();
+  }
+
+  // ── 锁定物品：内容脚本 / 管理页共用的唯一落库入口 ──
+  // 变更后 5 秒防抖触发自动备份（方案 §2.3）：连点 10 把只同步 1 次；未配 WebDAV 时 io.ts 自己跳过。
+  // SW 被回收会让这拍丢失，但下一个触发点（闹钟 / 下次改锁）自愈，不会造成数据错。
+  let lockedBackupTimer: ReturnType<typeof setTimeout> | null = null;
+  const scheduleLockedBackup = (): void => {
+    if (lockedBackupTimer !== null) clearTimeout(lockedBackupTimer);
+    lockedBackupTimer = setTimeout(() => {
+      lockedBackupTimer = null;
+      void runAutoBackup().catch((e: unknown) => log.warn('锁定物品变更后自动备份失败', e));
+    }, 5000);
+  };
+  const broadcastLocked = async (keys: readonly string[]): Promise<void> => {
+    try {
+      await browser.runtime.sendMessage({ type: MSG_LOCKED_CHANGED, keys: [...keys], count: (await listLocked()).length });
+    } catch { /* 没有监听方（页面全关）时 sendMessage 会抛，忽略 */ }
+  };
+  const lockedSyncStatus = async () => {
+    const [state, cfg, webdav, conflicts] = await Promise.all([
+      getBackupState(), getWebdavConfig(), getWebdavState(), listConflicts(),
+    ]);
+    return {
+      cloudOn: cfg?.enabled === true,
+      lastAutoAt: state.lastAutoAt,
+      lastSyncAt: webdav.lastSyncAt,
+      lastError: webdav.lastError ?? state.lastError ?? null,
+      conflicts: conflicts.length,
+    };
+  };
+  async function routeLocked(m: Record<string, unknown>): Promise<unknown> {
+    const ok = { ok: true };
+    if (m.type === MSG_LOCKED_GET) {
+      const [rows, trash, lastScanAt, sync] = await Promise.all([
+        listLocked(), readTrash(), getLastScanAt(), lockedSyncStatus(),
+      ]);
+      return { rows, trash, lastScanAt, sync };
+    }
+    if (m.type === MSG_LOCKED_SYNC_STATUS) return lockedSyncStatus();
+    if (m.type === MSG_LOCKED_VERIFY) return { ok: true, lastScanAt: await getLastScanAt() };
+    if (m.type === MSG_LOCKED_TRASH) {
+      if (m.clear === true) await clearTrashSetting();
+      return { rows: await readTrash(), ok: true };
+    }
+    if (m.type === MSG_LOCKED_OPEN) {
+      await browser.tabs.create({ url: browser.runtime.getURL('/popup.html#/locked') });
+      return ok;
+    }
+    if (m.type === MSG_LOCKED_SEEN) {
+      const keys = isStringArray(m.keys) ? m.keys : [];
+      const at = typeof m.at === 'number' ? m.at : Date.now();
+      if (m.complete === true) await markScanComplete(keys, at);
+      else await markSeen(keys, at);
+      return { ...ok, count: keys.length };
+    }
+    if (m.type === MSG_LOCKED_IMPORT_LEGACY) {
+      if (await legacyDone()) return { ok: true, added: 0, skipped: true };
+      const items = Array.isArray(m.items) ? m.items.filter((v) => typeof v === 'number' || /^\d+$/.test(String(v))).map(Number) : [];
+      const names = m.names && typeof m.names === 'object' && !Array.isArray(m.names)
+        ? m.names as Record<string, string> : {};
+      const added = await importLegacy(items, names);
+      await markLegacyDone();
+      await broadcastLocked([]);
+      scheduleLockedBackup();
+      return { ok: true, added };
+    }
+    if (m.type === MSG_LOCKED_NOTE) {
+      const key = typeof m.key === 'string' ? m.key : '';
+      const row = await setNote(key, typeof m.note === 'string' ? m.note : '');
+      if (!row) return { ok: false, error: '锁不存在' };
+      await broadcastLocked([key]);
+      scheduleLockedBackup();
+      return { ...ok, key };
+    }
+    if (m.type === MSG_LOCKED_REMOVE || m.type === MSG_LOCKED_RESTORE) {
+      const key = typeof m.key === 'string' ? m.key : '';
+      if (!key) return { ok: false, error: '缺少主键' };
+      const changed = m.type === MSG_LOCKED_REMOVE ? await removeLocked(key) : !!(await restoreFromTrash(key));
+      if (!changed) return { ok: false, error: '锁不存在' };
+      await broadcastLocked([key]);
+      scheduleLockedBackup();
+      return { ...ok, key };
+    }
+    if (m.type === MSG_LOCKED_CLEAR) {
+      const removed = await clearLocked();
+      await broadcastLocked([]);
+      scheduleLockedBackup();
+      return { ...ok, removed };
+    }
+    if (m.type === MSG_LOCKED_TOGGLE) {
+      if (!isToggleInput(m.input)) return { ok: false, error: '锁定数据不完整' };
+      const input = m.input;
+      const key = lockKeyOf(input);
+      if (input.unlock === true) {
+        // 删不到锁必须回执失败：内容脚本据此决定要不要改本地按钮/守卫。
+        // 过去无条件回 ok，带实例号行只有整类锁时会「显示已解锁但库里锁还在、防误卖守卫失效」。
+        const removed = await removeLocked(key);
+        if (!removed) return { ok: false, error: '锁不存在或已被移除，请刷新页面' };
+      } else if (input.scope === 'instance' && input.instanceId) {
+        await lockInstance({
+          itemId: input.itemId, instanceId: input.instanceId, name: input.name,
+          snapshot: normalizeSnapshot(input.snapshot, input.itemId, input.name),
+        });
+      } else {
+        await lockType({ itemId: input.itemId, name: input.name });
+      }
+      await broadcastLocked([key]);
+      scheduleLockedBackup();
+      return { ...ok, key, count: (await listLocked()).length };
+    }
+    return { ok: false, error: `未知锁定消息：${String(m.type)}` };
   }
 
   // 回应一律走 sendResponse + 同步 return true：Chrome 148 之前的 onMessage 不认「监听器返回 Promise」，
   // 那时页面侧收到的是 undefined，备份按钮会误报「失败」、私聊桥会误判「桥未就绪」。
   browser.runtime.onMessage.addListener((msg: unknown, _sender, sendResponse) => {
-    const m = msg as { type?: string; kind?: string; channel?: string };
+    const m = msg as { type?: string; kind?: string; channel?: string; rows?: BazaarRow[] };
+    // bazaar 侧栏：只读评定，内容脚本在 torn.com 源读不到扩展 IndexedDB，交给 SW 查表。零网络请求。
+    if (m?.type === MSG_BAZAAR_EVAL) {
+      void evaluateBazaar(Array.isArray(m.rows) ? m.rows : []).then(
+        (deals) => sendResponse({ deals }),
+        (e: unknown) => {
+          log.warn('bazaar 侧栏评定失败', e);
+          sendResponse({ error: (e as Error)?.message ?? String(e) });
+        },
+      );
+      return true;
+    }
+    if (typeof m?.type === 'string' && m.type.startsWith('locked:')) {
+      void routeLocked(m as unknown as Record<string, unknown>).then(
+        (r) => sendResponse(r),
+        (e: unknown) => {
+          log.warn('锁定物品消息处理失败', e);
+          sendResponse({ ok: false, error: (e as Error)?.message ?? String(e) });
+        },
+      );
+      return true;
+    }
     if (m?.type !== 'backup:maybe' && m?.type !== 'backup:run') return false;
     void routeBackup(m).then(
       (r) => sendResponse(r),
@@ -189,6 +331,6 @@ export default defineBackground(() => {
     );
     return true;                                   // 保持消息通道直到 sendResponse 被调用
   });
-  // 就绪日志带构建标记：用于向用户确认运行的 SW 是否为最新代码（「备份门控v2」出现=门控+分片容错+DB.init 修复已生效）
-  log.info('background ready（经营数据采集闹钟 + 备份周闹钟 + 备份门控v2 + 日志后台补采 log-sync-bg）');
+  // 就绪日志带构建标记：用于向用户确认运行的 SW 是否为最新代码（「备份落盘v5」=自动备份仅云端 + 命名兜底监听器已生效）
+  log.info('background ready（经营数据采集闹钟 + 备份周闹钟 + 备份门控v2 + 日志后台补采 log-sync-bg + 备份落盘v5 + 锁定物品消息路由/5s防抖同步）');
 });

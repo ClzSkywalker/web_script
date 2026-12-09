@@ -58,6 +58,25 @@ describe('固定信息表 · 装载', () => {
     expect(cov.sellable).toBeGreaterThanOrEqual(400); // 当前 516；上游改版整表空 shops 时直接红
   });
 
+  it('schema 3：武器/防具必须带 base_stats（生成器丢 details 时这里直接红）', () => {
+    // 锁定物品模块靠这份基线算「这把比原厂强多少」（docs/锁定物品/方案.md §4.3）；
+    // 生成器漏存 details 不会让别处报错，只会让管理页悄悄少一行——用覆盖率把它钉住。
+    const all = cat().allItems();
+    const weapons = all.filter((i) => i.type === 'Weapon');
+    const armors = all.filter((i) => i.type === 'Armor');
+    expect(weapons.length).toBeGreaterThan(100);
+    expect(armors.length).toBeGreaterThan(50);
+    expect(weapons.every((i) => i.details?.kind === 'weapon')).toBe(true);
+    expect(armors.every((i) => i.details?.kind === 'armor')).toBe(true);
+    // 其余类型官方 details 恒为 null（规范原文），不得被塞进假数值
+    expect(all.filter((i) => i.type !== 'Weapon' && i.type !== 'Armor').every((i) => i.details === null)).toBe(true);
+    // 锚点：2026-12-09 快照 AK-47 基础 56/52（探针实抓的实例值 59.25/54.78 比它高）
+    const ak = cat().item(26);
+    expect(ak?.details?.kind).toBe('weapon');
+    expect(ak?.details?.kind === 'weapon' ? ak.details.baseStats : null).toEqual({ damage: 56, accuracy: 52, armor: 0 });
+    expect(ak?.description).toContain('30-round magazine');
+  });
+
   it('股票：名字 / 缩写 / 图片 / 分红信息', () => {
     const stock = cat().stock(1);
     if (!stock) throw new Error('股票 1 缺失');

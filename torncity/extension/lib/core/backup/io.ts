@@ -12,10 +12,14 @@ import {
   type BackupFile, type BackupDomainMeta, type BackupRow, type ConflictArchiveEntry, type ConflictDecision, type ConflictItem,
   type ImportMode, type ImportStats, type RemoteStamp, type RemoteStamps, type SyncBaseline, type WatermarkEntry, type Watermarks,
 } from './registry';
-import { exportDomainRows, forEachDomainShard, importDomainRows } from './domains';
+import { exportDomainRows, forEachDomainShard, importDomainRows, readDomainShard } from './domains';
 import { WebdavClient, type WebdavConfig } from './webdav';
 import { getWebdavConfig, setWebdavState } from './webdavConfig';
 import { logger } from '../log';
+import { webLocks } from '../locks';
+import { createBlobUrl, revokeBlobUrl } from '../offscreen';
+import { trackDownloadName } from '../downloadName';
+import { whenUiClosed } from './uiGate';
 
 const log = logger('backup');
 
@@ -63,7 +67,8 @@ export interface CloudSyncResult { uploaded: number; error?: string; conflicts: 
 export interface BackupRunResult {
   wroteFiles: number;
   cloud?: CloudSyncResult;
-  localSkipped?: boolean;         // 当前环境没有 downloads API（PWA / 预览页）：这一轮哪里都没写
+  localSkipped?: boolean;         // 本轮没有本地落盘
+  localSkipReason?: 'no-webdav';  // 自动备份只在云端跑：未配置 WebDAV → 不产生任何本地文件
   conflicts?: number;             // 云同步后挂起的真冲突行数（>0 时 UI 弹裁决弹窗 / 面板提醒）
 }
 export interface ManualRunResult {
@@ -83,84 +88,72 @@ function appVersion(): string {
   try { return chromeApi()?.runtime?.getManifest?.().version ?? 'dev'; } catch { return 'dev'; }
 }
 
-/** 落盘到下载目录：页面环境用 blob URL；SW 无 createObjectURL → data URL。
+/** 落盘到下载目录：页面环境用 blob URL；SW 无 DOM → 请 offscreen document 生成 blob URL（SW 里 data: URL
+ *  会被 Chromium 忽略 filename）；offscreen 不可用时退回 data: URL。文件名统一由 onDeterminingFilename
+ *  监听器兜底（saveFile 先 trackDownloadName 登记，见 core/downloadName.ts）：Chromium 150+ 对 blob: URL
+ *  忽略 filename 参数（用户 158 实测落成 blob UUID.json）。
  *  conflictAction 'overwrite'=原地覆盖（auto），'uniquify'=防撞名（manual）。 */
 async function saveFile(filename: string, json: string, conflict: 'overwrite' | 'uniquify'): Promise<number | null> {
   const dl = chromeApi()?.downloads;
   if (!dl) throw new Error('downloads API 不可用（权限缺失或非扩展环境）');
-  let url: string;
-  let revoke = false;
-  if (typeof document !== 'undefined' && typeof URL.createObjectURL === 'function') {
-    url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
-    revoke = true;
-  } else {
-    url = 'data:application/json;charset=utf-8,' + encodeURIComponent(json);
-  }
+  await whenUiClosed();                       // 下载 UI 会抢焦点顶掉弹窗：等 action popup 关掉再落盘
+  const { url, release } = await downloadUrl(json);
   try {
+    await trackDownloadName(url, filename, conflict);
     const id = await dl.download({ url, filename, conflictAction: conflict, saveAs: false });
     return typeof id === 'number' ? id : null;
   } finally {
-    if (revoke) setTimeout(() => URL.revokeObjectURL(url), 30_000);
+    release();
   }
 }
 
-// —— 自动备份（水位线增量）：WebDAV 启用 → 仅云同步（不碰本地下载目录）；未启用 → 本地落盘降级 ——
+/** 文本 → 可下载的 URL + 回收回调（延后 30s 回收：下载管理器可能还没取走内容） */
+async function downloadUrl(json: string): Promise<{ url: string; release: () => void }> {
+  if (typeof document !== 'undefined' && typeof URL.createObjectURL === 'function') {
+    const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+    return { url, release: () => setTimeout(() => URL.revokeObjectURL(url), 30_000) };
+  }
+  const offscreenUrl = await createBlobUrl(json);
+  if (offscreenUrl) return { url: offscreenUrl, release: () => setTimeout(() => void revokeBlobUrl(offscreenUrl), 30_000) };
+  log.warn('offscreen blob URL 不可用，退回 data: URL（文件名由 onDeterminingFilename 兜底，备份内容不受影响）');
+  return { url: 'data:application/json;charset=utf-8,' + encodeURIComponent(json), release: () => { /* data: URL 无需回收 */ } };
+}
 
-export async function runAutoBackup(): Promise<BackupRunResult> {
+/** 备份全程单飞（Web Lock，同起源跨 SW/页面互斥）。
+ *  2026-12-09 用户实测：两个触发点几乎同时到达 → 两轮都读到 lastAutoAt=0 → 两轮并发全量重写，
+ *  落盘文件交叉（同一域出现两次）。锁把「读节流时钟 → 跑一轮 → 写节流时钟」整段串行化，
+ *  后到的那轮排到锁后，被已推进的 lastAutoAt 挡掉。无 Web Locks 的环境（Node 单测）退回单上下文语义。 */
+const BACKUP_LOCK = 'tci:backup-run';
+async function withBackupLock<T>(fn: () => Promise<T>): Promise<T> {
+  const locks = webLocks();
+  if (typeof locks?.request !== 'function') return fn();
+  return locks.request(BACKUP_LOCK, fn);
+}
+
+// —— 自动备份（2026-12-09 用户决策：自动备份 = 云端备份）——
+// WebDAV 启用 → 双向轻量同步；未配置 → 直接跳过，不产生任何本地文件（数据保留在扩展 IndexedDB，
+// 用户接受的取舍：无网盘 = 无异地备份）。重装后点图标落 auto/settings.json 的首跑现象随之消失；
+// 本地文件只有「完整备份」按钮会写（manual 轮次，用户主动行为）。
+
+async function runAutoBackupUnlocked(): Promise<BackupRunResult> {
   await DB.init();
   const cfg = await getWebdavConfig();
+  if (!cfg?.enabled) return { wroteFiles: 0, localSkipped: true, localSkipReason: 'no-webdav' };
   const version = appVersion();
   const migrated = await ensureLayoutMigrated();
-  if (cfg?.enabled) {
-    // 云备份模式（2026-11-29）：分片只上传 WebDAV，不写本地下载目录。SW 内落盘只能走 data: URL，
-    // Chrome 会忽略 filename 参数（Chromium 已知问题）→ 文件落成「下载 (N).json」且下载历史条目
-    // 持续膨胀（用户实测反馈纯噪音）；云端已是完整副本，本地落盘仅保留给未配置网盘的降级路径。
-    // P3（2026-12-07）：升级为双向轻量同步（增量拉取 → 行级合并 → 冲突裁决 → 上传），需求 §8.1。
-    const cloud = await syncTwoWay(version, migrated);
-    await setSetting(K_LAST_ERROR, cloud.error ?? null);
-    if (!cloud.error) await setSetting(K_LAST_AUTO, Date.now());
-    return { wroteFiles: cloud.uploaded, cloud, conflicts: cloud.conflicts };
-  }
-  // 网页形态（PWA / 本地预览）没有 downloads API，本地这一层不存在。此前不判，分片逐个失败后带着
-  // wroteFiles=0 返回，界面据此提示「数据无变化，备份已是最新」（2026-12-05 修复）。
-  if (!chromeApi()?.downloads) {
-    const msg = '当前环境不支持写入下载目录（网页形态没有浏览器下载 API）：请启用 WebDAV 云备份';
-    await setSetting(K_LAST_ERROR, msg);
-    return { wroteFiles: 0, localSkipped: true };
-  }
-  // 本地降级路径（云备份未启用时的唯一备份层）：落盘到下载目录，水位线增量。
-  // 2026-12-03 起按分片流式导出（审核 F2）：一次只持有一年的行，写完即释放——
-  // 此前 exportAllDomainRows() 把全部域的全部行读进内存，econ_log 三年就是几十 MB 的峰值。
-  //
-  // 分片级容错（2026-11-29）：原先任一分片失败会作废整轮（水位线与 lastAutoAt 都不落库）→
-  // 每个触发点全量重试，开弹窗触发的轮次还会反复弹下载 UI 顶掉弹窗。改为单分片失败只跳过它：
-  // 成功者照常记水位线（下次不再写），失败者下次触发自动重试（覆盖式语义，无半态）；
-  // 全部成功才推进节流时钟 lastAutoAt，失败摘要记 backup.lastError 供设置页展示。
-  const watermarks = (await getSetting<Watermarks>(K_WATERMARKS)) ?? {};
-  let failed = 0;
-  let wrote = 0;
-  let seen = 0;
-  for (const domain of BACKUP_DOMAINS) {
-    await forEachDomainShard(domain, async (shard) => {
-      seen++;
-      const wm: Record<string, WatermarkEntry> = watermarks[domain.id] ?? {};
-      if (!shardChanged(wm[shard.shardKey], shard.rows)) return;   // 内容没变：磁盘文件保持不动
-      const plan = makeShardPlan(domain, shard, autoPath(domain, shard.shardKey), version, Date.now());
-      try {
-        await saveFile(plan.filename, plan.json, 'overwrite');
-        wm[shard.shardKey] = plan.watermark;
-        watermarks[domain.id] = wm;
-        wrote++;
-      } catch (e) {
-        failed++;
-        log.warn(`分片落盘失败：${plan.filename}`, e);
-      }
-    });
-  }
-  await setSetting(K_WATERMARKS, watermarks);
-  if (failed === 0) await setSetting(K_LAST_AUTO, Date.now());
-  await setSetting(K_LAST_ERROR, failed ? `最近一轮 ${failed}/${seen} 个分片写入失败（详情见 SW 控制台）` : null);
-  return { wroteFiles: wrote };
+  // 云备份模式（2026-11-29）：分片只上传 WebDAV，不写本地下载目录。背景之一是当年 SW 只能走 data: URL、
+  // Chromium 忽略 filename 参数（文件落成「下载 (N).json」，下载历史条目持续膨胀，用户实测反馈纯噪音）；
+  // 2026-12-09 起文件名已由 downloadName 监听器兜底。P3（2026-12-07）：升级为双向轻量同步（增量拉取 →
+  // 行级合并 → 冲突裁决 → 上传），需求 §8.1。
+  const cloud = await syncTwoWay(version, migrated);
+  await setSetting(K_LAST_ERROR, cloud.error ?? null);
+  if (!cloud.error) await setSetting(K_LAST_AUTO, Date.now());
+  return { wroteFiles: cloud.uploaded, cloud, conflicts: cloud.conflicts };
+}
+
+/** 对外入口：整轮备份持单飞锁（见 withBackupLock）。内部各段一律调 Unlocked 版本，避免重入自锁。 */
+export function runAutoBackup(): Promise<BackupRunResult> {
+  return withBackupLock(runAutoBackupUnlocked);
 }
 
 /** 轻量同步（P3，需求 §8.1）：auto 通道从「单向同名覆盖」升级为「增量拉取 → 行级合并 → 冲突裁决 → 上传」。
@@ -169,178 +162,166 @@ export async function runAutoBackup(): Promise<BackupRunResult> {
  *    用户域（BASELINE_DOMAINS）行级 3-way 对照 backup.cloud.baseline——含删除传播（基线行清单充当墓碑替代）。
  *  真冲突挂起：记 backup.cloud.conflicts，所在分片本轮不上传不再拉取；页面上下文由调用方弹裁决弹窗。
  *  上传：复用云端水位线增量；拉取合并改过的分片水位线判定「变了」→ 自动重传并集（对端回滚/删错由此自愈）。
- *  收尾：写 meta.json（信息性）+ 基线 + etags + 冲突队列。手动完整备份 / 本地备份 / 文件恢复全部不动。 */
+ *  收尾：写 meta.json（信息性）+ 基线 + etags + 冲突队列。手动完整备份 / 本地备份 / 文件恢复全部不动。
+ *  结构（检视 M-001，2026-12-09）：原 ~180 行单函数拆为 loadSyncContext → pullRemoteChanges →
+ *  uploadShards → cleanupOverWindow → persistSyncState 五段，共享状态收敛在 SyncContext，各段可独立单测；
+ *  行为与拆分前逐行等价（仅拉取段的本机分片读取换 readDomainShard，见检视 M-002）。 */
+
+/** 一轮轻量同步的共享状态（跨段可变量唯一持有处，禁止子函数再开本地副本） */
+interface SyncContext {
+  version: string;
+  client: WebdavClient;
+  deviceId: string;
+  /** 云端水位线（上传段增量判定，收尾整体落库） */
+  cloudWm: Watermarks;
+  /** 用户域行级 hash 基线（拉取 3-way / 上传后重建，收尾整体落库） */
+  baseline: SyncBaseline;
+  prevStamps: RemoteStamps;
+  /** 本轮 etag 快照（拉取回填 + 上传记长度，收尾整体覆盖落库） */
+  nextStamps: RemoteStamps;
+  /** 挂起冲突队列（裁决前不拉不推所在分片） */
+  pending: ConflictItem[];
+  heldPaths: Set<string>;
+  pendingIds: Set<string>;
+  remoteFiles: { path: string[]; name: string; etag?: string; lastmod?: string; size?: number }[];
+  remoteByPath: Map<string, string[]>;
+  cutoffs: Map<string, string | null>;
+}
+
+/** 装载共享状态：WebDAV 客户端 / 云端 meta / 三份同步状态 / 挂起冲突 / 远端清单 */
+async function loadSyncContext(version: string, client: WebdavClient): Promise<SyncContext> {
+  const deviceId = await getDeviceId();
+  // 云端上次写入者（信息性）：面板据此提示「云端上次由哪台设备更新」；老版本对端不写 meta → 读不到即无提示
+  const metaText = await client.getFile(META_PATH);
+  if (metaText !== null) {
+    const meta = parseCloudMeta(metaText);
+    if (meta) await setWebdavState({ lastRemoteMeta: meta }).catch(() => { /* ignore */ });
+  }
+  const pending = await getConflicts();
+  const remoteFiles = await client.listRecursive(['auto'], 3);
+  return {
+    version,
+    client,
+    deviceId,
+    cloudWm: (await getSetting<Watermarks>(K_CLOUD_WATERMARKS)) ?? {},
+    baseline: (await getSetting<SyncBaseline>(K_BASELINE)) ?? {},
+    prevStamps: (await getSetting<RemoteStamps>(K_ETAGS)) ?? {},
+    nextStamps: {},
+    pending,
+    heldPaths: new Set(pending.map((c) => c.shardPath)),
+    pendingIds: new Set(pending.map((c) => c.id)),
+    remoteFiles,
+    remoteByPath: new Map(remoteFiles.map((f) => [f.path.join('/'), f.path] as const)),
+    cutoffs: new Map(BACKUP_DOMAINS.map((d) => [d.id, cloudCutoff(d)] as const)),
+  };
+}
+
+/** 拉取段：只 GET「远端清单里有 + etag/lastmod 变了 + 无挂起冲突」的文件，按域类型落库。
+ *  返回本轮新产生的真冲突（调用方并入挂起队列）。 */
+async function pullRemoteChanges(ctx: SyncContext): Promise<ConflictItem[]> {
+  const conflicts: ConflictItem[] = [];
+  for (const f of ctx.remoteFiles) {
+    const rel = f.path.join('/');
+    if (ctx.heldPaths.has(rel)) continue;                // 挂起分片：不拉不推，等裁决
+    const m = matchAutoPath(rel);
+    if (!m) continue;                                    // 非备份布局文件：不碰
+    const { domain, shardKey } = m;
+    const cutoff = ctx.cutoffs.get(domain.id);
+    if (cutoff && shardKey < cutoff) continue;           // 超窗分片不拉（云端本不该有）
+    const stamp: RemoteStamp = { etag: f.etag, lastmod: f.lastmod, size: f.size };
+    const prev = ctx.prevStamps[rel];
+    // 自己上一轮上传的同长度结果不重复拉：长度比对只对采集大文件生效——用户域文件小，
+    // 同长度改值（阈值 25→30）完全可能，永远老实 GET 保正确性
+    const lenMatchesOwn = !BASELINE_DOMAINS.has(domain.id)
+      && prev?.size !== undefined && stamp.size !== undefined && stamp.size === prev.size;
+    if (!remoteFileChanged(prev, stamp) || lenMatchesOwn) {
+      ctx.nextStamps[rel] = stamp;                       // 未拉取也要回填当前戳：K_ETAGS 整体覆盖持久化，
+      continue;                                          // 漏回填会让未变文件下轮 prev 缺失 → 隔轮全量重拉
+    }
+    const text = await ctx.client.getFile(f.path);
+    if (text === null) continue;
+    let file: BackupFile;
+    try {
+      const v = validateBackupFile(JSON.parse(text));
+      if (!v.ok) continue;                               // 坏文件隔离：不拉不记戳（下轮保守重拉）
+      file = v.file;
+    } catch { continue; }
+    if (file.domain !== domain.id) continue;             // 文件头与路径不符（布局异常）：跳过
+    ctx.nextStamps[rel] = stamp;
+
+    if (domain.id === 'logs') {
+      // 纯补缺：官方日志行不可变，同 id 必同值（getAllKeys 与「从云端恢复」同口径；整表读内存）
+      const existing = new Set((await DB.getAllKeys(domain.store)).map(String));
+      const plan = planImport(existing, file.rows, domain.keyPath, 'merge');
+      await importDomainRows(domain, plan.toWrite);
+      continue;
+    }
+
+    // 只持有被拉分片对应的本机行（检视 M-002：readDomainShard 按 shardKey 直接定范围，
+    // 替代「forEachDomainShard 全域流式遍历找匹配分片」——N 个远端文件不再触发 N 次全表游标）
+    const localRows = await readDomainShard(domain, shardKey);
+    const localByKey = new Map(localRows.map((r) => [String(r[domain.keyPath]), r] as const));
+
+    if (BASELINE_DOMAINS.has(domain.id)) {
+      const base = ctx.baseline[domain.id] ?? {};
+      const remoteKeys = new Set<string>();
+      const writes: BackupRow[] = [];
+      const removes: IDBValidKey[] = [];
+      for (const r of file.rows) {
+        const k = r?.[domain.keyPath];
+        if (k === undefined || k === null || k === '') continue;
+        const key = String(k);
+        remoteKeys.add(key);
+        const act = resolveRow3way(base[key], localByKey.get(key), r);
+        if (act.kind === 'write-local') {
+          writes.push(act.row);
+          ctx.baseline[domain.id] = { ...(ctx.baseline[domain.id] ?? {}), [key]: rowHash(act.row) };
+        } else if (act.kind === 'conflict') {
+          conflicts.push({ id: `${domain.id}:${key}`, domainId: domain.id, key, rawKey: k as string | number, shardPath: rel, local: act.local, remote: act.remote });
+        }
+      }
+      // 删除传播：基线有 & 本机有 & 云端此文件无 → 云端删过 → 本机同步删 + 基线条目清掉
+      for (const r of localRows) {
+        const k = r?.[domain.keyPath];
+        if (k === undefined || k === null || k === '') continue;
+        const key = String(k);
+        if (base[key] !== undefined && !remoteKeys.has(key)) {
+          removes.push(k as IDBValidKey);
+          const nb = { ...(ctx.baseline[domain.id] ?? {}) };
+          delete nb[key];
+          ctx.baseline[domain.id] = nb;
+        }
+      }
+      if (writes.length) await importDomainRows(domain, writes);
+      if (removes.length) await DB.removeMany(domain.store, removes);
+      continue;
+    }
+
+    // 采集域（company-finance / employee-snapshots / industry-weekly）：同键取行内 ts 较新
+    const collectWrites = mergeCollectRows(localByKey, file.rows, domain.keyPath);
+    if (collectWrites.length) await importDomainRows(domain, collectWrites);
+  }
+  return conflicts;
+}
+
 async function syncTwoWay(version: string, migrated = false): Promise<CloudSyncResult> {
   const cfg = await getWebdavConfig();
   if (!cfg?.enabled) return { uploaded: 0, conflicts: 0 };
   try {
     const client = new WebdavClient(cfg);
-    const deviceId = await getDeviceId();
-    // 云端上次写入者（信息性）：面板据此提示「云端上次由哪台设备更新」；老版本对端不写 meta → 读不到即无提示
-    const metaText = await client.getFile(META_PATH);
-    if (metaText !== null) {
-      const meta = parseCloudMeta(metaText);
-      if (meta) await setWebdavState({ lastRemoteMeta: meta }).catch(() => { /* ignore */ });
-    }
-
-    const cloudWm = (await getSetting<Watermarks>(K_CLOUD_WATERMARKS)) ?? {};
-    const baseline: SyncBaseline = (await getSetting<SyncBaseline>(K_BASELINE)) ?? {};
-    const prevStamps: RemoteStamps = (await getSetting<RemoteStamps>(K_ETAGS)) ?? {};
-    const pending = await getConflicts();
-    const heldPaths = new Set(pending.map((c) => c.shardPath));
-    const pendingIds = new Set(pending.map((c) => c.id));
-
-    // —— 拉取段：只 GET「远端清单里有 + etag/lastmod 变了 + 无挂起冲突」的文件 ——
-    const remoteFiles = await client.listRecursive(['auto'], 3);
-    const remoteByPath = new Map(remoteFiles.map((f) => [f.path.join('/'), f.path] as const));
-    const cutoffs = new Map(BACKUP_DOMAINS.map((d) => [d.id, cloudCutoff(d)] as const));
-    const nextStamps: RemoteStamps = {};
-    const conflicts: ConflictItem[] = [];
-    for (const f of remoteFiles) {
-      const rel = f.path.join('/');
-      if (heldPaths.has(rel)) continue;                    // 挂起分片：不拉不推，等裁决
-      const m = matchAutoPath(rel);
-      if (!m) continue;                                    // 非备份布局文件：不碰
-      const { domain, shardKey } = m;
-      const cutoff = cutoffs.get(domain.id);
-      if (cutoff && shardKey < cutoff) continue;           // 超窗分片不拉（云端本不该有）
-      const stamp: RemoteStamp = { etag: f.etag, lastmod: f.lastmod, size: f.size };
-      const prev = prevStamps[rel];
-      // 自己上一轮上传的同长度结果不重复拉：长度比对只对采集大文件生效——用户域文件小，
-      // 同长度改值（阈值 25→30）完全可能，永远老实 GET 保正确性
-      const lenMatchesOwn = !BASELINE_DOMAINS.has(domain.id)
-        && prev?.size !== undefined && stamp.size !== undefined && stamp.size === prev.size;
-      if (!remoteFileChanged(prev, stamp) || lenMatchesOwn) {
-        nextStamps[rel] = stamp;                           // 未拉取也要回填当前戳：K_ETAGS 整体覆盖持久化，
-        continue;                                          // 漏回填会让未变文件下轮 prev 缺失 → 隔轮全量重拉
-      }
-      const text = await client.getFile(f.path);
-      if (text === null) continue;
-      let file: BackupFile;
-      try {
-        const v = validateBackupFile(JSON.parse(text));
-        if (!v.ok) continue;                               // 坏文件隔离：不拉不记戳（下轮保守重拉）
-        file = v.file;
-      } catch { continue; }
-      if (file.domain !== domain.id) continue;             // 文件头与路径不符（布局异常）：跳过
-      nextStamps[rel] = stamp;
-
-      if (domain.id === 'logs') {
-        // 纯补缺：官方日志行不可变，同 id 必同值（getAllKeys 与「从云端恢复」同口径；整表读内存）
-        const existing = new Set((await DB.getAllKeys(domain.store)).map(String));
-        const plan = planImport(existing, file.rows, domain.keyPath, 'merge');
-        await importDomainRows(domain, plan.toWrite);
-        continue;
-      }
-
-      // 只持有被拉分片对应的本机行（forEachDomainShard 流式遍历，内存安全；logs 已在上面分流）
-      let localRows: BackupRow[] = [];
-      // eslint-disable-next-line @typescript-eslint/require-await -- 接口要求 Promise；命中分片只是赋值
-      await forEachDomainShard(domain, async (shard) => {
-        if (shard.shardKey === shardKey) localRows = shard.rows;
-      });
-      const localByKey = new Map(localRows.map((r) => [String(r[domain.keyPath]), r] as const));
-
-      if (BASELINE_DOMAINS.has(domain.id)) {
-        const base = baseline[domain.id] ?? {};
-        const remoteKeys = new Set<string>();
-        const writes: BackupRow[] = [];
-        const removes: IDBValidKey[] = [];
-        for (const r of file.rows) {
-          const k = r?.[domain.keyPath];
-          if (k === undefined || k === null || k === '') continue;
-          const key = String(k);
-          remoteKeys.add(key);
-          const act = resolveRow3way(base[key], localByKey.get(key), r);
-          if (act.kind === 'write-local') {
-            writes.push(act.row);
-            baseline[domain.id] = { ...(baseline[domain.id] ?? {}), [key]: rowHash(act.row) };
-          } else if (act.kind === 'conflict') {
-            conflicts.push({ id: `${domain.id}:${key}`, domainId: domain.id, key, rawKey: k as string | number, shardPath: rel, local: act.local, remote: act.remote });
-          }
-        }
-        // 删除传播：基线有 & 本机有 & 云端此文件无 → 云端删过 → 本机同步删 + 基线条目清掉
-        for (const r of localRows) {
-          const k = r?.[domain.keyPath];
-          if (k === undefined || k === null || k === '') continue;
-          const key = String(k);
-          if (base[key] !== undefined && !remoteKeys.has(key)) {
-            removes.push(k as IDBValidKey);
-            const nb = { ...(baseline[domain.id] ?? {}) };
-            delete nb[key];
-            baseline[domain.id] = nb;
-          }
-        }
-        if (writes.length) await importDomainRows(domain, writes);
-        if (removes.length) await DB.removeMany(domain.store, removes);
-        continue;
-      }
-
-      // 采集域（company-finance / employee-snapshots / industry-weekly）：同键取行内 ts 较新
-      const collectWrites = mergeCollectRows(localByKey, file.rows, domain.keyPath);
-      if (collectWrites.length) await importDomainRows(domain, collectWrites);
-    }
-
-    // —— 上传段：云端水位线增量；挂起冲突的分片整片跳过（含本轮拉取新产生的冲突） ——
-    const nextQueue = [...pending, ...conflicts.filter((c) => !pendingIds.has(c.id))];
-    const uploadHeld = new Set(nextQueue.map((c) => c.shardPath));
-    let uploaded = 0;
-    const uploadedUserDomains = new Set<string>();
-    for (const domain of BACKUP_DOMAINS) {
-      const cutoff = cutoffs.get(domain.id);
-      await forEachDomainShard(domain, async (shard) => {
-        if (cutoff && shard.shardKey < cutoff) return;         // 超窗：不上传（云端清理在后统一做）
-        const path = davSegments('auto', undefined, domain, shard.shardKey);
-        const rel = path.join('/');
-        if (uploadHeld.has(rel)) return;                       // 挂起分片不上传
-        const wm: Record<string, WatermarkEntry> = cloudWm[domain.id] ?? {};
-        const unchanged = !shardChanged(wm[shard.shardKey], shard.rows);
-        if (unchanged && remoteByPath.has(rel)) return;        // 内容没变且云端还在：跳过
-        await client.ensureDir(path.slice(0, -1));
-        const plan = makeShardPlan(domain, shard, autoPath(domain, shard.shardKey), version, Date.now());
-        await client.putFile(path, plan.json);
-        wm[shard.shardKey] = plan.watermark;
-        cloudWm[domain.id] = wm;
-        uploaded++;
-        // 记录上传长度：下轮拉取时采集大文件可按「同长度 = 自己上传的结果」跳过（用户域仍老实 GET）
-        nextStamps[rel] = { size: plan.json.length };
-        // 用户域是单文件域：整文件上传成功 → 基线对齐到当前本机内容
-        if (BASELINE_DOMAINS.has(domain.id)) uploadedUserDomains.add(domain.id);
-      });
-    }
-    for (const id of uploadedUserDomains) {
-      const d = getDomain(id) as BackupDomainMeta;
-      const rows = (await exportDomainRows(d)).filter((r) => (d.keepRow ? d.keepRow(r) : true));
-      baseline[id] = makeBaselineForDomain(rows, d.keyPath);
-    }
+    const ctx = await loadSyncContext(version, client);
+    const pulled = await pullRemoteChanges(ctx);
+    const { uploaded, nextQueue } = await uploadShards(ctx, pulled);
 
     // 超窗清理：扫本轮列出的远端清单（不是猜分片键——反解不出分片键的文件不动，只认
     // davSegments 命名的文件，避免误删网盘上的其他东西）
-    for (const domain of BACKUP_DOMAINS) {
-      const cutoff = cutoffs.get(domain.id);
-      if (!cutoff) continue;
-      const wm = cloudWm[domain.id];
-      if (wm) for (const k of Object.keys(wm)) if (k < cutoff) delete wm[k];
-      // 有 cutoff 的必然是分片域：用窗口键本身当占位分片键，保证拿到的是目录段（'all' 会走单文件形态）
-      const dir = davSegments('auto', undefined, domain, cutoff).slice(0, -1).join('/');
-      for (const f of remoteFiles) {
-        const rp = f.path.join('/');
-        if (!rp.startsWith(`${dir}/`)) continue;
-        const key = shardKeyFromFileName(domain, f.name);
-        if (!key || key >= cutoff) continue;
-        await client.deleteRec(f.path).catch((e) => log.warn(`云端超窗分片删除失败：${rp}`, e));
-      }
-    }
+    await cleanupOverWindow(ctx);
 
     // —— 收尾持久化 ——
-    await setSetting(K_CLOUD_WATERMARKS, cloudWm);
-    await setSetting(K_BASELINE, baseline);
-    await setSetting(K_ETAGS, nextStamps);
-    await setSetting(K_CONFLICTS, nextQueue);
-    await setWebdavState({ lastSyncAt: Date.now(), lastError: null });
-    if (migrated) await cleanupLegacyCloud(client);
-    await client.putFile(META_PATH, JSON.stringify({
-      format: CLOUD_META_FORMAT, metaVer: 1, deviceId, appVersion: version, lastSyncAt: Date.now(),
+    await persistSyncState(ctx, nextQueue);
+    if (migrated) await cleanupLegacyCloud(ctx.client);
+    await ctx.client.putFile(META_PATH, JSON.stringify({
+      format: CLOUD_META_FORMAT, metaVer: 1, deviceId: ctx.deviceId, appVersion: version, lastSyncAt: Date.now(),
     })).catch((e) => log.warn('meta.json 写入失败（不影响备份结果，下轮重写）', e));
     return { uploaded, conflicts: nextQueue.length };
   } catch (e) {
@@ -349,6 +330,71 @@ async function syncTwoWay(version: string, migrated = false): Promise<CloudSyncR
     await setWebdavState({ lastSyncAt: Date.now(), lastError: error }).catch(() => { /* ignore */ });
     return { uploaded: 0, error, conflicts: 0 };
   }
+}
+
+/** 上传段：云端水位线增量；挂起冲突的分片整片跳过；用户域整文件上传成功后基线对齐到本机内容。
+ *  返回上传文件数与最终挂起队列（= 旧挂起 + 本轮新增，供收尾落库与冲突计数）。 */
+async function uploadShards(ctx: SyncContext, newConflicts: ConflictItem[]): Promise<{ uploaded: number; nextQueue: ConflictItem[] }> {
+  const nextQueue = [...ctx.pending, ...newConflicts.filter((c) => !ctx.pendingIds.has(c.id))];
+  const uploadHeld = new Set(nextQueue.map((c) => c.shardPath));
+  let uploaded = 0;
+  const uploadedUserDomains = new Set<string>();
+  for (const domain of BACKUP_DOMAINS) {
+    const cutoff = ctx.cutoffs.get(domain.id);
+    await forEachDomainShard(domain, async (shard) => {
+      if (cutoff && shard.shardKey < cutoff) return;         // 超窗：不上传（云端清理在后统一做）
+      const path = davSegments('auto', undefined, domain, shard.shardKey);
+      const rel = path.join('/');
+      if (uploadHeld.has(rel)) return;                       // 挂起分片不上传
+      const wm: Record<string, WatermarkEntry> = ctx.cloudWm[domain.id] ?? {};
+      const unchanged = !shardChanged(wm[shard.shardKey], shard.rows);
+      if (unchanged && ctx.remoteByPath.has(rel)) return;    // 内容没变且云端还在：跳过
+      await ctx.client.ensureDir(path.slice(0, -1));
+      const plan = makeShardPlan(domain, shard, autoPath(domain, shard.shardKey), ctx.version, Date.now());
+      await ctx.client.putFile(path, plan.json);
+      wm[shard.shardKey] = plan.watermark;
+      ctx.cloudWm[domain.id] = wm;
+      uploaded++;
+      // 记录上传长度：下轮拉取时采集大文件可按「同长度 = 自己上传的结果」跳过（用户域仍老实 GET）
+      ctx.nextStamps[rel] = { size: plan.json.length };
+      // 用户域是单文件域：整文件上传成功 → 基线对齐到当前本机内容
+      if (BASELINE_DOMAINS.has(domain.id)) uploadedUserDomains.add(domain.id);
+    });
+  }
+  for (const id of uploadedUserDomains) {
+    const d = getDomain(id) as BackupDomainMeta;
+    const rows = (await exportDomainRows(d)).filter((r) => (d.keepRow ? d.keepRow(r) : true));
+    ctx.baseline[id] = makeBaselineForDomain(rows, d.keyPath);
+  }
+  return { uploaded, nextQueue };
+}
+
+/** 超窗清理：按云端保留窗口（cloudCutoff）删除远端超期分片；水位线同步裁剪（收尾一起落库） */
+async function cleanupOverWindow(ctx: SyncContext): Promise<void> {
+  for (const domain of BACKUP_DOMAINS) {
+    const cutoff = ctx.cutoffs.get(domain.id);
+    if (!cutoff) continue;
+    const wm = ctx.cloudWm[domain.id];
+    if (wm) for (const k of Object.keys(wm)) if (k < cutoff) delete wm[k];
+    // 有 cutoff 的必然是分片域：用窗口键本身当占位分片键，保证拿到的是目录段（'all' 会走单文件形态）
+    const dir = davSegments('auto', undefined, domain, cutoff).slice(0, -1).join('/');
+    for (const f of ctx.remoteFiles) {
+      const rp = f.path.join('/');
+      if (!rp.startsWith(`${dir}/`)) continue;
+      const key = shardKeyFromFileName(domain, f.name);
+      if (!key || key >= cutoff) continue;
+      await ctx.client.deleteRec(f.path).catch((e) => log.warn(`云端超窗分片删除失败：${rp}`, e));
+    }
+  }
+}
+
+/** 收尾持久化：云端水位线 / 基线 / etag 快照 / 冲突队列 / 面板状态（一轮的全部结果在此落库） */
+async function persistSyncState(ctx: SyncContext, nextQueue: ConflictItem[]): Promise<void> {
+  await setSetting(K_CLOUD_WATERMARKS, ctx.cloudWm);
+  await setSetting(K_BASELINE, ctx.baseline);
+  await setSetting(K_ETAGS, ctx.nextStamps);
+  await setSetting(K_CONFLICTS, nextQueue);
+  await setWebdavState({ lastSyncAt: Date.now(), lastError: null });
 }
 
 // —— 远端 meta.json（信息性设备标记）：面板展示「云端上次由谁更新」；不做任何拦截 ——
@@ -467,11 +513,15 @@ export async function maybeAutoBackup(channel: BackupChannel): Promise<BackupRun
   }
   try {
     await DB.init();
-    const enabled = (await getSetting<boolean>(K_AUTO_ENABLED)) ?? true;
-    if (!enabled) return null;
-    const last = (await getSetting<number>(K_LAST_AUTO)) ?? 0;
-    if (channel !== 'alarm' && Date.now() - last < AUTO_THROTTLE_MS) return null;
-    return await runAutoBackup();
+    // 节流时钟的读取必须在锁内：两个触发点几乎同时到达时，抢到锁的那轮会把 lastAutoAt 推到现在，
+    // 排到锁后的那轮读到的就是新值 → 直接被节流挡掉（锁外读的话两轮都读到 0，仍会并发全量重写）
+    return await withBackupLock(async () => {
+      const enabled = (await getSetting<boolean>(K_AUTO_ENABLED)) ?? true;
+      if (!enabled) return null;
+      const last = (await getSetting<number>(K_LAST_AUTO)) ?? 0;
+      if (channel !== 'alarm' && Date.now() - last < AUTO_THROTTLE_MS) return null;
+      return runAutoBackupUnlocked();
+    });
   } catch (e) {
     const msg = `自动备份失败（${channel}）：${(e as Error)?.message ?? String(e)}`;
     log.warn(msg, e);
@@ -482,7 +532,7 @@ export async function maybeAutoBackup(channel: BackupChannel): Promise<BackupRun
 
 // —— 手动完整备份（manual 时间戳轮次；云端镜像 + 远端滚窗，需求 §6.2/§8） ——
 
-export async function runManualBackup(): Promise<ManualRunResult> {
+async function runManualBackupUnlocked(): Promise<ManualRunResult> {
   await DB.init();
   const stamp = roundStamp();
   const version = appVersion();
@@ -491,9 +541,8 @@ export async function runManualBackup(): Promise<ManualRunResult> {
   const cloudOnly = !!cfg?.enabled;
 
   // 云端在前，两段互不阻塞。本地段：云备份模式下整体跳过（2026-12-06，用户实测「完整备份连下 11 个
-  // 下载(N).json」）——SW 落盘只能走 data: URL，Chromium 忽略 filename 参数（与 auto 走云端-only 同一个根因），
-  // 且云端 manual/<轮次> 已是带滚窗的时间点归档，本地重复归档只有噪音没有收益；未启用 WebDAV 时本地段
-  // 是唯一归档层，照常落盘（仍有文件名丢失的 Chromium 限制，见 writeManualRound 注释）。
+  // 下载(N).json」——本地重复归档只有噪音没有收益，云端 manual/<轮次> 已是带滚窗的时间点归档）；
+  // 未启用 WebDAV 时本地段是唯一归档层，照常落盘。
   const cloud = await mirrorManualRound(stamp, version, migrated);
   const local = cloudOnly
     ? { files: 0, localSkipped: true, localSkipReason: 'cloud' as const }
@@ -504,6 +553,11 @@ export async function runManualBackup(): Promise<ManualRunResult> {
     await setSetting(K_LAST_MANUAL, Date.now());
   }
   return { stamp, ...local, ...cloud };
+}
+
+/** 对外入口：与自动备份共用单飞锁（两轮同时落盘会互相顶掉下载条目）。 */
+export function runManualBackup(): Promise<ManualRunResult> {
+  return withBackupLock(runManualBackupUnlocked);
 }
 
 /** 完整备份结果 → 提示文案与级别。各段如实汇报：跑没跑、成没成、为什么。 */
@@ -560,8 +614,7 @@ async function mirrorManualRound(stamp: string, version: string, migrated = fals
 
 /** 本地 manual 轮次：逐分片落盘、登记自建文件、滚窗清理（需求 §6.2）。
  *  没有 downloads API（PWA / 预览页）→ 整段跳过，不算失败。
- *  ⚠ SW 落盘走 data: URL，Chromium 忽略 filename → 文件落成「下载 (N).json」（Chromium 已知问题）。
- *  云备份模式已整体跳过本段；纯本地模式（未配置网盘）没有别的归档层，只能接受这个限制。
+ *  文件名由 downloadName 监听器兜底（2026-12-09）：Chromium 150+ 对 blob:/data: URL 忽略 filename 参数。
  *  中途失败不往上抛：已写出的文件是自建文件，照常登记进轮次——不登记就永远不进滚窗清理。 */
 async function writeManualRound(stamp: string, version: string): Promise<LocalOutcome> {
   const downloads = chromeApi()?.downloads;

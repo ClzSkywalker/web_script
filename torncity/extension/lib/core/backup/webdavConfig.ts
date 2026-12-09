@@ -2,6 +2,7 @@
 // 凭据只存本机 chrome.storage.local，永不进 IndexedDB settings、永不入备份文件（需求 §1/§8）。
 // 与 webdav.ts（纯协议，Node 可测）分离：本文件带存储/权限副作用（chrome 全局），不可被单测导入。
 import { chromeApi } from '../chrome';
+import { webLocks } from '../locks';
 import { parseOrigin } from './davError';
 import type { WebdavConfig } from './webdav';
 import { logger } from '../log';
@@ -52,11 +53,19 @@ export async function getWebdavState(): Promise<WebdavState> {
 }
 
 export async function setWebdavState(patch: Partial<WebdavState>): Promise<void> {
-  const cur = await getWebdavState();
-  const next = { ...cur, ...patch };
-  const c = chromeApi();
-  if (c?.storage?.local) { await c.storage.local.set({ webdavState: next }); return; }
-  if (typeof localStorage !== 'undefined') localStorage.setItem(LS_KEY + '.state', JSON.stringify(next));
+  // 读-改-写包进 Web Lock（检视 L-005）：SW 的 syncTwoWay 与页面面板并发更新 lastSyncAt/lastError
+  // 时，无锁的后写者会整对象覆盖掉前写者的字段。锁名与 api 闸门同族（tci: 前缀，同起源互斥）；
+  // 无 Web Locks 的环境（Node 单测/预览）退回原无锁语义。
+  const run = async (): Promise<void> => {
+    const cur = await getWebdavState();
+    const next = { ...cur, ...patch };
+    const c = chromeApi();
+    if (c?.storage?.local) { await c.storage.local.set({ webdavState: next }); return; }
+    if (typeof localStorage !== 'undefined') localStorage.setItem(LS_KEY + '.state', JSON.stringify(next));
+  };
+  const locks = webLocks();
+  if (typeof locks?.request === 'function') { await locks.request('tci:webdav-state', run); return; }
+  await run();
 }
 
 /** 按用户填写的网盘 origin 申请 optional host 权限（需在用户手势上下文中调用）。

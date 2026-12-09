@@ -1,6 +1,11 @@
 // 扫货域 · 类型与默认值（需求 docs/weav3r/需求文档-扫货.md v0.4；技术文档 §3/§4）
 // 两套配置模型（D7）：A = 官方回收价（基准来自内置物品表 sellPrice），B = 市场价（weav3r 实时返回）。
 // 阈值形态（D8）：每层 = $/% 任一满足，且必须 ≥ 配置级「最低收益额」AND 底线。
+//
+// 价格体系（2026-12-08 架构修订）：回收价与市场价在底层是两套独立体系，
+// 见 lib/deals/prices.ts 与 docs/weav3r/价格体系-分层规范.md；本文件只持有 PriceBook，不做跨体系取值。
+import type { PriceBook } from './prices';
+export type { MarketQuote, PriceBook, RecycleQuote } from './prices';
 
 /** 价格基准来源：A 固定 sellPrice（内置物品表）；B 二选一（weav3r 完整查询实时返回） */
 export type SubBase = 'sellPrice' | 'market_price' | 'bazaar_average';
@@ -87,7 +92,9 @@ export interface DealsItem {
   ov?: { showAmt: number; showPct: number; notifyAmt: number; notifyPct: number; qtyMin: number };
   /** 持久屏蔽该物品 × 卖家（D19）——状态机之前过滤 */
   ignoredSellers: number[];
-  /** 上次已知基准价（A8：filler 粗筛用；完整查询后回写） */
+  /** 两套价格体系并列存放（A8：filler 粗筛用；完整查询后各自回写自己的体系，互不填充） */
+  priceBook?: PriceBook;
+  /** @deprecated 旧版单基准缓存；仅作迁移兼容读取，新代码一律用 priceBook */
   lastKnownBase?: { value: number; source: SubBase; at: number };
   /** 404 物品失效标记（O7 实测：404 = Item not found；复活入口在物品池） */
   invalid?: boolean;
@@ -149,8 +156,10 @@ export interface DealListing {
   sellerName: string | null;
   qty: number;
   price: number;
-  /** last_checked（Unix 秒） */
+  /** last_checked（Unix 秒）：本轮数据核实时刻，过期灰显 / 去重仍用它 */
   checkedAt: number;
+  /** 首次扫到该卖家本物品的挂单时刻（Unix 秒）：重复扫描沿用，列表排序/展示用它；旧快照可能没有 */
+  firstSeenAt?: number;
 }
 
 /** 每物品最近一次完整查询快照（deals_meta.listings，UI 卡片/列表数据源；不进备份） */

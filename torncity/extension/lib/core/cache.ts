@@ -41,6 +41,8 @@ export interface CacheStore {
   put(row: CacheRow): Promise<void>;
   remove(key: string): Promise<void>;
   keys(): Promise<string[]>;
+  /** 整表清空（clearAllCaches 用）；可选——未实现时回退逐条 remove */
+  clear?(): Promise<void>;
 }
 
 const idbStore: CacheStore = {
@@ -63,6 +65,9 @@ const idbStore: CacheStore = {
   },
   async keys() {
     try { return (await DB.getAllKeys('cache')).map(String); } catch { return []; }
+  },
+  async clear() {
+    try { await DB.clear('cache'); } catch { /* 写失败不影响业务结果 */ }
   },
 };
 
@@ -243,9 +248,10 @@ export function clearMemoryCaches(): void {
   mem.clear();
 }
 
-/** 清空全部缓存（内存 + L2 整表） */
+/** 清空全部缓存（内存 + L2 整表）；L2 走单事务 clear，旧 store 未实现 clear 时回退逐条 remove */
 export async function clearAllCaches(): Promise<void> {
   mem.clear();
+  if (typeof store.clear === 'function') { await store.clear(); return; }
   for (const k of await store.keys()) await store.remove(k);
 }
 

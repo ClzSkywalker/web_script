@@ -1,4 +1,5 @@
 // IndexedDB 封装（库名 torn-company-helper）—— 与旧 js/core/db.js 等价
+// v14：新增 locked_items（锁定物品；key = 'u:<armoryid>' | 't:<itemId>'，需求 docs/锁定物品/方案.md §1）
 // v1 表：settings / snapshots / xan_cache / positions_cache / employee_notes
 // v2 表：finance_daily（经营数据模块，每日一条，keyPath date；需求 docs/经营数据/需求文档.md §3）
 // v3 表：faction_targets（帮派战目标看板，每帮派一条快照，keyPath factionId；需求 docs/帮派战目标看板/需求文档.md）
@@ -26,12 +27,13 @@ export type StoreName = 'settings' | 'snapshots' | 'xan_cache' | 'positions_cach
   | 'industry_company' | 'industry_prev' | 'industry_week' | 'industry_meta' | 'industry_company_staff'
   | 'headhunt_player' | 'headhunt_run'
   | 'watch_target' | 'watch_event'
-  | 'deals_items' | 'deals_seen' | 'deals_events' | 'deals_meta';
+  | 'deals_items' | 'deals_seen' | 'deals_events' | 'deals_meta'
+  | 'locked_items';
 
 export const DB = {
   db: null as IDBDatabase | null,
   NAME: 'torn-company-helper',
-  VERSION: 13,
+  VERSION: 14,
 
   init(): Promise<IDBDatabase> {
     if (this.db) return Promise.resolve(this.db);
@@ -139,6 +141,11 @@ export const DB = {
         if (!db.objectStoreNames.contains('cache')) {
           const cacheStore = db.createObjectStore('cache', { keyPath: 'key' });
           cacheStore.createIndex('exp', 'exp');
+        }
+        // v14：锁定物品（docs/锁定物品/方案.md）。主键 key = 'u:<armoryid>' | 't:<itemId>'，
+        // 单文件备份域 locked-items；行内含锁定快照（§4.3），物品消失后仍能展示锁的是什么。
+        if (!db.objectStoreNames.contains('locked_items')) {
+          db.createObjectStore('locked_items', { keyPath: 'key' });
         }
         // v7 迁移：旧版把缓存写在 settings（prices:cache / econ:items / econ:quotes），还进过备份域；
         // 缓存可再生，直接删掉不迁移，避免陈旧报价残留
@@ -274,6 +281,11 @@ export const DB = {
     for (const name of Array.from(this.db.objectStoreNames)) {
       await this._wrap(this._tx(name as StoreName, 'readwrite').clear());
     }
+  },
+
+  /** 清空单个 store（单事务 clear；cache 整表清扫等场景，替代逐条 remove 的 N 次事务） */
+  async clear(storeName: StoreName): Promise<void> {
+    await this._wrap(this._tx(storeName, 'readwrite').clear());
   },
 };
 

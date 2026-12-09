@@ -1,6 +1,8 @@
 // 备份编排（lib/core/backup/io.ts · runManualBackup / runAutoBackup）：fake-indexeddb 跑真实的读库与 settings 读写。
-// 由来（2026-12-05）：PWA 里点「完整备份」报「downloads API 不可用（权限缺失或非扩展环境）」——完整备份把本地落盘
-// 放在云端上传之前且必做，而 PWA 是普通网页，没有 chrome.downloads。
+// 由来（2026-12-05）：PWA 里点「完整备份」报「downloads API 不可用（权限缺失或非扩展环境）」——当年完整备份
+// 必做本地落盘，而 PWA 是普通网页，没有 chrome.downloads。
+// 2026-12-09 起的形态：自动备份 = 仅云端（未配置 WebDAV 直接不跑，零本地文件）；「完整备份」手动触发，
+// 已启用网盘 → 只落云端 manual/<轮次>，未启用 → 落本地 manual/<轮次>（唯一归档层）。
 // 环境模型分两种形态：
 //   PWA   —— 没有 chrome 全局，WebDAV 配置在 localStorage
 //   扩展  —— chrome.storage.local + chrome.downloads（下载只记录调用，不落盘）
@@ -9,7 +11,8 @@ import 'fake-indexeddb/auto';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { getPatcher } from 'webdav';
 import { DB, getSetting, setSetting } from '../lib/core/db';
-import { listConflicts, manualBackupToast, resolveConflicts, runAutoBackup, runManualBackup } from '../lib/core/backup/io';
+import { listConflicts, manualBackupToast, maybeAutoBackup, resolveConflicts, runAutoBackup, runManualBackup } from '../lib/core/backup/io';
+import { uiClosed, uiOpened } from '../lib/core/backup/uiGate';
 import { cloudCutoff, getDomain, rowHash } from '../lib/core/backup/registry';
 import { WebdavClient } from '../lib/core/backup/webdav';
 import { must } from './must';
@@ -184,6 +187,7 @@ describe('runManualBackup · 完整备份云端优先、本地按能力降级', 
     expect(dav.files()).toEqual([
       `${round}/company/employee-notes.json`, `${round}/company/finance-2024.json`, `${round}/company/finance-2025.json`,
       `${round}/deals-items.json`, `${round}/economy-config.json`, `${round}/settings.json`, `${round}/watch-targets.json`,
+      `${round}/locked-items.json`,
     ].sort());
     // 已移除备份域的 store（faction_targets / training_daily）数据再在库里也不产生备份文件
     expect(dav.files().some((f) => f.includes('faction-targets') || f.includes('training-snapshots'))).toBe(false);
@@ -206,7 +210,7 @@ describe('runManualBackup · 完整备份云端优先、本地按能力降级', 
     const ext = asExtension(); fakeDav();
     const r = await runManualBackup();
     // 云端：相对 WebDAV 根的路径；本地：云备份模式下完整备份不再写下载目录
-    expect(r).toMatchObject({ files: 0, localSkipped: true, localSkipReason: 'cloud', cloudFiles: 7 });
+    expect(r).toMatchObject({ files: 0, localSkipped: true, localSkipReason: 'cloud', cloudFiles: 8 });
     expect(ext.downloads).toEqual([]);                    // 一个下载都不该有
     expect(r.localError).toBeUndefined();
     expect(r.cloudError).toBeUndefined();
@@ -217,17 +221,18 @@ describe('runManualBackup · 完整备份云端优先、本地按能力降级', 
     const ext = asExtension(null);
     const r = await runManualBackup();
     expect(r.cloudFiles).toBeUndefined();                 // 没有云端副本
-    expect(r).toMatchObject({ files: 7 });                // 移除备份域后：公司三文件 + deals-items + economy-config + settings + watch-targets
+    expect(r).toMatchObject({ files: 8 });                // 移除备份域后：公司三文件 + deals-items + economy-config + settings + watch-targets + locked-items
     expect(r.localSkipped).toBeUndefined();
     expect(r.localError).toBeUndefined();
     expect(ext.downloads.map((d) => d.filename).sort()).toEqual([
       `TornWorkbench/manual/${r.stamp}/company/employee-notes.json`, `TornWorkbench/manual/${r.stamp}/company/finance-2024.json`,
       `TornWorkbench/manual/${r.stamp}/company/finance-2025.json`, `TornWorkbench/manual/${r.stamp}/deals-items.json`, `TornWorkbench/manual/${r.stamp}/economy-config.json`,
       `TornWorkbench/manual/${r.stamp}/settings.json`, `TornWorkbench/manual/${r.stamp}/watch-targets.json`,
+      `TornWorkbench/manual/${r.stamp}/locked-items.json`,
     ].sort());
     const last = (await getSetting<{ stamp: string; fileIds: number[] }[]>('backup.manualRounds'))?.at(-1);
     expect(last?.stamp).toBe(r.stamp);
-    expect(last?.fileIds).toHaveLength(7);
+    expect(last?.fileIds).toHaveLength(8);
   });
 
   it('云端认证失败：没有云端副本，错误带回来（云模式下本地段本就跳过，不算失败）', async () => {
@@ -252,13 +257,21 @@ describe('runManualBackup · 完整备份云端优先、本地按能力降级', 
   });
 });
 
-describe('runAutoBackup · PWA 未启用 WebDAV', () => {
-  it('没有 downloads 时不假装成功：明确返回「本地跳过」并记下原因（回归：此前误报「数据无变化，备份已是最新」）', async () => {
+describe('runAutoBackup · 未启用 WebDAV（2026-12-09 用户决策：自动备份 = 云端备份，未配置即不跑）', () => {
+  it('PWA 未配置 → 直接跳过：零云端、零本地，且 lastError 保持原样（没配网盘是正常状态不是错误；回归：此前本地落盘误报「数据无变化，备份已是最新」）', async () => {
     asPwa(null);
+    await setSetting('backup.lastError', '旧错误应保持原样');
     const r = await runAutoBackup();
-    expect(r).toMatchObject({ wroteFiles: 0, localSkipped: true });
+    expect(r).toMatchObject({ wroteFiles: 0, localSkipped: true, localSkipReason: 'no-webdav' });
     expect(r.cloud).toBeUndefined();
-    expect(String(await getSetting('backup.lastError'))).toContain('不支持写入下载目录');
+    expect(await getSetting<string>('backup.lastError')).toBe('旧错误应保持原样');
+  });
+
+  it('扩展端同样如此：自动备份不发一个 chrome.downloads.download（回归：装好扩展点开弹窗连落 10 个文件）', async () => {
+    const ext = asExtension(null);
+    const r = await runAutoBackup();
+    expect(r).toMatchObject({ wroteFiles: 0, localSkipped: true, localSkipReason: 'no-webdav' });
+    expect(ext.downloads).toEqual([]);
   });
 });
 
@@ -623,5 +636,73 @@ describe('轻量同步 · auto 通道双向化（P3）', () => {
     expect(meta.format).toBe('torn-workbench-backup-meta');
     expect(typeof meta.deviceId).toBe('string');
     expect(meta.deviceId.length).toBeGreaterThan(0);
+  });
+});
+
+// 2026-12-09 v0.17.8：自动备份改为「仅云端」——未配置 WebDAV 直接不跑（上方 describe），本地自动落盘
+// 分支连同「空分片不落盘」回归一起删除（手动段本来就全量写）。这里保留三条仍然成立的行为。
+describe('自动备份云端一轮 · 单飞 · 手动落盘弹窗门控', () => {
+  /** 清库后只留一行经营数据 + 一行设置 */
+  async function freshLocalDb() {
+    await DB.clearAll();
+    await setSetting('backup.layoutVer', 5);
+    await setSetting('backup.autoEnabled', true);
+    await setSetting('backup.lastAutoAt', 0);
+    await DB.put('settings', { key: 'xanRed', value: 2 });
+    await DB.put('finance_daily', { date: '2025-06-15', ts: Date.UTC(2025, 5, 15) / 1000, source: 'collect', raw: {} });
+  }
+
+  it('自动备份走云端：WebDAV 已配置 → 分片上传网盘，下载目录零文件', async () => {
+    const ext = asExtension(WD);
+    const dav = fakeDav();
+    await freshLocalDb();
+    const r = await runAutoBackup();
+    expect(r.cloud?.error).toBeUndefined();
+    expect(dav.files().length).toBeGreaterThan(0);
+    expect(ext.downloads).toEqual([]);
+  });
+
+  it('两个触发点同时到达：Web Lock 串行化，后到的那轮被 24h 节流挡掉，云端只传一轮', async () => {
+    const ext = asExtension(WD);
+    const dav = fakeDav();
+    await freshLocalDb();
+    const lockNames: string[] = [];
+    // 按锁名各自成链（真实 Web Locks 语义）：syncTwoWay 持 tci:backup-run 期间会嵌套请求 tci:webdav-state
+    // （setWebdavState），单条全局链会把嵌套锁排到自身之后 → 死锁。
+    const chains = new Map<string, Promise<unknown>>();
+    vi.stubGlobal('navigator', {
+      locks: {
+        request: <T>(name: string, cb: () => Promise<T>) => {
+          lockNames.push(name);
+          const prev = chains.get(name) ?? Promise.resolve();
+          const p = prev.then(() => cb());
+          chains.set(name, p.then(() => undefined, () => undefined));
+          return p;
+        },
+      },
+    });
+    const [a, b] = await Promise.all([maybeAutoBackup('page'), maybeAutoBackup('page')]);
+    expect([a, b].filter((r) => r !== null)).toHaveLength(1);   // 只有一轮真跑
+    expect(lockNames.filter((n) => n === 'tci:backup-run')).toEqual(['tci:backup-run', 'tci:backup-run']);
+    expect(dav.files().length).toBeGreaterThan(0);              // 真跑的那轮正常上传
+    expect(ext.downloads).toEqual([]);                          // 自动备份不发本地下载
+  });
+
+  it('手动完整备份落盘前等 action popup 关闭：门控在 saveFile 这一层（自动备份不写本地，不再过门控），SW 内部直调点也拦得住', async () => {
+    const ext = asExtension(null);
+    await freshLocalDb();
+    uiOpened();
+    try {
+      const p = runManualBackup();
+      await new Promise((r) => setTimeout(r, 30));
+      expect(ext.downloads).toEqual([]);                  // 弹窗还开着：一个下载都不发
+      uiClosed();
+      const r = await p;
+      expect(r.localError).toBeUndefined();
+      expect(r.files).toBeGreaterThan(0);                 // 关掉后照常落盘（manual 时间戳轮次）
+      expect(ext.downloads.length).toBeGreaterThan(0);
+    } finally {
+      uiClosed();                                         // 兜底归零，不污染后面的用例
+    }
   });
 });

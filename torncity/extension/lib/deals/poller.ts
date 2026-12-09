@@ -8,6 +8,7 @@
 // 合规：只读 weav3r.dev 官方公开 API；自压 = 官方 90%（filler 540/1800、完整查询 54/108，匿名/注册 key）；
 //       池子不设上限，池子装不进额度时拉长周期至额度内（需求 §5）；429 按 Retry-After 挂桶；连续失败即停。
 import { DB, getSetting, setSetting, cloneable } from '../core/db';
+import { chromeApi } from '../core/chrome';
 import { webLocks } from '../core/locks';
 import { logger } from '../core/log';
 import { catalogItemName, catalogItemSellPrice, loadCatalog } from '../catalog';
@@ -16,7 +17,9 @@ import {
   DealsApiError, bucketUsage, fetchFiller, fetchFull, suspendBuckets, w3bKeyStore,
 } from './client';
 import { runDedup, type DedupRow } from './dedup';
+import { stampFirstSeen } from './firstSeen';
 import { deliverAlerts, notifyBroken, notifyInfo, sentInLastMinute, suppressedPending } from './notify';
+import { marketQuote, recycleQuote, type PriceBook } from './prices';
 import { effectiveThresholds, estimateBase, evaluate, evaluateGroup, aggregateRows, groupBySeller, fmtMoney, pickBase } from './threshold';
 import {
   DEFAULT_SETTINGS, EMPTY_META, type DealsEvent, type DealsItem, type DealsMeta, type DealsSeen,
@@ -33,7 +36,7 @@ export const DEALS_ALIVE_LOCK = 'tci:deals-alive';
 /** 手动刷新复用窗口上限（F2 #5）：目标间隔更短时跟着缩，否则 15s 档按钮永远命中缓存 */
 const REFRESH_REUSE_MAX_MS = 60_000;
 const QUEUE_MAX_WAIT_MS = 2 * 60_000;           // A6：积压超 2 分钟的队尾放弃并记命中即售（不再按轮数）
-const FILLER_CONCURRENCY = 8;                   // 到期分片并发：15s 档 250 件 ≈ 1000 次/分，4 并发不够
+const FILLER_CONCURRENCY = 4;                   // 到期分片并发：8 并发实测 429 偏多，降回 4 观察（2026-12-09）
 /** 命中即查的预算闸（占本拍 full 预算的比例）：预算过半即回落到批次末按点位统一排序，
  *  保住「命中高峰期点位最高的优先精查」；预算充裕（典型场景每拍命中一两个）时永远立即精查。 */
 const IMMEDIATE_FULL_RATIO = 0.5;
@@ -138,13 +141,32 @@ export async function appendEvents(evs: Omit<DealsEvent, 'id'>[]): Promise<void>
 }
 export async function pruneEvents(): Promise<void> {
   await DB.init();
-  const rows = (await DB.getAll<DealsEvent>('deals_events')).sort((a, b) => b.at - a.at);
+  // ① 过期行（at < cutoff）：索引范围 [0, cutoff) 一次拿齐
   const cutoff = Date.now() - EVENTS_MAX_AGE_MS;
-  const dead = rows.filter((e, i) => (i >= EVENTS_KEEP || e.at < cutoff) && e.id != null).map((e) => e.id as number);
-  if (dead.length) await DB.removeMany('deals_events', dead);
-  // deals_seen TTL（7 天）：lastSeenAt 太旧的记录清掉，防止幽灵记录参与对账
+  const expired: IDBValidKey[] = [];
+  await DB.iterate<DealsEvent>('deals_events', {
+    indexName: 'by_at',
+    range: IDBKeyRange.upperBound(cutoff, true),
+    onRow: (_v, k) => { expired.push(k); },
+  });
+  if (expired.length) await DB.removeMany('deals_events', expired);
+  // ② 超量行：按 at 降序跳过最近 EVENTS_KEEP 条，其余（更旧的冗余行）删除
+  const overflow: IDBValidKey[] = [];
+  let kept = 0;
+  await DB.iterate<DealsEvent>('deals_events', {
+    indexName: 'by_at',
+    direction: 'prev',
+    onRow: (_v, k) => {
+      kept++;
+      if (kept > EVENTS_KEEP) overflow.push(k);
+    },
+  });
+  if (overflow.length) await DB.removeMany('deals_events', overflow);
+  // deals_seen TTL（7 天）：lastSeenAt 太旧的记录清掉，防止幽灵记录参与对账。
+  // 无 lastSeenAt 索引（keyPath 是复合主键），行数 = 物品×卖家量级可控，保持整表读
   const seen = await DB.getAll<DealsSeen>('deals_seen');
-  const deadSeen = seen.filter((s) => Date.now() - s.lastSeenAt > SEEN_MAX_AGE_MS).map((s) => [s.itemId, s.sellerId] as [number, number]);
+  const now = Date.now();
+  const deadSeen = seen.filter((s) => now - s.lastSeenAt > SEEN_MAX_AGE_MS).map((s) => [s.itemId, s.sellerId] as [number, number]);
   if (deadSeen.length) await DB.removeMany('deals_seen', deadSeen);
 }
 
@@ -269,6 +291,27 @@ export async function publishStats(): Promise<DealsStats> {
 /* ── 一轮 ─────────────────────────────────────────────────────────────────── */
 export interface TickResult { scanned: number; alerted: number; queued: number; skipped?: 'disabled' | 'page' | 'due' | 'cached' | 'quota' | 'broken' }
 
+/** 一轮 tick 内跨闭包共享的可变状态（检视 M-003，2026-12-09）：
+ *  此前 broken/halted/fullSpent/fullRetryLater/sentSoFar 等散装 let 分落在 worker 与 processFull
+ *  两个闭包之间，TS 流分析拿不回类型（收尾处被迫 `broken as DealsApiError | null` 断言）。
+ *  收敛进显式对象后单一归属、无需断言；语义注释跟字段走。 */
+interface TickState {
+  /** 粗筛命中的物品（批次末排序与 hit.sold 判定用） */
+  coarseHitIds: Set<number>;
+  /** 通知链本轮已发送数（聚合保险丝跨物品累加；初值 = sentInLastMinute） */
+  sentSoFar: number;
+  /** 立即精查已耗用的 full 预算（超过预算前半段回落批次末统一排序） */
+  fullSpent: number;
+  /** cf 挑战 / 429 挂起后本拍不再发起新的立即精查 */
+  fullBroken: boolean;
+  /** 精查失败的物品下拍重试，本拍不再统一排序时重复发起 */
+  fullRetryLater: Set<number>;
+  /** filler/精查链路的中断错误（cf-challenge / server / network） */
+  broken: DealsApiError | null;
+  /** worker 中止信号：窗口满 / 挂起 / 中断后本轮到此为止，未扫物品下拍重试 */
+  halted: boolean;
+}
+
 /**
  * 扫一批。targets 不传 = 全池（手动刷新/兼容旧调用）；传了就只扫这几件（到期分片）。
  * 到期判断由调用方用 dueItemIds() 做，本函数不再用全局 interval 卡整批——否则 15s 档会被旧逻辑挡掉。
@@ -321,18 +364,21 @@ export async function runDealsTick(opts: { fromPage?: boolean; manual?: boolean;
 
   // ② 监控层：全池 filler 粗筛（估算基准，A8）；无基线物品强制入队（冷启动基线轮 D17 要先建基线）
   let scanned = 0;
-  let broken: DealsApiError | null = null;
   const queue = new Map<number, QueueEntry>(meta.queue.map((q) => [q.itemId, { ...q }]));
-  const coarseHitIds = new Set<number>();
 
-  // 通知链计数与预算提前初始化：命中即查会在粗筛阶段就发起精查
+  // 跨闭包可变状态（TickState，检视 M-003）：worker 与 processFull 共享，收尾统一读取
+  const state: TickState = {
+    coarseHitIds: new Set<number>(),
+    sentSoFar: await sentInLastMinute(now),
+    fullSpent: 0,
+    fullBroken: false,
+    fullRetryLater: new Set<number>(),
+    broken: null,
+    halted: false,
+  };
   let alerted = 0;
-  let sentSoFar = await sentInLastMinute(now);
   const budget0 = Math.max(0, usage0.fullCap - usage0.full);
   const immediateFullCap = Math.floor(budget0 * IMMEDIATE_FULL_RATIO);
-  let fullSpent = 0;
-  let fullBroken = false;                        // cf 挑战 / 429 挂起后本拍不再发起新的立即精查
-  const fullRetryLater = new Set<number>();      // 精查失败的物品下拍重试，本拍不再统一排序时重复发起
   let fullChain: Promise<void> = Promise.resolve(); // 串行链：快照/去重/保险丝计数的写顺序与旧实现一致
 
   /** 单物品完整查询：实时基准复核 + 回写缓存 + 去重状态机 + 通知链（原 ④ 阶段循环体）。
@@ -346,28 +392,43 @@ export async function runDealsTick(opts: { fromPage?: boolean; manual?: boolean;
     } catch (e) {
       const err = e as DealsApiError;
       if (err.kind === 'not-found') { await markInvalid(item, now); queue.delete(itemId); return; }
-      if (err.kind === 'cf-challenge') { broken = err; fullBroken = true; if (entry) queue.set(itemId, entry); fullRetryLater.add(itemId); return; }
+      if (err.kind === 'cf-challenge') { state.broken = err; state.fullBroken = true; if (entry) queue.set(itemId, entry); state.fullRetryLater.add(itemId); return; }
       if (err.kind === 'rate-limited') {
         if (err.status === 429) await suspendBuckets(err.retryAfterMs ?? 0);
-        fullBroken = true; if (entry) queue.set(itemId, entry); fullRetryLater.add(itemId);
+        state.fullBroken = true; if (entry) queue.set(itemId, entry); state.fullRetryLater.add(itemId);
         return;
       }
       log.warn('完整查询失败', itemId, err.message);
       if (entry) queue.set(itemId, entry);       // 单物品失败不阻塞本轮其它物品，下拍重试
-      fullRetryLater.add(itemId);
+      state.fullRetryLater.add(itemId);
       return;
     }
     queue.delete(itemId);
 
-    // 实时基准（A7/A8）：A = 内置表 sellPrice；B = weav3r 返回的 market_price / bazaar_average
+    // 两套价格体系各自归位，互不填充（价格体系-分层规范.md 铁律）：
+    //   回收价体系 ← 内置物品表 shops 派生（Sell:N/A → value:null，不用市场价补）
+    //   市场价体系 ← weav3r 完整查询（无价 → value:null，不用回收价补）
     const t = effectiveThresholds(item, settings);
-    const base = pickBase(t.subBase, {
-      sellPrice: catalogItemSellPrice(itemId),
-      marketPrice: full.marketPrice,
-      bazaarAverage: full.bazaarAverage,
-    });
-    if (base) item.lastKnownBase = { value: base.value, source: base.source, at: now };
+    const book: PriceBook = {
+      recycle: recycleQuote(catalogItemSellPrice(itemId), 'catalog', now),
+      market: marketQuote(
+        t.subBase === 'bazaar_average' ? full.bazaarAverage : full.marketPrice,
+        t.subBase === 'bazaar_average' ? 'bazaar_average' : 'market_price',
+        now,
+      ),
+    };
+    item.priceBook = book;
+    const base = pickBase(t.subBase, book);
 
+    // 首次命中时点：同一卖家连续在场时沿用首扫时刻，只有消失后重现才重置。
+    // checkedAt 仍写本轮 last_checked，过期灰显 / 去重 / 事件照旧按它判。
+    const listings = stampFirstSeen(
+      meta.listings[itemId]?.listings ?? [],
+      full.listings.map((l) => ({
+        sellerId: l.sellerId, sellerName: l.sellerName, qty: l.qty, price: l.price, checkedAt: l.checkedAt,
+      })),
+      Math.floor(now / 1000),
+    );
     const snapshot: ListingsSnapshot = {
       at: now,
       base: base?.value ?? null,
@@ -375,9 +436,7 @@ export async function runDealsTick(opts: { fromPage?: boolean; manual?: boolean;
       marketPrice: full.marketPrice,
       bazaarAverage: full.bazaarAverage,
       totalCount: full.totalCount,
-      listings: full.listings.map((l) => ({
-        sellerId: l.sellerId, sellerName: l.sellerName, qty: l.qty, price: l.price, checkedAt: l.checkedAt,
-      })),
+      listings,
     };
     meta.listings[itemId] = snapshot;
 
@@ -409,7 +468,7 @@ export async function runDealsTick(opts: { fromPage?: boolean; manual?: boolean;
     }));
     const hasAlert = eventRows.some((e) => e.type === 'alert.new' || e.type === 'alert.drop');
     const anyShownGroup = groupBySeller(full.listings).some((g) => evaluateGroup(g.metrics, base?.value ?? null, t).shown);
-    if (coarseHitIds.has(itemId) && !hasAlert && !anyShownGroup && !dedup.baseline) {
+    if (state.coarseHitIds.has(itemId) && !hasAlert && !anyShownGroup && !dedup.baseline) {
       eventRows.push({ itemId, itemName, type: 'hit.sold', at: now });   // filler 命中但完整查询已消失（需求 §5）
     }
 
@@ -423,8 +482,8 @@ export async function runDealsTick(opts: { fromPage?: boolean; manual?: boolean;
         profileLabel: profileLabel(t.profileId),
         baseText,
         ageText: ageText(e.checkedAt ?? 0, now),
-      }), now, sentSoFar);
-      sentSoFar += sent;
+      }), now, state.sentSoFar);
+      state.sentSoFar += sent;
       for (const m of marked) {
         const row = eventRows.find((e) => e.type === m.type && e.sellerId === m.sellerId && e.price === m.price);
         if (row) row.notified = m.notified;
@@ -435,17 +494,16 @@ export async function runDealsTick(opts: { fromPage?: boolean; manual?: boolean;
   };
 
   // 4 并发抢游标：池子放大后串行一轮跑不完一个周期。闸门临界区有 Web Lock，并发下窗口计数仍准确。
-  let halted = false;
   let cursor = 0;
   const worker = async (): Promise<void> => {
-    while (!halted) {
+    while (!state.halted) {
       const item = scanItems[cursor++];
       if (!item) return;
       // 只有真正拿到探针结果的物品才推进到期时刻；闸门拒收/429/网络失败后未取到数据，下一拍仍是 due。
       let filler;
       try {
         filler = await fetchFiller(item.itemId);
-        if (halted) return;                                 // 别的 worker 已中止本轮：结果丢弃，也不推进时刻
+        if (state.halted) return;                           // 别的 worker 已中止本轮：结果丢弃，也不推进时刻
         scanned++;
         meta.lastScannedAt[item.itemId] = now;
         meta.failCount = 0;
@@ -463,15 +521,15 @@ export async function runDealsTick(opts: { fromPage?: boolean; manual?: boolean;
         }
         if (err.kind === 'rate-limited') {
           if (err.status === 429) await suspendBuckets(err.retryAfterMs ?? 0);   // 真收到 429 才挂桶（闸门拒绝自会恢复）
-        } else if (!broken) {
-          broken = err;                                     // cf-challenge / server / network
+        } else if (!state.broken) {
+          state.broken = err;                               // cf-challenge / server / network
         }
-        halted = true;                                      // 窗口满 / 挂起 / 中断：本轮到此为止，下轮续
+        state.halted = true;                                // 窗口满 / 挂起 / 中断：本轮到此为止，下轮续
         return;
       }
       if (!filler.listings.length) continue;                // 无挂单：正常，不粗筛
       const t = effectiveThresholds(item, settings);
-      const est = estimateBase(item, settings, catalogItemSellPrice(item.itemId));
+      const est = estimateBase(item, settings);
       // 粗筛：filler 不含卖家信息，只能把返回行整体合计（跨卖家，只会高估）用于入队，触发层再按卖家复核；
       //       单行也各判一次——合计点位是加权平均，可能低于最优单行，漏判就进不了触发层
       let hit = false;
@@ -484,15 +542,15 @@ export async function runDealsTick(opts: { fromPage?: boolean; manual?: boolean;
         if (ev.shown) { hit = true; estPct = Math.max(estPct, ev.pct); }
       }
       const needsBaseline = (seenByItem.get(item.itemId)?.length ?? 0) === 0;
-      if (hit) coarseHitIds.add(item.itemId);
+      if (hit) state.coarseHitIds.add(item.itemId);
       let q = queue.get(item.itemId);
       if (hit || needsBaseline) {
         if (q) q.estPct = Math.max(q.estPct, hit ? estPct : -1);
         else { q = { itemId: item.itemId, estPct: hit ? estPct : -1, enqueuedAt: now, roundsWaited: 0 }; queue.set(item.itemId, q); }
         // 命中即查：预算前半段内立即精查，不等整批粗筛跑完（批次尾巴是通知延迟的大头，最坏多等一整个批次）；
         // 预算过半或上游中断时回落到批次末按点位统一排序，保住「命中高峰期点位优先」。
-        if (!fullBroken && fullSpent < immediateFullCap) {
-          fullSpent++;
+        if (!state.fullBroken && state.fullSpent < immediateFullCap) {
+          state.fullSpent++;
           queue.delete(item.itemId);
           fullChain = fullChain.then(() => processFull(item.itemId, q)).catch(() => { /* 链不因单物品失败断掉 */ });
         }
@@ -509,11 +567,11 @@ export async function runDealsTick(opts: { fromPage?: boolean; manual?: boolean;
   for (const q of givenUp) {
     queue.delete(q.itemId);
     const item = itemById.get(q.itemId);
-    if (item && coarseHitIds.has(q.itemId)) {
+    if (item && state.coarseHitIds.has(q.itemId)) {
       await appendEvents([eventBase(item, 'hit.sold', now)]);
     }
   }
-  const alive = [...queue.values()].filter((q) => now - q.enqueuedAt <= QUEUE_MAX_WAIT_MS && !fullRetryLater.has(q.itemId));
+  const alive = [...queue.values()].filter((q) => now - q.enqueuedAt <= QUEUE_MAX_WAIT_MS && !state.fullRetryLater.has(q.itemId));
   alive.sort((a, b) => b.estPct - a.estPct || a.enqueuedAt - b.enqueuedAt);
   const drained = new Set<number>();
   const reserveOne = alive.length > budget;
@@ -525,7 +583,7 @@ export async function runDealsTick(opts: { fromPage?: boolean; manual?: boolean;
 
   // ④ 逐个完整查询（预算剩余部分按点位排序的物品）：实时基准复核 + 回写缓存 + 去重状态机 + 通知链
   for (const itemId of drained) {
-    if (fullBroken) break;                               // cf 挑战 / 429 挂起：本拍收手，物品留在队列下拍续
+    if (state.fullBroken) break;                         // cf 挑战 / 429 挂起：本拍收手，物品留在队列下拍续
     await processFull(itemId, queue.get(itemId));
   }
 
@@ -537,18 +595,17 @@ export async function runDealsTick(opts: { fromPage?: boolean; manual?: boolean;
   meta.queue = [...queue.values()].filter((q) => !invalidIds.has(q.itemId));
 
   // ⑥ 收尾：失败计数 / CF / meta 落库 / 物品回写 / 流水清理 / 状态发布
-  // broken 只在 worker / processFull 闭包内赋值，TS 流分析看不到 → 显式断言拿回类型
-  const brokenErr = broken as DealsApiError | null;
-  if (brokenErr) {
+  // TickState（检视 M-003）：broken 类型显式，不再需要 `as` 断言
+  if (state.broken) {
     meta.failCount++;
-    meta.lastError = brokenErr.message;
-    if (brokenErr.kind === 'cf-challenge' && now - meta.cfWindowAt > CF_WINDOW_THROTTLE_MS) {
+    meta.lastError = state.broken.message;
+    if (state.broken.kind === 'cf-challenge' && now - meta.cfWindowAt > CF_WINDOW_THROTTLE_MS) {
       meta.cfWindowAt = now;
       openWeav3rWindow();
       notifyBroken('Cloudflare 挑战：已弹出 weav3r.dev 页面，请等验证自动通过（不自动硬重试）');
-    } else if (brokenErr.kind !== 'cf-challenge' && meta.failCount >= 3 && now - meta.lastBrokenAt > BROKEN_NOTIFY_THROTTLE_MS) {
+    } else if (state.broken.kind !== 'cf-challenge' && meta.failCount >= 3 && now - meta.lastBrokenAt > BROKEN_NOTIFY_THROTTLE_MS) {
       meta.lastBrokenAt = now;
-      notifyBroken(`weav3r 连续 ${meta.failCount} 轮失败：${brokenErr.message}（已暂停轮询）`);
+      notifyBroken(`weav3r 连续 ${meta.failCount} 轮失败：${state.broken.message}（已暂停轮询）`);
     }
   } else {
     meta.failCount = 0;
@@ -591,7 +648,7 @@ function eventBase(item: DealsItem, type: DealsEvent['type'], now: number, extra
 }
 
 async function saveItemsPatch(items: DealsItem[]): Promise<void> {
-  const dirty = items.filter((i) => i.lastKnownBase || i.invalid);
+  const dirty = items.filter((i) => i.priceBook || i.lastKnownBase || i.invalid);
   if (dirty.length) await DB.putMany('deals_items', dirty.map((i) => cloneable(i) as DealsItem));
 }
 
@@ -622,6 +679,5 @@ function ageText(unixSec: number, nowMs: number): string {
 
 /** CF 挑战：弹一个用户可见的 weav3r.dev 真实窗口（挑战页通常自动通过）；下一轮自然重试，无需 cookies 权限 */
 function openWeav3rWindow(): void {
-  const api = (globalThis as { chrome?: { windows?: { create(o: { url: string; type: string; focused: boolean }): void } } }).chrome;
-  try { api?.windows?.create({ url: 'https://weav3r.dev/', type: 'popup', focused: true }); } catch { /* 打不开就算了 */ }
+  try { chromeApi()?.windows?.create({ url: 'https://weav3r.dev/', type: 'popup', focused: true }); } catch { /* 打不开就算了 */ }
 }

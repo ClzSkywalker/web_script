@@ -95,7 +95,10 @@ describe('runDealsTick · 命中即查', () => {
     expect(r.skipped).toBeUndefined();
     expect(r.scanned).toBe(2);
     expect(calls).toContain('full:206');
-    expect(times['full:206']).toBeGreaterThan(t207res.v);        // 回落：批次末统一精查
+    // 回落：批次末统一精查——full 必然不早于 207 探针响应。原为 toBeGreaterThan（毫秒级严格比较），
+    // 并行负载下批次末微任务链与 setTimeout(300) 常落同一毫秒 → 既有 flaky（2026-12-09 基线实测：
+    // HEAD 同负载 3 连跑失败 3/3/4 次）。改为 ≥：提前发起（< t207res.v）仍被抓，同毫秒不再误报。
+    expect(times['full:206']).toBeGreaterThanOrEqual(t207res.v);
   });
 });
 

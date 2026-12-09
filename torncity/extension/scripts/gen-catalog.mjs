@@ -81,6 +81,53 @@ const imageOverrides = {};
 const items = {};
 let shopRowCount = 0;
 let tornSellItemCount = 0;
+let weaponDetailCount = 0;
+let armorDetailCount = 0;
+
+/** 官方 details → 目录 details（schema 3）。
+ *  规范原文：Armor → TornItemArmorDetails，Weapon → TornItemWeaponDetails，其余类型为 null。
+ *  只留「基本不变」的部分：base_stats / category / stealth / ammo / mods / coverage；
+ *  details 里没有会变的字段，所以整体保留不违反「只写固定信息」的口径。 */
+function detailsOf(it) {
+  const d = it.details;
+  if (!d || typeof d !== 'object') return null;
+  const bs = d.base_stats;
+  if (!bs || ![bs.damage, bs.accuracy, bs.armor].every((n) => Number.isFinite(n))) return null;
+  const baseStats = { damage: bs.damage, accuracy: bs.accuracy, armor: bs.armor };
+  if (it.type === 'Weapon') {
+    const a = d.ammo;
+    weaponDetailCount++;
+    return {
+      kind: 'weapon',
+      baseStats,
+      category: typeof d.category === 'string' ? d.category : null,
+      stealth: Number.isFinite(d.stealth_level) ? d.stealth_level : null,
+      ammo: a && typeof a === 'object'
+        ? {
+          name: typeof a.name === 'string' ? a.name : '',
+          rounds: Number.isFinite(a.magazine_rounds) ? a.magazine_rounds : 0,
+          rofMin: Number.isFinite(a.rate_of_fire?.minimum) ? a.rate_of_fire.minimum : 0,
+          rofMax: Number.isFinite(a.rate_of_fire?.maximum) ? a.rate_of_fire.maximum : 0,
+        }
+        : null,
+      mods: Array.isArray(d.mods) ? d.mods.filter((m) => Number.isFinite(m)) : [],
+    };
+  }
+  if (it.type === 'Armor') {
+    armorDetailCount++;
+    return {
+      kind: 'armor',
+      baseStats,
+      coverage: Array.isArray(d.coverage)
+        ? d.coverage
+          .filter((c) => c && typeof c.name === 'string' && Number.isFinite(c.value))
+          .map((c) => ({ name: c.name, value: c.value }))
+        : [],
+    };
+  }
+  return null;
+}
+
 for (const it of itemList) {
   if (!it || !Number.isFinite(it.id) || !it.name) fail(`物品条目缺少 id/name：${JSON.stringify(it).slice(0, 120)}`);
   const expected = IMAGE_RULE(it.id);
@@ -101,6 +148,9 @@ for (const it of itemList) {
     effect: it.effect ?? null,
     requirement: it.requirement ?? null,
     tradable: it.is_tradable !== false,
+    // schema 3 新增：锁定物品模块要在物品卖掉之后仍能展示「这是什么、基础数值多少」（docs/锁定物品/方案.md §4.3）
+    description: typeof it.description === 'string' && it.description ? it.description : null,
+    details: detailsOf(it),
     shops: shopsOf.map((s) => ({
       country: typeof s.country === 'string' ? s.country : null,
       shop: typeof s.shop === 'string' ? s.shop : null,
@@ -197,6 +247,11 @@ if (want('shops') && Object.keys(shops).length < 10) fail(`城市商店数量异
 if (want('items')) {
   if (shopRowCount < 400) fail(`官方 shops 总行数异常（${shopRowCount}），疑似接口改版`);
   if (tornSellItemCount < 300) fail(`主城可回收物品数异常（${tornSellItemCount}），疑似接口改版`);
+  // details 只对 Weapon/Armor 有值（规范原文）。数量为 0 = 官方把 details 去掉了或改版，
+  // 这时锁定物品模块会失去「基础数值」基线——不硬失败（老缓存没有 details 也能生成），但要吵出来。
+  if (weaponDetailCount === 0 && armorDetailCount === 0) {
+    console.warn('! 官方 details 全空：武器/防具基础数值缺失（锁定物品模块的基线会退化为 null）。若是 --cache 老缓存，属正常。');
+  }
 }
 if (want('gyms') && Object.keys(gyms).length !== 33) fail(`健身房数量异常（${Object.keys(gyms).length}），接口可能改版`);
 for (const [id, g] of (want('gyms') ? Object.entries(gyms) : [])) {
@@ -226,7 +281,7 @@ for (const [id, it] of (want('items') ? Object.entries(items) : [])) {
 // ---- 原子写入 ---------------------------------------------------------------
 
 const files = {
-  'items.json': { schema: 2, generatedAt: nowIso, count: Object.keys(items).length, items },
+  'items.json': { schema: 3, generatedAt: nowIso, count: Object.keys(items).length, items },
   'stocks.json': { schema: 1, generatedAt: nowIso, count: Object.keys(stocks).length, stocks },
   'cityshops.json': { schema: 1, generatedAt: nowIso, count: Object.keys(shops).length, shops },
   'gyms.json': { schema: 1, generatedAt: nowIso, count: Object.keys(gyms).length, gyms },
@@ -243,7 +298,7 @@ const files = {
     ],
     itemImageRule: IMAGE_RULE_TEXT,
     imageOverrides,
-    excludes: 'market_price / circulation / stocks.market.* / cityshops.items[].stock.current（会变，走缓存层）',
+    excludes: 'market_price / circulation / stocks.market.* / cityshops.items[].stock.current（会变，走缓存层）；items[].details 与 description 自 schema 3 起保留（固定信息）',
   },
 };
 

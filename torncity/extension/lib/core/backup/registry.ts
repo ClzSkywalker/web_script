@@ -78,6 +78,9 @@ export const BACKUP_DOMAINS: BackupDomainMeta[] = [
   // 去重记录（deals_seen）与流水（deals_events）不进备份——流水同步会重复弹旧通知，去重状态是本机轮询产物
   { id: 'deals-items', label: '扫货物品池', store: 'deals_items', keyPath: 'itemId', version: 1 },
   { id: 'settings', label: '设置', store: 'settings', keyPath: 'key', version: 1, keepRow: filterSensitiveSetting },
+  // 锁定物品（docs/锁定物品/方案.md）：用户声明「哪些东西不许卖/送/捐」，单文件域、行级 3-way。
+  // 走 BASELINE_DOMAINS 而不是整文件覆盖——A 机解锁一把、B 机加锁一把是常态，覆盖会静默吞掉一边。
+  { id: 'locked-items', label: '锁定物品', store: 'locked_items', keyPath: 'key', version: 1 },
 ];
 
 export function getDomain(id: string): BackupDomainMeta | undefined {
@@ -357,7 +360,7 @@ export function planImport(existingKeys: ReadonlySet<string>, rows: BackupRow[],
 // deals-items：用户逐件配置的池子（阈值/屏蔽/归属），同长度改值很常见（25→30），
 // 必须走行级 3-way + 删除传播；采集域的「同长度跳过 GET / 行内 ts 新者胜」对它不成立。
 export const BASELINE_DOMAINS: ReadonlySet<string> = new Set([
-  'employee-notes', 'settings', 'economy-config', 'watch-targets', 'deals-items',
+  'employee-notes', 'settings', 'economy-config', 'watch-targets', 'deals-items', 'locked-items',
 ]);
 
 /** 行内容 hash（基线按行存，键 = 行 keyPath 的 String 形式；与水位线同用 FNV-1a，仅变化检测） */

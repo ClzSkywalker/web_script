@@ -14,7 +14,48 @@ export interface RawItemShop {
   sell: number | null;
 }
 
-/** 物品固定信息（1509 种） */
+/** 物品基础数值（官方 details.base_stats；仅武器/防具有） */
+export interface RawItemBaseStats {
+  damage: number;
+  accuracy: number;
+  armor: number;
+}
+
+/** 武器弹药（官方 details.ammo） */
+export interface RawItemWeaponAmmo {
+  name: string;
+  rounds: number;
+  rofMin: number;
+  rofMax: number;
+}
+
+/** 武器详情（官方 TornItemWeaponDetails） */
+export interface RawItemWeaponDetails {
+  kind: 'weapon';
+  baseStats: RawItemBaseStats;
+  category: string | null;
+  stealth: number | null;
+  ammo: RawItemWeaponAmmo | null;
+  mods: number[];
+}
+
+/** 防具覆盖部位（官方 details.coverage[]） */
+export interface RawItemArmorCoverage {
+  name: string;
+  value: number;
+}
+
+/** 防具详情（官方 TornItemArmorDetails） */
+export interface RawItemArmorDetails {
+  kind: 'armor';
+  baseStats: RawItemBaseStats;
+  coverage: RawItemArmorCoverage[];
+}
+
+/** 官方 details：只有 Weapon / Armor 有，其余类型为 null（规范原文，见方案 §4.3.1） */
+export type RawItemDetails = RawItemWeaponDetails | RawItemArmorDetails;
+
+/** 物品固定信息（1514 种） */
 export interface ItemInfo {
   id: number;
   name: string;
@@ -30,6 +71,10 @@ export interface ItemInfo {
   requirement: number | null;
   /** 能否交易 */
   tradable: boolean;
+  /** 官方描述（风味文本，2026-12-09 起保留；旧快照为 null） */
+  description: string | null;
+  /** 武器/防具的官方基础数值与详情；其余类型为 null（旧快照也为 null） */
+  details: RawItemDetails | null;
   /** 官方买入价 = 各店售价最低者（官方 shops 派生），无店出售为 null */
   buyPrice: number | null;
   /** 官方回收价 = 主城 Torn 各店收购价最高者（官方 shops 派生）；主城无店收购 = null（游戏内 Sell: N/A，如 Bottle of Moonshine） */
@@ -113,6 +158,10 @@ export interface RawItem {
   effect: string | null;
   requirement: number | null;
   tradable: boolean;
+  /** 官方描述（schema 3 起写入；schema 2 及更早没有这个字段） */
+  description?: string | null;
+  /** 官方 details（schema 3 起写入；schema 2 及更早没有） */
+  details?: RawItemDetails | null;
   /** 官方 shops 数组快照（buyPrice/sellPrice 由此派生；官方扁平字段已废弃且对无店物品带幽灵价） */
   shops: RawItemShop[];
 }

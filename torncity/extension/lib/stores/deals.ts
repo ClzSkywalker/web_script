@@ -16,6 +16,7 @@ import {
   dueItemIds, effectiveThresholds, evaluateGroup, groupBySeller, listEvents, listItems, loadMeta, loadSettings,
   liveStats, markSuppressedSeen, planFillerRate, profileLabel, publishStats, removeItem, resetSeenForItem,
   clearItems,
+  groupFirstSeen,
   runDealsTick, saveItem, saveSettings, type DealsEvent, type DealsItem, type DealsSettings,
   type DealsStats, type DealListing, type ListingsSnapshot, type NotifyMode, type ProfileId,
 } from '../deals';
@@ -25,6 +26,9 @@ const log = logger('deals-store');
 const UI_WATCH_MS = 5_000;
 const KICK_FALLBACK_MS = 1_000;
 // 状态行心跳固定 1s（原 LIVE_STATS_MS）：now 走动 + 60s 窗口计数与 429 倒计时每秒推进，不等下一批扫描
+
+/** 列表视图上限（用户要求「只展示最近 20 个、超出的直接丢弃」）：列表数据自身只产出最近 20 条，一次性命中不缓存 */
+export const LIST_VIEW_LIMIT = 20;
 
 /** 卡片/列表共用的行视图模型：一个卖家在该物品下的合计（全买口径，已按生效阈值判定） */
 export interface DealRow {
@@ -38,7 +42,10 @@ export interface DealRow {
   cost: number;
   /** 挂单条数（不可堆叠物品一件一条） */
   rowCount: number;
+  /** 本轮数据时点（上游 last_checked，Unix 秒）：只用于过期灰显 */
   checkedAt: number;
+  /** 首次扫到该卖家的时刻（Unix 秒）：列表排序与展示用它，重复扫描不刷新 */
+  firstSeenAt: number;
   /** 全买总利润 */
   profit: number;
   pct: number;
@@ -302,7 +309,7 @@ export const useDealsStore = defineStore('deals', () => {
           rows.push({
             sellerId: g.sellerId, sellerName: g.sellerName ?? `#${g.sellerId ?? '?'}`,
             qty: ev.qty, price: g.metrics.minPrice, cost: g.metrics.cost, rowCount: g.metrics.rows,
-            checkedAt: g.checkedAt,
+            checkedAt: g.checkedAt, firstSeenAt: groupFirstSeen(g.rows, g.checkedAt),
             profit: ev.profit, pct: ev.pct,
             shown: ev.shown, notifyLevel: ev.notify,
             stale: now.value - g.oldestCheckedAt * 1000 > staleMs.value,
@@ -337,7 +344,8 @@ export const useDealsStore = defineStore('deals', () => {
   const hitCards = computed(() => cards.value.filter((c) => !c.invalid && c.rows.length > 0));
   const hitCount = computed(() => hitCards.value.reduce((n, c) => n + c.rows.length, 0));
 
-  /** 列表视图（新买点流）：全部命中卖家组扁平化 */
+  /** 列表视图（新买点流）：命中卖家组扁平化，只保留最近 20 条——一次性展示数据，超出的不留。
+   *  「最近」按首次扫到时刻（firstSeenAt）排，不能按每轮刷新的 checkedAt，否则老机会反复被顶到第一位。 */
   const listRows = computed(() => {
     const rows: Array<DealRow & { card: DealCard }> = [];
     for (const c of cards.value) {
@@ -352,8 +360,9 @@ export const useDealsStore = defineStore('deals', () => {
     });
     filtered.sort((a, b) => listSort.value === 'profit'
       ? b.pct - a.pct
-      : b.checkedAt - a.checkedAt);
-    return filtered;
+      : b.firstSeenAt - a.firstSeenAt);
+    // 只保留前 N 条（默认「最新优先」= 最近 20 个命中）；超出的直接从列表数据里丢弃，不做缓存
+    return filtered.slice(0, LIST_VIEW_LIMIT);
   });
 
   const isNewRow = (r: DealRow & { card: DealCard }): boolean => {

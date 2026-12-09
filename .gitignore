@@ -16,5 +16,8 @@ torncity/_analysis/*
 # 本地预览构建产物（不入库）
 torncity/extension/.preview*/
 
+# 第三方参考脚本（GreasyFork 下载，仅本地对照用，不入库）
+torncity/Rem4rk's Locked Items Manager.js
+
 # 文档批量改写临时脚本
 *.tmp_*.py

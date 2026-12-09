@@ -45,6 +45,47 @@ export interface CatalogSource {
  * 由 JSON 载荷构造查询句柄。
  * 条目 id 一律来自 JSON 的键（官方 id），非数字键直接跳过，不猜测。
  */
+/** 官方 details 防御性归一：kind 与 type 对不上、或 base_stats 不全是数字 → null（手改过的 JSON 不把查询层带崩）。
+ *  规范原文：只有 Weapon / Armor 有 details，其余类型官方返回 null；这里按 type 反查，类型不符一律丢弃。 */
+function normalizeItemDetails(raw: RawItem['details'], type: string | null): ItemInfo['details'] {
+  if (!raw || typeof raw !== 'object') return null;
+  const expect = type === 'Weapon' ? 'weapon' : type === 'Armor' ? 'armor' : null;
+  if (!expect || raw.kind !== expect) return null;
+  const stats = (raw as { baseStats?: unknown }).baseStats;
+  if (!stats || typeof stats !== 'object') return null;
+  const s = stats as Record<string, unknown>;
+  if (![s.damage, s.accuracy, s.armor].every((n) => typeof n === 'number' && Number.isFinite(n))) return null;
+  const baseStats = { damage: s.damage as number, accuracy: s.accuracy as number, armor: s.armor as number };
+  if (raw.kind === 'weapon') {
+    const ammo = raw.ammo && typeof raw.ammo === 'object' ? raw.ammo : null;
+    return {
+      kind: 'weapon',
+      baseStats,
+      category: raw.category ?? null,
+      stealth: typeof raw.stealth === 'number' ? raw.stealth : null,
+      ammo: ammo
+        ? {
+          name: String(ammo.name ?? ''),
+          rounds: Number(ammo.rounds) || 0,
+          rofMin: Number(ammo.rofMin) || 0,
+          rofMax: Number(ammo.rofMax) || 0,
+        }
+        : null,
+      mods: Array.isArray(raw.mods) ? raw.mods.filter((m) => Number.isFinite(m)) : [],
+    };
+  }
+  if (raw.kind === 'armor') {
+    return {
+      kind: 'armor',
+      baseStats,
+      coverage: Array.isArray(raw.coverage)
+        ? raw.coverage.filter((c) => c && typeof c.name === 'string' && Number.isFinite(c.value))
+        : [],
+    };
+  }
+  return null;
+}
+
 export function buildCatalog(src: CatalogSource): Catalog {
   const itemImageOf = (id: number, raw?: RawItem): string => {
     const override = src.meta.imageOverrides?.[String(id)];
@@ -59,6 +100,9 @@ export function buildCatalog(src: CatalogSource): Catalog {
     const shopSell = deriveShopSell(raw);
     items.set(id, {
       id, ...raw,
+      // 老快照（schema 2）没有这两个字段：统一补 null，查询层不用判 undefined
+      description: raw.description ?? null,
+      details: normalizeItemDetails(raw.details, raw.type),
       buyPrice: deriveBuyPrice(raw),
       sellPrice: shopSell?.price ?? null,
       shopSell,

@@ -7,6 +7,7 @@ import { cloneable, DB } from '../db';
 import { exportDomainRows, importDomainRows } from '../backup/domains';
 import { BACKUP_ROOT, getDomain, type BackupRow } from '../backup/registry';
 import { decodeConfigBytes, type ConfigExportedBy, type ConfigPackage } from './model';
+import { trackDownloadName } from '../downloadName';
 
 /** 宿主信息：应用版本与导出来源。PWA 与本地预览没有 runtime，版本记 'dev'（「包比本机新」的提醒对它不生效） */
 export function configHost(): { appVersion: string; exportedBy: ConfigExportedBy } {
@@ -73,6 +74,8 @@ export async function saveConfigFile(json: string, now = new Date()): Promise<vo
   const downloads = chromeApi()?.downloads;
   if (downloads) {
     try {
+      // Chromium 150+ 对 blob: URL 忽略 filename 参数 → 由 onDeterminingFilename 监听器按登记名兜底
+      await trackDownloadName(url, `${BACKUP_ROOT}/config/${configFileName(now)}`, 'uniquify');
       await downloads.download({ url, filename: `${BACKUP_ROOT}/config/${configFileName(now)}`, conflictAction: 'uniquify', saveAs: false });
     } finally {
       revoke();

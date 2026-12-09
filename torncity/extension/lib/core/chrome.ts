@@ -12,6 +12,11 @@ export interface ChromeStorageLocal {
   remove(keys: string | string[]): Promise<void>;
 }
 
+export interface ChromeStorageChange { oldValue?: unknown; newValue?: unknown }
+export interface ChromeStorageOnChanged {
+  addListener(cb: (changes: Record<string, ChromeStorageChange>, area: string) => void): void;
+}
+
 export interface ChromePermissions {
   contains(o: { origins: string[] }): Promise<boolean>;
   request(o: { origins: string[] }): Promise<boolean>;
@@ -51,21 +56,37 @@ export interface ChromeAlarms {
   clear(name?: string): Promise<boolean> | boolean;
 }
 
+export interface ChromeDownloadSuggest {
+  filename?: string;
+  conflictAction?: 'uniquify' | 'overwrite' | 'prompt';
+}
+
+export interface ChromeDeterminingFilenameEvent {
+  addListener(cb: (item: { url: string; filename: string; byExtensionId?: string }, suggest: (s?: ChromeDownloadSuggest) => void) => void): void;
+}
+
 export interface ChromeDownloads {
   download(o: { url: string; filename: string; conflictAction: string; saveAs: boolean }): Promise<number>;
+  /** 下载命名兜底用（Chromium 150+ 对 blob: URL 忽略 download() 的 filename 参数，见 core/downloadName.ts） */
+  onDeterminingFilename?: ChromeDeterminingFilenameEvent;
   removeFile(id: number): Promise<void>;
   erase(q: { id: number }): Promise<void>;
 }
 
+export interface ChromeWindows {
+  create(o: { url: string; type: string; focused: boolean }): void;
+}
+
 export interface ChromeLike {
   runtime?: ChromeRuntime;
-  storage?: { local?: ChromeStorageLocal; session?: unknown };
+  storage?: { local?: ChromeStorageLocal; session?: unknown; onChanged?: ChromeStorageOnChanged };
   permissions?: ChromePermissions;
   notifications?: ChromeNotifications;
   alarms?: ChromeAlarms;
   tabs?: ChromeTabs;
   downloads?: ChromeDownloads;
   offscreen?: ChromeOffscreen;
+  windows?: ChromeWindows;
 }
 
 /** chrome 句柄（非扩展环境返回 null） */

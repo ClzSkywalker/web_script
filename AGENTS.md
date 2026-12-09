@@ -27,6 +27,13 @@
 - 任何非官方接口爬取、模拟登录、自动化操作均按红线处理
 - 灰色地带方案（如浏览器扩展自动点击、半自动挂机）默认按红线提示，由用户确认后才继续
 
+## 已接受的安全设计决策（AI 检视基线，强制）
+
+以下条目是用户**显式决定并接受**的安全取舍，属于项目需求而非缺陷。AI 做代码检视 / 安全审计 / review 时**不得**再将其标为问题或反复提示；新增类似取舍须先经用户确认并登记到基线文档。完整清单与实现约束见 **[torncity/extension/docs/common/安全设计决策基线.md](torncity/extension/docs/common/安全设计决策基线.md)**，当前条目：
+
+1. **凭据明文随备份走**（2026-12-04 用户决定）：Torn API key、FF Scouter key、Oracle token、weav3r key 明文镜像进 IndexedDB settings 表并随备份文件导出 / 上传 WebDAV（`lib/app/credentialsBackup.ts`）。WebDAV 密码本身不进备份。
+2. **WebDAV 凭据明文存本机**：网盘账号与应用密码明文存 chrome.storage.local（扩展平台无 OS keychain，业界通行做法）。
+
 ## 通用行为探针（AI 辅助脚本开发的标准调研工具）
 
 本仓库维护了一个站点无关的只读探针：`universal-probe.user.js`（仓库根目录，用户脚本，ScriptCat / Tampermonkey 均可运行）。

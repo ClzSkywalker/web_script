@@ -53,6 +53,48 @@
     //   beacons       webpack chunk 信标正则（null = 跳过代码层扫描）
     const PRESETS = [
         {
+            // —— Torn 卖货页 · 锁定物品「剔除行」调研（2026-12-09 Big Al 翻车后补） ——
+            // 目的：拿到 bigalgunshop / shops / bazaar / trade / ItemMarket / factions 的真实行 HTML，
+            //      确认行容器、身份属性（data-id / data-armoryid / data-item）、全选控件的位置。
+            // 用法：打开对应页面 → 面板「快照」→「复制全部」贴回。不要只看 L1 概览，必须 L3 快照。
+            // 必须排在通用 'torn' 之前，否则会被聊天预设先匹配走。
+            name: 'torn-sell-pages',
+            match: /https?:\/\/(www\.)?torn\.com\/(bigalgunshop\.php|shops\.php|bazaar\.php|trade\.php|factions\.php|page\.php\?sid=ItemMarket)/i,
+            autoShowPanel: true,
+            eventFilter: /sell|market|bazaar|shop|item|listing/i,
+            storageFilter: null,
+            respRules: null,
+            domWatch: [],
+            snapshot: [
+                { selector: '.sell-items-list li', label: '卖货列表行', limit: 3000 },
+                { selector: 'ul.items-cont li', label: '物品列表行', limit: 3000 },
+                { selector: 'li[data-id]', label: '带 data-id 的 li', limit: 3000 },
+                { selector: 'li[data-item]', label: '带 data-item 的 li', limit: 3000 },
+                { selector: '[class*="itemRow"]', label: 'itemRow 候选', limit: 3000 },
+                { selector: '[class*="selectAllCheckbox"], [id*="selectAll"], [aria-label*="Select All"]', label: '全选控件', limit: 1500 },
+            ],
+            beacons: null,
+        },
+        {
+            // —— Torn 库存页 · 锁定物品模块调研 ——
+            // 目的：确认「实例标识」（DOM 里有没有 uid/唯一 id）+「行内与详情面板各能读到哪些属性」
+            // 用法：打开 item.php → 切 Weapons → 搜索框筛到同型号（如 AK-47）→ 面板「快照」→「复制全部」
+            // 注意：本预设必须排在 'torn' 之前，否则会被通用 Torn 预设先匹配走。
+            name: 'torn-items',
+            match: /https?:\/\/(www\.)?torn\.com\/item\.php/i,
+            autoShowPanel: true,
+            eventFilter: null,
+            storageFilter: null,
+            respRules: null,
+            // 不做 domWatch：库存页有几百个物品行，逐条记录会把事件缓冲冲爆，快照已经够用
+            domWatch: [],
+            snapshot: [
+                { selector: 'li[data-item]', label: '物品行', limit: 3000 },
+                { selector: '[data-armoryid]', label: '军械库行', limit: 3000 },
+            ],
+            beacons: null,
+        },
+        {
             // —— Torn 预设：等价复刻旧版 torncity/探针.js（M0.7）行为 ——
             name: 'torn',
             match: /https?:\/\/(www\.)?torn\.com\//i,

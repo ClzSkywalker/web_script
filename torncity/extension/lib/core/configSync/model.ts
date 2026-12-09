@@ -1,5 +1,5 @@
 // 配置同步 · 纯函数（Node 可测，禁 DOM/chrome/network）—— 需求 docs/common/配置同步-需求文档.md §2 / §4 / §5
-// 把 4 个配置域打成一个可搬运的包（粘贴 / 文件 / 链接三条通道共用一种格式），并在导入前算出「将写入什么」。
+// 把 5 个配置域打成一个可搬运的包（粘贴 / 文件 / 链接三条通道共用一种格式），并在导入前算出「将写入什么」。
 // 编解码用 fflate（纯 JS），不依赖 CompressionStream：iOS 16.4 以下与 vitest 的 node 环境都不保证有（需求 §4.1）。
 // 与备份模块的分工：备份 = 全量数据（防丢），配置同步 = 少量配置（跨设备起步）；两者共用域注册表，不另建一套序列化。
 // 有环境副作用的编排（读库、剪贴板、落盘）在 core/configSync/io.ts 与 app/configSync.ts，这里只算不做。
@@ -22,7 +22,7 @@ export const CONFIG_STALE_MS = 24 * 3600 * 1000;
  *  validateConfigPackage 里别名成 economy-config 导入。
  *  'webdav' 是唯一的例外：WebDAV 云备份配置存在 chrome.storage.local（不在备份注册表里），
  *  用户 2026-12-06 定：导出并复制要含 WebDAV 配置——设置页里的配置一个不留。 */
-export const CONFIG_DOMAIN_IDS = ['settings', 'economy-config', 'watch-targets', 'webdav'] as const;
+export const CONFIG_DOMAIN_IDS = ['settings', 'economy-config', 'watch-targets', 'locked-items', 'webdav'] as const;
 export type ConfigDomainId = (typeof CONFIG_DOMAIN_IDS)[number];
 /** webdav 域块的版本（独立于备份注册表） */
 export const CONFIG_WEBDAV_VER = 1;
@@ -84,6 +84,9 @@ export const SETTINGS_KEYS: Readonly<Record<string, SettingsSyncClass>> = {
   'econ:coverage': 'sync',
   'econ:lastSync': 'local',                  // 只写不读的时间戳
   'industry.myTypeId': 'sync',
+  'locked.trash': 'local',                   // 锁定物品回收站（手动删除后可恢复）：设备级操作产物，不跨设备搬
+  'locked.lastScanAt': 'local',              // 最近一次「校验完成」的全量库存扫描时刻：本机观测状态，不跨设备搬
+  'locked.legacyDone': 'local',              // 旧脚本 localStorage 数据只在本机导入一次：设备级迁移标记
 };
 
 /** 键的归类；未登记返回 null（导出时不带，扫描测试会报出来） */
@@ -570,7 +573,7 @@ export function planConfigImport(input: PlanConfigImportInput): ConfigImportPlan
 
     const meta = getDomain(block.domain);
     const base = { domain: block.domain, label: meta ? meta.label : block.domain, toWrite: [] as BackupRow[], applied: 0, overwritten: 0, changes: [] as ConfigChange[] };
-    // 只认 4 个配置域（需求 §2.1 / D6）：包里夹带别的已注册域（备份文件、被人动过手脚的包）整块不碰，计为无法识别
+    // 只认 CONFIG_DOMAIN_IDS 里的配置域（需求 §2.1 / D6）：包里夹带别的已注册域（备份文件、被人动过手脚的包）整块不碰，计为无法识别
     if (!meta || !(CONFIG_DOMAIN_IDS as readonly string[]).includes(block.domain)) {
       total.unknown += block.rows.length;
       return { ...base, status: 'unknown', skipped: 0 };

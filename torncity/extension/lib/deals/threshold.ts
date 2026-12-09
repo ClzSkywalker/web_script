@@ -6,6 +6,7 @@
 //   总利润 = 基准价 × 合计数量 − Σ(挂单价 × 数量)；点位 = 总利润 ÷ (基准价 × 合计数量)。
 // 不可堆叠物品只能一条条上架，卖家挂 10 件就是 10 条 qty=1 的行；逐条判定永远卡在门槛外，
 // 合计后才反映「这一趟跑下来能赚多少」。
+import { legacyBaseToBook, marketValue, recycleValue, type PriceBook } from './prices';
 import type { DealsItem, DealsProfile, DealsSettings, ProfileId, SubBase } from './types';
 
 /** 物品归属配置合并后的生效阈值（覆盖不跨配置） */
@@ -163,28 +164,28 @@ function makeGroup<R extends GroupableRow>(sellerId: number | null, sellerName: 
   return { sellerId, sellerName, rows, metrics: aggregateRows(rows), checkedAt, oldestCheckedAt };
 }
 
-export interface BaseInputs {
-  /** 内置物品表官方回收价（配置 A 的唯一基准来源；null = 不可回收，基准待补） */
-  sellPrice: number | null;
-  /** weav3r 完整查询实时返回 */
-  marketPrice: number | null;
-  bazaarAverage: number | null;
-}
-
-/** 按配置的细分基准取卖出基准价（O1：A = 内置物品表 sellPrice，非「整体停用」而是逐件「基准待补」） */
-export function pickBase(subBase: SubBase, inputs: BaseInputs): { value: number; source: SubBase } | null {
-  const v = subBase === 'sellPrice' ? inputs.sellPrice
-    : subBase === 'market_price' ? inputs.marketPrice
-    : inputs.bazaarAverage;
+/**
+ * 业务层：按配置的细分基准，从 PriceBook 里**显式选一套体系**。
+ * 铁律：只从选中的体系取值；该体系 value 为 null（N/A / 无数据）就返回 null，
+ * 绝不读另一体系、不做 ?? 兜底。回收价与市场价的对应关系由 subBase 唯一决定。
+ */
+export function pickBase(subBase: SubBase, book: PriceBook): { value: number; source: SubBase } | null {
+  if (subBase === 'sellPrice') {
+    const v = recycleValue(book);
+    return v != null && v > 0 ? { value: v, source: 'sellPrice' } : null;
+  }
+  const v = marketValue(book, subBase);
   return v != null && v > 0 ? { value: v, source: subBase } : null;
 }
 
-/** filler 粗筛估算基准（A8）：A 配置基准来自内置表（恒可用）；B 配置用 lastKnownBase 缓存，缺失 → null（首轮必发完整查询建基线） */
-export function estimateBase(item: DealsItem, settings: DealsSettings, sellPrice: number | null): { value: number; source: SubBase } | null {
+/**
+ * filler 粗筛估算基准（A8）：按物品归属配置从 priceBook 选体系。
+ * 缺 priceBook（旧数据）时按 source 迁移旧缓存到对应体系，迁移后仍只从选中体系取值。
+ */
+export function estimateBase(item: DealsItem, settings: DealsSettings): { value: number; source: SubBase } | null {
   const t = effectiveThresholds(item, settings);
-  if (t.subBase === 'sellPrice') return pickBase('sellPrice', { sellPrice, marketPrice: null, bazaarAverage: null });
-  const cached = item.lastKnownBase;
-  return cached && cached.source === t.subBase ? { value: cached.value, source: cached.source } : null;
+  const book = item.priceBook ?? legacyBaseToBook(item.lastKnownBase);
+  return pickBase(t.subBase, book);
 }
 
 export function fmtMoney(n: number): string {

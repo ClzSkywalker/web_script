@@ -190,17 +190,17 @@
     <div class="page-section card">
       <div class="panel-title">备份与恢复</div>
       <div class="dim" style="font-size:12px;margin-bottom:8px;line-height:1.8">
-        备份去向由是否启用 WebDAV 决定：<b>已启用 → 只存网盘</b>（本地下载目录不再写入）；未启用 → 存浏览器下载目录 <b>TornWorkbench/auto/</b>。
-        备份文件为最新全量（同名原地覆盖，无需清理）；「完整备份」另存 manual/时间戳/ 归档轮次，自动保留最近 {{ bk.rounds }} 轮。
+        自动备份 = 云端备份（只在下方 WebDAV 启用时运行，只存网盘、不写下载目录）；<b>未配置 WebDAV → 自动备份不运行</b>，数据保留在本机扩展存储（无网盘即无异地备份）。
+        「完整备份」是手动动作：已启用网盘 → 只存云端；未启用 → 落本地 manual/时间戳/ 归档轮次，自动保留最近 {{ bk.rounds }} 轮。
         凭据（API key / FF Scouter key / 飞花 token）随备份走：恢复后自动补齐，无需重填；WebDAV 密码除外（它是够到备份的钥匙，不进备份文件）。
       </div>
-      <div class="kv"><span class="k">备份去向</span><span>{{ bk.wdEnabled ? 'WebDAV 网盘（云备份模式）' : '浏览器下载目录 TornWorkbench/auto/' }}</span></div>
+      <div class="kv"><span class="k">备份去向</span><span>{{ bk.wdEnabled ? 'WebDAV 网盘（自动备份 → 云端）' : '未配置（自动备份不运行；数据保留在本机）' }}</span></div>
       <div class="kv"><span class="k">上次自动备份</span><span>{{ fmtTs(bk.lastAutoAt) }} <span v-if="bk.overdue" class="badge b-yellow">待备份</span></span></div>
       <div class="kv"><span class="k">上次完整备份</span><span>{{ fmtTs(bk.lastManualAt) }}</span></div>
       <div v-if="bk.lastError" class="kv"><span class="k">最近备份异常</span><span class="c-red">{{ bk.lastError }}</span></div>
       <div class="form-row" style="margin-top:8px;gap:16px">
         <label style="display:flex;align-items:center;gap:6px">
-          <input type="checkbox" :checked="bk.autoEnabled" @change="onToggleAuto"> 自动备份（每日采集后 + 每周兜底）
+          <input type="checkbox" :checked="bk.autoEnabled" @change="onToggleAuto"> 自动备份（采集后 + 每周兜底；仅 WebDAV 启用时运行）
         </label>
         <label style="display:flex;align-items:center;gap:6px">提醒阈值
           <select class="in" style="width:110px" :value="bk.remindDays" @change="onRemindDays">

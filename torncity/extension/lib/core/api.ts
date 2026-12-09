@@ -1,4 +1,6 @@
-// Torn API 客户端：串行限速（1000ms，= 60 次/分）+ 错误码 5 退避 + 60 秒用量计数 —— 与旧 js/core/api.js 行为等价
+// Torn API 客户端：串行时隙 + 错误码 5 退避 + 60 秒共享用量窗口 —— 与旧 js/core/api.js 行为等价
+// 时隙取 CONFIG.MIN_REQUEST_INTERVAL_MS（v0.15.5 起 250ms，防同一 tick 突发；数值只在 config.ts 维护），
+// 真正兜底的是「60s 共享窗口 60 次」（RATE_LIMIT_SHARED_CAP）+ 错误码 5 退避。
 // 计数口径：官方限速按「账号每分钟」算（该账号所有 key 合计），不按上下文算。多个扩展页（popup/全屏标签）
 // 与 SW 各持一份内存计数会叠加，所以 60s 窗口通过 chrome.storage.session 共享（见 _gate），
 // 且闸门临界区用 Web Locks（同起源跨标签页）串行化——否则两个标签页可能同时读到「窗口还有空位」并各发一个，
@@ -8,6 +10,7 @@
 import { CONFIG, API_ERROR_KINDS, type ApiErrorKind } from './config';
 import { sleep } from '../utils/async';
 import { linkedAbortSignal } from '../utils/fetch';
+import { chromeApi } from './chrome';
 import { storageGetKey, storageSetKey } from './keyStorage';
 import { webLocks } from './locks';
 import { logger } from './log';
@@ -193,7 +196,7 @@ export const API = {
   async _request(url: string): Promise<TornJson> {
     let rateRetries = 0, netRetries = 0, lastErr: Error | null = null;
     for (;;) {
-      await this._gate();            // 1000ms 串行（60 次/分自压）+ 跨上下文 60s 窗口，排队放行（官方按账号计，不按上下文）
+      await this._gate();            // 串行时隙（CONFIG.MIN_REQUEST_INTERVAL_MS）+ 跨上下文 60s 窗口，排队放行（官方按账号计，不按上下文）
 
       let j: TornJson | null = null;
       try {
@@ -239,3 +242,28 @@ export const API = {
   /** 用指定 key 校验（保存前用：key 尚未入库） */
   keyInfoWith(key: string) { return this.raw('key', 'info', '', key); },
 };
+
+// ── 跨上下文 key 同步（检视 H-002，2026-12-09）──
+// _key 是每个上下文独立的内存缓存：settings 页 setKey 换 key 后，SW / 其它扩展页若只认内存旧值，
+// 备份与采集会一直带旧 key 发请求。storage 是唯一共享事实源——监听 local.onChanged 把任何上下文
+// 写入的 apiKey 广播回各上下文的 _key；本上下文 setKey 触发的同类事件只是把相同值再赋一遍，无副作用。
+// 无 chrome API 的环境（预览 localStorage 回退）退 window 'storage' 事件（跨标签页）；Node 单测两分支都空转。
+let keySyncInstalled = false;
+function installKeySync(): void {
+  if (keySyncInstalled) return;
+  keySyncInstalled = true;
+  const onChanged = chromeApi()?.storage?.onChanged;
+  if (onChanged?.addListener) {
+    onChanged.addListener((changes, area) => {
+      if (area !== 'local' || !('apiKey' in changes)) return;
+      API._key = (changes.apiKey.newValue as string | undefined) ?? null;
+    });
+    return;
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('storage', (e) => {
+      if (e.key === 'tcm.apiKey') API._key = e.newValue;
+    });
+  }
+}
+installKeySync();

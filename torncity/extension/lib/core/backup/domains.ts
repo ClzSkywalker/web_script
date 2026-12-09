@@ -108,6 +108,41 @@ export async function forEachDomainShard(
   for (const shard of partitionDomain(domain, await collectAll(domain))) await onShard(shard);
 }
 
+/**
+ * 按分片键直接读取一个分片的行（检视 M-002，2026-12-09）：与 forEachDomainShard 同一套分片规则，
+ * 但按 shardKey 直接定出查询范围，替代「流式遍历整个域、逐分片找匹配」——轻量同步的拉取段每拉一个
+ * 远端文件就调一次，全遍历成本随文件数线性放大（logs 域 N 个文件 = N 次全域游标）。
+ * 反解不出范围或布局不符（分月域遇到分年键等）返回空数组，调用方按「云端无此分片」处理。
+ */
+export async function readDomainShard(domain: BackupDomainMeta, shardKey: string): Promise<BackupRow[]> {
+  await DB.init();
+  if (!domain.dateKey) {
+    // 单文件域：shardKey 恒为 'all'，整表读（行数天然小）
+    return collectAll(domain);
+  }
+  if (TS_RANGEABLE.has(domain.store)) {
+    // shardKey = 'YYYY'（分年）或 'YYYY-MM'（分月），反解为 ts 秒级 [start, end) 范围
+    const m = /^(\d{4})(?:-(\d{2}))?$/.exec(shardKey);
+    if (!m) return [];
+    const y = Number(m[1]);
+    const month = m[2] ? Number(m[2]) - 1 : null;
+    if ((month === null) === !!domain.shardByMonth) return [];   // 分月域 ↔ 分年键 / 分年域 ↔ 分月键：布局不符
+    const start = month === null ? Date.UTC(y, 0, 1) : Date.UTC(y, month, 1);
+    const end = month === null ? Date.UTC(y + 1, 0, 1) : Date.UTC(y, month + 1, 1);
+    return collectRange(domain, 'ts', IDBKeyRange.bound(start / 1000, end / 1000, false, true));
+  }
+  if (domain.keyPath === 'date') {
+    // shardKey = 'YYYY'，按日期字符串范围（主键即 date，无需索引）
+    const m = /^(\d{4})$/.exec(shardKey);
+    if (!m) return [];
+    const y = Number(m[1]);
+    return collectRange(domain, undefined, IDBKeyRange.bound(`${y}-01-01`, `${y + 1}-01-01`, false, true));
+  }
+  // 其余小域按 partitionDomain 分片：无法按键定范围，整表读出后取匹配分片（行数天然小，成本可接受）
+  const shard = partitionDomain(domain, await collectAll(domain)).find((s) => s.shardKey === shardKey);
+  return shard ? shard.rows : [];
+}
+
 /** 单事务批量写入一个域（导入判定已在内存完成，此处纯落库；失败整体回滚） */
 export async function importDomainRows(domain: BackupDomainMeta, rows: BackupRow[]): Promise<void> {
   if (!rows.length) return;
