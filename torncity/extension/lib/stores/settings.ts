@@ -55,27 +55,60 @@ export const useSettingsStore = defineStore('settings', () => {
   const w3bKeyInput = ref('');
   const w3bHasCustomKey = ref(false);
   const w3bValidating = ref(false);
+  /** 本次初始化里读失败的项（字段名 + 原因）：界面据此说「读取失败」，不要用空框冒充「没配置」 */
+  const loadErrors = ref<{ field: string; message: string }[]>([]);
 
-  /** 进入设置页的初始化：key 徽标 / 已存 key 明文回显 / 阈值回填 / 已配置 key 的静默校验 */
+  /** 进入设置页的初始化：key 徽标 / 已存 key 明文回显 / 阈值回填 / 已配置 key 的静默校验
+   *
+   *  2026-12-12 修复（真实事故）：原先这串读取是**串行 await 且全程无 try/catch**——
+   *  第一项 `getSetting('xanRed')` 在 IndexedDB 打不开时抛错，后面的飞花 token / FF key /
+   *  weav3r key 就整段不读了，界面只剩 chrome.storage.local 那半边的 API Key，看着像「配置全丢了」。
+   *  现在八项并行读、每项各自容错，失败记进 loadErrors（界面显示「读取失败」而不是留空）。 */
   async function init() {
     const app = useAppStore();
-    const key = await API.getKey();
+    loadErrors.value = [];
+    const [key, xanRedSaved, xanYellowSaved, tzSaved, dm, oracleToken, ffKey, w3bKey] = await Promise.all([
+      readOr('API key', () => API.getKey(), null),
+      readOr('Xan 阈值', () => getSetting<number>('xanRed'), null),
+      readOr('Xan 阈值', () => getSetting<number>('xanYellow'), null),
+      readOr('展示时区', () => getSetting<string>(DISPLAY_TZ_KEY), null),
+      readOr('聊天页签开关', () => isDmBridgeEnabled(), false),
+      readOr('飞花 token', () => Oracle.getToken(), null),
+      readOr('FF key', () => storageGetFFKey(), null),
+      readOr('weav3r key', () => w3bKeyStore.get(), null),
+    ]);
     if (key) keyInput.value = key;                      // 回显已存主 key（输入框默认掩码，点「显示」才可见；清空改填即换 key）
     app.setKeyBadge(!!key);
-    xanRed.value = (await getSetting<number>('xanRed')) ?? CONFIG.XAN_RED_DEFAULT;
-    xanYellow.value = (await getSetting<number>('xanYellow')) ?? CONFIG.XAN_YELLOW_DEFAULT;
-    const savedTz = await getSetting<string>(DISPLAY_TZ_KEY);
-    displayTz.value = isValidTimeZone(savedTz) ? savedTz : DEFAULT_DISPLAY_TZ;
+    xanRed.value = xanRedSaved ?? CONFIG.XAN_RED_DEFAULT;
+    xanYellow.value = xanYellowSaved ?? CONFIG.XAN_YELLOW_DEFAULT;
+    displayTz.value = isValidTimeZone(tzSaved) ? tzSaved : DEFAULT_DISPLAY_TZ;
     setDisplayTimezone(displayTz.value);
-    dmBridge.value = await isDmBridgeEnabled();
-    await initOracle();
-    const ffKey = await storageGetFFKey();
-    if (ffKey) ffKeyInput.value = ffKey;                // 独立 FF key 同样回显（掩码显示）；清空输入框再保存 = 回退主 key（语义不变）
+    dmBridge.value = dm;
+    await initOracle(oracleToken);                      // 独立 FF key 同样回显（掩码显示）；清空输入框再保存 = 回退主 key（语义不变）
+    if (ffKey) ffKeyInput.value = ffKey;
     ffHasCustomKey.value = !!ffKey;
-    const w3bKey = await w3bKeyStore.get();
     if (w3bKey) w3bKeyInput.value = w3bKey;
     w3bHasCustomKey.value = !!w3bKey;
     if (key) await validateKey(false);
+  }
+
+  /** 单项读取：失败只记录、返回兜底值，绝不向上抛——一处失败不能截断其它项的读取 */
+  async function readOr<T>(field: string, read: () => Promise<T>, fallback: T): Promise<T> {
+    try {
+      return await read();
+    } catch (e) {
+      const message = (e as Error)?.message || String(e);
+      // 同一字段多处读取（xanRed / xanYellow）失败时只记一条：界面上重复两行「Xan 阈值」没有信息量
+      if (!loadErrors.value.some((x) => x.field === field && x.message === message)) {
+        loadErrors.value.push({ field, message });
+      }
+      return fallback;
+    }
+  }
+
+  /** 某项是否读取失败（界面据此显示「读取失败」而不是「未配置」）；null = 正常 */
+  function failed(field: string): string | null {
+    return loadErrors.value.find((e) => e.field === field)?.message ?? null;
   }
 
   /**
@@ -250,11 +283,20 @@ export const useSettingsStore = defineStore('settings', () => {
     }
   }
 
-  /** 飞花 token：进设置页先看有没有、有就回显明文（用户 2026-12-06 定：填了就展示，不隐藏）并静默验一次（拿名字与 premium 档位） */
-  async function initOracle(): Promise<void> {
-    oracleTokenInput.value = (await Oracle.getToken()) || '';
-    oracleHasToken.value = await Oracle.haveToken();
-    if (!oracleHasToken.value) { oracleInfo.value = null; return; }
+  /** 飞花 token：进设置页先看有没有、有就回显明文（用户 2026-12-06 定：填了就展示，不隐藏）并静默验一次（拿名字与 premium 档位）
+   *  @param preloaded init() 并行读到的 token；不传则自己读（保持旧调用点的行为） */
+  async function initOracle(preloaded?: string | null): Promise<void> {
+    const token = preloaded === undefined
+      ? await readOr('飞花 token', () => Oracle.getToken(), null)
+      : preloaded;
+    oracleTokenInput.value = token || '';
+    oracleHasToken.value = !!token;
+    if (!token) { oracleInfo.value = null; return; }
+    await verifyOracle();
+  }
+
+  /** 静默验一次 token（一次网络请求）：失败只清状态与提示，不向上抛——它不该拖垮整页初始化 */
+  async function verifyOracle(): Promise<void> {
     try {
       const me = await Oracle.me(true);
       oracleInfo.value = {
@@ -346,6 +388,7 @@ export const useSettingsStore = defineStore('settings', () => {
     logAccess, logChecking, dmBridge,
     oracleTokenInput, oracleHasToken, oracleInfo, oracleValidating,
     w3bKeyInput, w3bHasCustomKey, w3bValidating,
+    loadErrors, failed,
     init, validateKey, saveXan, saveDisplayTz, validateFFKey, setDmBridge, checkEconomyLog, wipe,
     initOracle, saveOracleToken, clearOracleToken, saveW3bKey,
   };

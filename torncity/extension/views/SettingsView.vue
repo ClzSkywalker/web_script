@@ -1,5 +1,23 @@
 <template>
   <div class="page">
+    <!-- 读取失败 ≠ 没配置（2026-12-12）：IndexedDB 打不开时旧实现把后半段读取整段跳过，
+         四个凭据框只剩 API Key 有值，用户会以为配置丢了。这里把真实原因摆出来。 -->
+    <div v-if="st.loadErrors.length" class="page-section card" style="border-color:#7a2b2b;background:#2a1a1a">
+      <div class="panel-title c-red">部分配置读取失败（空框 ≠ 没配置）</div>
+      <div class="dim" style="font-size:12px;line-height:1.8;margin-bottom:8px">
+        下面这些项没能从本地读出来。最常见原因是<b>本地数据库（IndexedDB）打不开</b>——此时所有数据都不会保存，
+        采集与备份都在空转。处理顺序：<br>
+        ① 彻底退出浏览器（任务管理器结束全部进程，不是只关窗口）后重开；<br>
+        ② 仍失败：关闭浏览器，把 <code>Default\IndexedDB\chrome-extension_&lt;id&gt;_0.indexeddb.leveldb</code>
+        与同名 <code>.blob</code> 两个目录<b>改名备份</b>（别删），重开浏览器 → 扩展自建空库 → 回到本页「从云端恢复」。<br>
+        凭据（API key / FF key / 飞花 token / weav3r key）存在 chrome.storage.local，不受影响，<b>不用重填</b>。
+      </div>
+      <div v-for="e in st.loadErrors" :key="e.field + e.message" class="kv">
+        <span class="k">{{ e.field }}</span><span class="c-red">{{ e.message }}</span>
+      </div>
+      <button class="btn" style="margin-top:8px" @click="reloadPage">重新加载页面</button>
+    </div>
+
     <div class="page-section card">
       <div class="panel-title">API Key</div>
       <div class="form-row">
@@ -19,7 +37,8 @@
         key 只存于本机 chrome.storage.local，只发送至 api.torn.com。默认掩码显示——录屏 / 共享屏幕时不要点「显示」。
       </div>
       <div style="margin-top:8px">
-        <div v-if="!st.keyInfo" class="dim">尚未校验</div>
+        <div v-if="st.failed('API key')" class="dim c-red">读取失败：{{ st.failed('API key') }}（不代表没配过）</div>
+        <div v-else-if="!st.keyInfo" class="dim">尚未校验</div>
         <template v-else>
           <div class="kv"><span class="k">归属玩家</span><span>{{ st.keyInfo.name || '—' }}（ID {{ st.keyInfo.user_id ?? '—' }}）</span></div>
           <div class="kv"><span class="k">权限级别</span><span>{{ LEVELS[st.keyInfo.access_level ?? 0] || '级别 ' + st.keyInfo.access_level }}</span></div>
@@ -47,7 +66,8 @@
         备份文件是明文 JSON，请只放在你自己可控的网盘；首次保存会弹一次该域名的访问授权。
       </div>
       <div style="margin-top:8px">
-        <div v-if="!st.oracleHasToken" class="dim">尚未连接（飞花页会提示去连接）</div>
+        <div v-if="st.failed('飞花 token')" class="dim c-red">读取失败：{{ st.failed('飞花 token') }}（不代表没配过）</div>
+        <div v-else-if="!st.oracleHasToken" class="dim">尚未连接（飞花页会提示去连接）</div>
         <template v-else>
           <div class="kv"><span class="k">连接状态</span>
             <span class="c-green">✔ {{ st.oracleInfo?.torn_name ? '已连接：' + st.oracleInfo.torn_name : '已保存 token（本次会话未校验）' }}</span>
@@ -104,7 +124,8 @@
         因此无法改走请求头；不想接受这点就在下方清除该 key（阅兵随即不可用）。与主 key 互相独立，可随时清除回退主 key。
       </div>
       <div style="margin-top:8px">
-        <div v-if="!st.ffInfo" class="dim">
+        <div v-if="st.failed('FF key')" class="dim c-red">读取失败：{{ st.failed('FF key') }}（不代表没配过）</div>
+        <div v-else-if="!st.ffInfo" class="dim">
           {{ st.ffHasCustomKey ? '已保存独立 FF key（尚未在本次会话校验）' : '未配置独立 FF key（阅兵自动使用主 key）' }}
         </div>
         <template v-else>
@@ -138,6 +159,12 @@
         <b>匿名即可用</b>（filler 600 次/分）；注册 key 把完整查询小页档从 60 次/分提到 120 次/分，仅作提速。
         到 weav3r.dev 登录后注册（找不到入口就去其 <a href="https://discord.gg/BrXXSG4Zpe" target="_blank" rel="noopener">Discord</a> 问）。
         key 仅存本机；随备份/配置同步走（凭据域，恢复后自动补齐）。校验失败也会保存——可能你还没在站点端注册，生效档位以扫货页状态灯为准。
+      </div>
+      <div v-if="st.failed('weav3r key')" class="dim c-red" style="font-size:12px;margin-top:6px">
+        读取失败：{{ st.failed('weav3r key') }}（不代表没配过）
+      </div>
+      <div v-else-if="st.w3bHasCustomKey" class="dim" style="font-size:12px;margin-top:6px">
+        已保存注册 key（生效档位以扫货页状态灯为准）
       </div>
     </div>
 
@@ -333,7 +360,7 @@
 
     <AppModal :open="report !== null" @close="report = null" width="560px">
       <div class="panel-title">恢复结果</div>
-      <div v-if="report" style="max-height:320px;overflow-y:auto">
+      <div v-if="report" style="max-height:var(--list-max-h-sm);overflow-y:auto">
         <div v-for="(r, i) in report" :key="i" class="kv">
           <span class="k">{{ r.file }}</span>
           <span v-if="r.ok && r.stats" class="c-green">{{ r.label }}：新增 {{ r.stats.applied }} · 跳过 {{ r.stats.skipped }} · 覆盖 {{ r.stats.overwritten }}</span>
@@ -348,7 +375,7 @@
     <AppModal :open="conflictOpen" @close="conflictOpen = false" width="640px">
       <div class="panel-title">跨设备同步冲突（{{ items.length }} 行）</div>
       <div class="dim" style="font-size:12px;margin-bottom:10px">两边在最近一次同步之后都改了这些行，请逐行裁决；<b style="color:var(--accent,#27d2bf)">青色 = 本机</b>，<b style="color:#4da3e8">蓝色 = 云端</b>，表格只列有差异的字段；带「建议」徽章的行已按行内修改时间标出哪边较新。落选一方的值会自动归档，选错可找回。采集数据（经营/快照/周报/日志）已按行内时间自动合并，不在此列。</div>
-      <div style="max-height:400px;overflow-y:auto;display:grid;gap:10px">
+      <div style="max-height:var(--list-max-h);overflow-y:auto;display:grid;gap:10px">
         <div v-for="it in items" :key="it.id" style="border:1px solid var(--border,#2e353d);border-radius:8px;padding:10px;display:grid;gap:8px">
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
             <span class="dim" style="font-size:12px;font-family:var(--font-mono,monospace)">{{ fileLabel(it.domainId) }}</span>
@@ -455,6 +482,9 @@ async function onSaveTz(): Promise<void> {
   if (await st.saveDisplayTz(tzInput.value)) tzInput.value = st.displayTz;
 }
 
+/** 读取失败时的「重新加载页面」：store 与各模块缓存不会自己刷新，整页重载是最可靠的路径 */
+function reloadPage(): void { location.reload(); }
+
 const folderInput = ref<HTMLInputElement | null>(null);
 const filesInput = ref<HTMLInputElement | null>(null);
 const overwriteMode = ref(false);
@@ -556,11 +586,27 @@ function flattenLeaves(v: unknown, prefix: string, out: Map<string, unknown>): v
   }
 }
 
-function fmtLeaf(v: unknown): string {
+// 时间戳叶子识别：路径以 At/Ts 结尾（lastPollAt / bountyTs / lastActionTs…）且值落在
+// epoch 合理区间（秒或毫秒，2001-09 ~ 2096-05）→ 转可读日期，epoch 原值判断不了新旧。
+// 区间 + 后缀双重门槛避免误伤普通数字字段（如 hits/counts，即便撞上后缀也几乎到不了 1e9）。
+const TS_LEAF_RE = /(?:At|Ts)$/;
+/** 时间戳叶子判定：路径以 At/Ts 结尾且值是落在 epoch 合理区间（2001-09 ~ 2096-05）的有限数字，兼容秒/毫秒 */
+function isTsLeaf(v: unknown, path: string): boolean {
+  return typeof v === 'number' && Number.isFinite(v) && v >= 1e9 && v < 4e12 && TS_LEAF_RE.test(path);
+}
+function fmtLeaf(v: unknown, path = ''): string {
   if (v === undefined) return '（无）';
+  if (isTsLeaf(v, path)) return fmtDateTimeAuto(v);
   if (typeof v === 'string') return v.length > 60 ? v.slice(0, 60) + '…' : v;
   const s = JSON.stringify(v) ?? String(v);
   return s.length > 60 ? s.slice(0, 60) + '…' : s;
+}
+/** 两边都是同一时间戳字段且不等 → 较新一侧追加「（较新）」，裁决时不用自己心算日期先后 */
+function withNewerMark(lv: unknown, rv: unknown, path: string, ltxt: string, rtxt: string): [string, string] {
+  if (isTsLeaf(lv, path) && isTsLeaf(rv, path) && lv !== rv) {
+    return Number(lv) > Number(rv) ? [ltxt + '（较新）', rtxt] : [ltxt, rtxt + '（较新）'];
+  }
+  return [ltxt, rtxt];
 }
 
 function leafPath(p: string): string { return p === 'value' ? '值' : p.replace(/^value\./, ''); }
@@ -582,13 +628,16 @@ function computeRowDiff(it: ConflictItem): RowDiff {
   let sameCount = 0;
   const sameSample: string[] = [];
   for (const [p, lv] of lm) {
-    if (!rm.has(p)) { diffs.push({ path: leafPath(p), lv: fmtLeaf(lv), rv: '（云端无此字段）' }); continue; }
+    if (!rm.has(p)) { diffs.push({ path: leafPath(p), lv: fmtLeaf(lv, p), rv: '（云端无此字段）' }); continue; }
     const rv = rm.get(p);
-    if (JSON.stringify(lv) !== JSON.stringify(rv)) diffs.push({ path: leafPath(p), lv: fmtLeaf(lv), rv: fmtLeaf(rv) });
+    if (JSON.stringify(lv) !== JSON.stringify(rv)) {
+      const [ltxt, rtxt] = withNewerMark(lv, rv, p, fmtLeaf(lv, p), fmtLeaf(rv, p));
+      diffs.push({ path: leafPath(p), lv: ltxt, rv: rtxt });
+    }
     else { sameCount++; if (sameSample.length < 3) sameSample.push(leafPath(p)); }
   }
   for (const [p, rv] of rm) {
-    if (!lm.has(p)) diffs.push({ path: leafPath(p), lv: '（本机无此字段）', rv: fmtLeaf(rv) });
+    if (!lm.has(p)) diffs.push({ path: leafPath(p), lv: '（本机无此字段）', rv: fmtLeaf(rv, p) });
   }
   diffs.sort((a, b) => a.path.localeCompare(b.path));
   return { diffs: diffs.slice(0, DIFF_MAX_LEAVES), sameCount, sameSample };

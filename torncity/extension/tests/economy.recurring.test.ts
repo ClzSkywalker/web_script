@@ -8,7 +8,6 @@ import { must } from './must';
 const base = (over: Partial<RecurringInput> = {}): RecurringInput => ({
   coverDays: 31,
   cashRows: [],
-  refillPoints: 0,
   xanaxUsed: 0,
   donatorUsed: 0,
   properties: null,
@@ -275,9 +274,25 @@ describe('经常性覆盖 · 用量与消耗', () => {
     expect(off.sumOut).toBe(0);
   });
 
-  it('Energy refill 按点数的日均 × 点数单价折算', () => {
-    const r = buildRecurring(base({ refillPoints: 310, pointsPrice: 3_100 }));
-    expect(must(find(r.cost, 'energy_refill')).amount).toBe(10 * 3_100 * RECURRING_DAYS);
+  it('Energy / Nerve refill 固定 30 点/日 × 点数单价（官方规则：一天一次、每次 30 点，不读实测）', () => {
+    const r = buildRecurring(base({ pointsPrice: 3_100 }));
+    for (const id of ['energy_refill', 'nerve_refill'] as const) {
+      const row = must(find(r.cost, id));
+      expect(row.qty).toBe(30);
+      expect(row.amount).toBe(30 * 3_100 * RECURRING_DAYS);
+      expect(row.source).toBe('官方规则');
+      expect(row.detail).toContain('一天一次、每次 30 点');
+    }
+  });
+
+  it('refill 缺点数单价时金额 0 但不隐藏该项；关掉后退出分母', () => {
+    const noPrice = buildRecurring(base());
+    expect(must(find(noPrice.cost, 'energy_refill')).amount).toBe(0);
+    expect(must(find(noPrice.cost, 'energy_refill')).detail).toContain('缺少点数单价');
+    const off = buildRecurring(base({ pointsPrice: 3_100, overrides: { off: ['energy_refill', 'nerve_refill'] } }));
+    expect(must(find(off.cost, 'energy_refill')).on).toBe(false);
+    expect(must(find(off.cost, 'nerve_refill')).on).toBe(false);
+    expect(off.sumOut).toBe(0);
   });
 
   it('手动月薪 / 分成作为「手工录入收入」进被动收入（日志账本里没有它）', () => {
@@ -307,7 +322,6 @@ describe('经常性覆盖 · 汇总与开关', () => {
     cashRows: [{ category: 'job_pay', amount: 10_000_000 }],
     xanaxUsed: 93,
     xanaxPrice: 1_000_000,
-    refillPoints: 0,
     properties: [
       { name: 'Island', mine: true, rented: true, forRent: false, costPerDay: 500_000, daysLeft: 31, upkeepPerDay: 100_000, users: 0, occupied: true },
     ],

@@ -276,44 +276,55 @@ export interface RecentSends {
   byPlayer: Map<number, number>;
   /** 查出多少条 Message send 日志 */
   sends: number;
-  /** 翻页上限内没走完窗口（最老的日志仍新于截止时间）→ 结果可能不全 */
+  /** 翻页上限内没走完窗口（官方 prev 链接还在）→ 结果可能不全 */
   truncated: boolean;
 }
+
+/** 官方日志类型 id：`Messages · Message send`（400 天全量普查实录，id 7200） */
+export const MESSAGE_SEND_LOG_ID = 7200;
 
 /**
  * 发信记录：**每次扫描前按当前窗口现取**（D18，用户 2026-12-02）。
  *
  * 为什么用日志：官方 API 没有发件箱（`/user/messages` 只有 sender），但日志里有
  * `Messages · Message send`，data.receiver 就是收件人 —— 这是唯一能证明「我联系过他」的官方数据。
- * 按时间窗翻页（日志没有「只看消息」的类别 id 可用，实测 cat 1..70 没命中 Messages），命中就记。
  *
- * 为什么不做「增量同步 + 水位线 + 落库 contactedAt」：
- * ① 窗口会变 —— 先筛「3 天内联系过」、后筛「20 天内联系过」，落库的值覆盖不了新窗口；
- * ② 同窗口也会变 —— 一小时后又给某人发过信，落库值比不过现取。
- * 代价：每轮最多 maxPages 次请求（默认 8）；窗口没走完时 `truncated` 为真，界面要明说可能不全。
+ * **只查 log=7200**（官方 `/user/log` 支持按日志 id 过滤，OpenAPI 的 `log` 参数）：
+ * 早先按全量日志翻页，活跃号一天约 300 条，8 页只覆盖 3 天；15 天前发过信根本翻不到，
+ * 结果界面一直显示「0 人」。按类型过滤后 15 天的发信记录 1 页就够（实测 29 条），
+ * 也不再受全量日志量的影响。注意 `cat` 不是 `log`：cat 1..70 当时没命中 Messages。
+ *
+ * 翻页只用官方 `_metadata.links.prev`（它带着 nanostamp 游标）。
+ * 直接拿 `_metadata.nanostamp` 拼 `from` 会绕回第一页；只在 prev 还在时继续翻。
  */
 export async function fetchRecentSends(days: number, maxPages = 8, now = Date.now()): Promise<Fetched<RecentSends>> {
   const cutoff = now - Math.max(1, days) * 86_400_000;
+  const from = Math.floor(cutoff / 1000);
+  const v2Prefix = `${CONFIG.API_BASE}/v2`;
   const byPlayer = new Map<number, number>();
   let sends = 0;
   let requests = 0;
-  let to: number | null = null;
-  let truncated = true;
-  for (let page = 0; page < maxPages; page++) {
-    const from = Math.floor(cutoff / 1000);
-    const toArg = to == null ? '' : `&to=${to}`;
-    const j = await API.v2(`/user/log?limit=100&sort=desc&from=${from}${toArg}`);
+  let path: string | null = `/user/log?log=${MESSAGE_SEND_LOG_ID}&limit=100&from=${from}`;
+  let truncated = false;
+  for (let page = 0; page < maxPages && path; page++) {
+    const j = await API.v2(path);
     requests++;
     const rows: TornJson[] = Array.isArray(j?.log) ? j.log : [];
-    if (!rows.length) { truncated = false; break; }
+    // sends = 日志条数（可能同一人多条）；people = byPlayer.size（去重后的人数）
+    sends += rows.reduce((n, r) => n + (String(r?.details?.title ?? '') === 'Message send' ? 1 : 0), 0);
     const pageSends = pickMessageSends(rows);
-    sends += pageSends.size;
     for (const [receiver, ts] of pageSends) {
       if ((byPlayer.get(receiver) ?? 0) < ts) byPlayer.set(receiver, ts);
     }
-    const oldest = Number(rows[rows.length - 1]?.timestamp) * 1000;
-    if (!Number.isFinite(oldest) || oldest < cutoff) { truncated = false; break; }
-    to = Math.floor(oldest / 1000);
+    const prev = j?._metadata?.links?.prev;
+    const hasPrev = typeof prev === 'string' && prev.length > 0;
+    if (hasPrev && page + 1 < maxPages) {
+      path = prev.startsWith(v2Prefix) ? prev.slice(v2Prefix.length) : prev;
+      truncated = false;                // 还能继续翻，本轮尚未截断
+    } else {
+      path = null;
+      truncated = hasPrev;              // 只有「页数到顶且官方还有下一页」才叫不全
+    }
   }
   return { data: { byPlayer, sends, truncated }, requests, cached: false, at: Date.now() };
 }

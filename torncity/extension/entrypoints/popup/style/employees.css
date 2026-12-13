@@ -12,14 +12,22 @@
 .kpi-row { display: flex; flex-wrap: wrap; gap: 8px 22px; margin-top: 8px; font-size: 12px; align-items: center; }
 .kpi-row b { color: #fff; }
 
-/* ── 表格公共层（全站 table.emp 复用；v0.7.4 统一为「填满 + 精修」风格）──
-契约：.tbl-wrap 是双向滚动容器（表头吸顶生效域），宽度不足→横向滚动，高度不足→纵向滚动；
-宽度和高度不足时 overscroll-behavior: contain 防滚动链（触屏上表内横滚不抢页面滚动手势）；
+/* ── 表格公共层（全站 table.emp 复用；v0.18 起「高度自带」）──
+契约（docs/common/UI布局规范.md §7）：
+  · .tbl-wrap 是双向滚动容器（表头吸顶生效域），宽度不足→横向滚动，高度不足→纵向滚动
+  · **高度由自己声明**（max-height: --list-max-h），不再 flex:1 靠祖先 .page-primary 供高。
+    旧模型下只要祖先链少一环（.page-shell / .card / 块级父级）列表就无界，同时
+    overscroll-behavior 把滚不动容器上的手势一起吞掉 → 列表和页面都滚不动（6 处死区）
+  · max-height 而非 height：内容矮就按内容高、不留白，超了才内部滚
+  · overscroll-behavior 拆轴：x 留 contain（表内横滚不抢浏览器右滑返回手势），
+    y 改 auto（纵向永远允许链到 .content，不制造手势黑洞）
 宽度由 tableShell() 给出：min-width = Σ列宽（常量下界）+ width:100%（宽窗口按比例填满、不留右侧空白），
 table-layout:fixed 让列宽按比例恒定缩放——仍然零 DOM 测量、零 resize 监听 */
-.tbl-wrap { overflow: auto; flex: 1 1 auto; min-height: 240px; border: 1px solid var(--c-border); border-radius: 8px; overscroll-behavior: contain; }
-/* 嵌在 .card / .ind-card 内的小表：无外框、无最小高度，行底色跟随卡片 */
-.tbl-bare { min-height: 0; border: none; border-radius: 0; }
+.tbl-wrap { overflow: auto; max-height: var(--list-max-h); border: 1px solid var(--c-border); border-radius: 8px;
+  overscroll-behavior-x: contain; overscroll-behavior-y: auto; }
+/* 嵌在 .card / .ind-card / .scroll-box 内的小表：无外框、无最小高度，行底色跟随卡片，
+   且**不设自己的限高**——外层滚动容器已经限过，再套一层就是嵌套滚动（手指落表上动不了） */
+.tbl-bare { min-height: 0; max-height: none; border: none; border-radius: 0; }
 .tbl-bare table.emp th { background: #1a1f24; }
 .tbl-bare table.emp td { background: var(--c-card); }
 /* 昨日差值小字（§8.8 对比昨日 ±） */
@@ -27,11 +35,10 @@ table-layout:fixed 让列宽按比例恒定缩放——仍然零 DOM 测量、�
 /* 表格分页条（§8.3：>25 行启用） */
 .pager { display: flex; align-items: center; gap: 12px; margin-top: 8px; font-size: 12px; }
 
-/* ── 主表地板（v0.16.3）：布局契约给 .page-primary 的地板是 240px（约 6 行）。本页顶部有四张卡，
-   基准卡展开时一张就占一千像素，主表被一路压到那条线上。这里抬到 700px（用户 2026-12-05 定的数：
-   表头 + 22 整行 + 横向滚动条，行高按线上实测的 29px）：顶部区块 + 地板放不下视口时由 .content
-   整页滚动（契约的降级保证），主表自己不被压扁 ── */
-.emp-page > .page-primary { min-height: 700px; }
+/* ── 主表地板（v0.16.3，v0.18 撤销）──
+   旧模型靠 flex 让表吃掉 .page-primary 的剩余高度，于是要拿 700px 地板对抗「被顶部卡片压到 240px」。
+   v0.18 起表自己带 max-height（--list-max-h），不再随父级高低变化，地板失去了存在理由：
+   留着只会在表封顶后于卡片下方留一条 300+px 的空带。 */
 
 /* ── 折叠卡（v0.16.3）：岗位分布基准 / 分配建议 默认收起到只剩标题行，把高度让给主表。
    收起时标题行自带的下边距一并收掉（卡片 = 一行标题 + 内距）；可折叠的基准卡标题行排成一行，
@@ -177,11 +184,10 @@ textarea.note-in { width: 100%; min-height: 52px; background: #0e1013; color: va
 }
 
 /* ── 员工页移动档（≤719px）──────────
-   主表地板：桌面 700px（表头 + 22 行）在手机上会把主表顶出两屏、造成「整页滚 + 表内滚」双层滚动，
-   降到 440px（表头 + 12 行，数是 390×844 实机走查定的）。表格行触控目标 ≥36px。
+   主表高度不再随档位调（v0.18：--list-max-h 自己管，62dvh 在 390×844 上约 523px）。
+   表格行触控目标 ≥36px。
    （本块必须排在 .tbl-stack 之前：table.emp td 与 .tbl-stack td 同权重，堆叠 padding 要后写者赢） */
 @media (max-width: 719px) {
-  .emp-page > .page-primary { min-height: 440px; }
   table.emp td { padding: 8px 9px; }
 }
 

@@ -12,6 +12,7 @@ import {
   type LockedChanged, type LockedItem, type LockedSets, type ParsedRow, type RowIdentity,
 } from '../lib/locked';
 import { logger } from '../lib/core/log';
+import { escapeAttr, escapeHtml, FloatPanel } from '../lib/ui/floatPanel';
 
 const log = logger('locked');
 
@@ -38,45 +39,69 @@ function checkedLockedRows(): Element[] {
 }
 
 const CSS = `
-:host { all: initial; }
-.tci-lbox {
-  position: fixed; top: 76px; right: 12px; z-index: 2147483000; width: 216px;
-  background: #16181d; color: #e7e9ee; border: 1px solid #3b4150; border-radius: 9px;
-  box-shadow: 0 8px 24px rgba(0,0,0,.45);
-  font: 12px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  overflow: hidden;
-}
-.tci-lhead { display:flex; align-items:center; gap:5px; padding:7px 9px; border-bottom:1px solid #303542; }
-.tci-lhead b { flex:1; color:#7dd3fc; font-size:12px; }
-.tci-lhead button { background:none; border:none; color:#9aa3b2; cursor:pointer; font-size:14px; padding:0 3px; }
-.tci-lhead button:hover { color:#fff; }
-.tci-lmeta { padding:6px 9px; color:#9aa3b2; font-size:11px; border-bottom:1px solid #262b36; }
-.tci-lmeta.warn { color:#fbbf24; }
-.tci-llist { max-height: 180px; overflow:auto; }
-.tci-lrow { display:flex; align-items:center; gap:5px; padding:5px 9px; border-bottom:1px solid #242935; }
-.tci-lrow span { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.tci-lrow button { background:#3a2430; border:1px solid #7f1d1d; color:#fca5a5; border-radius:4px;
-  cursor:pointer; font-size:10px; padding:1px 5px; }
-.tci-lempty { padding:9px; color:#798294; text-align:center; }
-.tci-lfoot { display:flex; gap:5px; padding:7px 9px; border-top:1px solid #303542; }
-.tci-lfoot button { flex:1; background:#262b36; border:1px solid #3b4150; color:#cbd5e1; border-radius:4px;
-  cursor:pointer; font-size:11px; padding:3px 2px; }
-.tci-lfoot button:hover { background:#323947; }
 .tci-toast { position:fixed; left:50%; bottom:64px; transform:translateX(-50%); z-index:2147483000;
   background:#2b1116; border:1px solid #b91c1c; color:#fecaca; border-radius:6px;
   padding:8px 12px; font:12px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   box-shadow:0 6px 18px rgba(0,0,0,.4); max-width:340px; text-align:center; }
 `;
+
+/** 锁定面板业务样式：列表行 / 解锁按钮 / foot 三按钮（窗口壳样式来自 FloatPanel 基础样式） */
+const PANEL_CSS = `
+.tci-lrow { display:flex; align-items:center; gap:5px; padding:5px 9px; border-bottom:1px solid #242935; }
+.tci-lrow span { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.tci-lrow button { background:#3a2430; border:1px solid #7f1d1d; color:#fca5a5; border-radius:4px;
+  cursor:pointer; font-size:10px; padding:1px 5px; }
+.tci-lempty { padding:9px; color:#798294; text-align:center; }
+.tci-lfoot { display:flex; gap:5px; padding:7px 9px; }
+.tci-lfoot button { flex:1; background:#262b36; border:1px solid #3b4150; color:#cbd5e1; border-radius:4px;
+  cursor:pointer; font-size:11px; padding:3px 2px; }
+.tci-lfoot button:hover { background:#323947; }
+`;
+
+class LockPanel {
+  private fp: FloatPanel;
+
+  constructor(onAction: (act: string, key?: string) => void) {
+    this.fp = new FloatPanel({
+      id: 'locked-items',
+      title: '锁定物品',
+      width: 216,
+      css: PANEL_CSS,
+      onAction: (act, el) => onAction(act, el.getAttribute('data-key') ?? undefined),
+    });
+    this.fp.setFoot(`<div class="tci-lfoot">
+      <button data-act="open" title="打开扩展的锁定管理页">管理页</button>
+      <button data-act="verify" title="看完所有分类后点这里，校验哪些锁未在库存见到">校验完成</button>
+      <button data-act="diag" title="导出诊断信息">诊断</button>
+    </div>`);
+  }
+
+  setMeta(text: string, warn = false): void {
+    this.fp.setMeta(text, warn);
+  }
+
+  render(rows: readonly LockedItem[]): void {
+    if (!rows.length) {
+      this.fp.setBody('<div class="tci-lempty">尚未锁定任何物品</div>');
+      return;
+    }
+    this.fp.setBody(rows.map((r) => `<div class="tci-lrow">
+      <span title="${escapeAttr(r.key)}">${escapeHtml(r.name)}</span>
+      <button data-act="unlock" data-key="${escapeAttr(r.key)}" title="手动解锁这一条">解锁</button>
+    </div>`).join(''));
+  }
+}
 /** 注入到页面文档（不是 Shadow DOM）：按钮与守卫标记都作用在 Torn 的行上，必须是普通 CSS。
  *  图标与摆放照 Rem4rk 脚本：🔒 / 🔓 prepend 到物品名容器，margin-right:8px、font-size:16px，
  *  未锁半透明、已锁实心；和名字同一行，不占 Torn grid 的一格（此前 append 到 li 会整行换行）。
  *  找不到名字容器时退化为行内绝对定位，保证仍不换行。 */
 const DOC_CSS = `
 /*
- * 分页面（用户 2026-12-09 实机裁定）：
+ * 分页面（用户 2026-12-09 实机裁定；bazaar / 帮派页 2026-12-10 裁定整页退出）：
  * - 库存页 item.php：行照常可见，只显示 🔒/🔓 标签；
- * - 写操作页（商店 / 交易 / 市场 / bazaar / 军械库）：锁定行由 data-tci-hide 整个剔除，
- *   防止被选中或被 select all 带上一起卖/送。
+ * - 写操作页（交易 / 商店 / 市场 / Big Al）：锁定行由 data-tci-hide 整个剔除，
+ *   防止被选中或被 select all 带上一起卖/送。bazaar.php（买方视角会把卖家商品
+ *   误藏）与 factions.php（含军械库）不再注入本脚本。
  * data-tci-locked 始终是 capture 点击守卫的标记。
  */
 [data-tci-locked][data-tci-hide] { display: none !important; }
@@ -95,67 +120,6 @@ const DOC_CSS = `
   transform: translateY(-50%) !important; margin: 0 !important; padding: 0 !important;
 }
 `;
-
-class LockPanel {
-  private host: HTMLElement;
-  private root: ShadowRoot;
-  private meta: HTMLElement;
-  private list: HTMLElement;
-  private collapsed = false;
-
-  constructor(onAction: (act: string, key?: string) => void) {
-    this.host = document.createElement('div');
-    this.host.id = 'tci-locked-panel';
-    this.host.setAttribute('data-tci-panel', '');
-    this.root = this.host.attachShadow({ mode: 'open' });
-    this.root.innerHTML = `<style>${CSS}</style><div class="tci-lbox">
-      <div class="tci-lhead"><b>锁定物品</b><button data-act="fold" title="折叠">−</button></div>
-      <div class="tci-lmeta">读取锁定列表…</div>
-      <div class="tci-llist"></div>
-      <div class="tci-lfoot">
-        <button data-act="open" title="打开扩展的锁定管理页">管理页</button>
-        <button data-act="verify" title="看完所有分类后点这里，校验哪些锁未在库存见到">校验完成</button>
-        <button data-act="diag" title="导出诊断信息">诊断</button>
-      </div>
-    </div>`;
-    this.meta = this.root.querySelector('.tci-lmeta') as HTMLElement;
-    this.list = this.root.querySelector('.tci-llist') as HTMLElement;
-    this.root.addEventListener('click', (e) => {
-      const el = (e.target as Element | null)?.closest?.('[data-act]');
-      if (!el) return;
-      const act = el.getAttribute('data-act') ?? '';
-      if (act === 'fold') {
-        this.collapsed = !this.collapsed;
-        this.list.style.display = this.collapsed ? 'none' : '';
-        el.textContent = this.collapsed ? '+' : '−';
-        return;
-      }
-      onAction(act, el.getAttribute('data-key') ?? undefined);
-    });
-    (document.body ?? document.documentElement).appendChild(this.host);
-  }
-
-  setMeta(text: string, warn = false): void {
-    this.meta.textContent = text;
-    this.meta.classList.toggle('warn', warn);
-  }
-
-  render(rows: readonly LockedItem[]): void {
-    if (!rows.length) {
-      this.list.innerHTML = '<div class="tci-lempty">尚未锁定任何物品</div>';
-      return;
-    }
-    this.list.innerHTML = rows.map((r) => `<div class="tci-lrow">
-      <span title="${escapeAttr(r.key)}">${escapeHtml(r.name)}</span>
-      <button data-act="unlock" data-key="${escapeAttr(r.key)}" title="手动解锁这一条">解锁</button>
-    </div>`).join('');
-  }
-}
-
-function escapeHtml(s: string): string {
-  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string);
-}
-const escapeAttr = escapeHtml;
 
 async function copyText(text: string): Promise<boolean> {
   try { await navigator.clipboard.writeText(text); return true; } catch { return false; }
@@ -176,7 +140,7 @@ function countImages(el: Element): number {
   return el.querySelectorAll(IMG_SEL).length + (el.matches?.(IMG_SEL) ? 1 : 0);
 }
 
-/** 有 rowkey 直接归属；没有（bazaar / 交易 / 市场页）用「唯一物品图 + 同构兄弟」兜底，不依赖 class */
+/** 有 rowkey 直接归属；没有（交易 / 市场页）用「唯一物品图 + 同构兄弟」兜底，不依赖 class */
 function rowOf(target: Element): Element | null {
   const direct = target.closest(ROW_SEL);
   if (direct) return direct;
@@ -241,10 +205,8 @@ function isActionControl(el: Element): boolean {
 export default defineContentScript({
   matches: [
     'https://www.torn.com/item.php*',
-    'https://www.torn.com/bazaar.php*',
     'https://www.torn.com/trade.php*',
     'https://www.torn.com/page.php?sid=ItemMarket*',
-    'https://www.torn.com/factions.php*',
     'https://www.torn.com/shops.php*',
     'https://www.torn.com/bigalgunshop.php*',
   ],
@@ -516,7 +478,7 @@ export default defineContentScript({
     document.addEventListener('click', (e) => {
       const t = e.target;
       if (!(t instanceof Element)) return;
-      if (t.closest('[data-tci-lock-btn],[data-tci-panel]')) return;
+      if (t.closest('[data-tci-lock-btn],[data-tci-float]')) return;
 
       const row = rowOf(t);
       if (row?.hasAttribute('data-tci-locked')) {
@@ -610,7 +572,8 @@ export default defineContentScript({
 
     const style = document.createElement('style');
     style.id = 'tci-locked-style';
-    style.textContent = DOC_CSS;
+    // toast 挂在 body 上不进 Shadow DOM，样式必须随页面级 style 一起注入
+    style.textContent = DOC_CSS + CSS;
     (document.head ?? document.documentElement).appendChild(style);
 
     const boot = (): void => {

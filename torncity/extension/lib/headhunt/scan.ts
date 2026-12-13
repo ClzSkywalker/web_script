@@ -477,7 +477,9 @@ export async function runScan(input: ScanInput, deps: ScanDeps, hooks: ScanHooks
   };
   st.phase = 'done';
   emit();
-  return { results: results.sort((a, b) => b.ws - a.ws), stats, error };
+  // 结果保持发现顺序：先挖到的在前、后挖到的在后（与 onHit 的流式顺序一致）；
+  // 按列排序是结果表的展示职责（表头三态），不在这里终局重排
+  return { results, stats, error };
 }
 
 /** 每人请求数（预估用，§5.8.3） */

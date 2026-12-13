@@ -250,6 +250,13 @@
             : '从官方日志读「最近 N 天我给谁发过消息」'" @click="st.syncSends()">
             {{ st.syncingSends ? '读取中…' : '现在读取' }}
           </button>
+          <span v-if="st.sendError" class="warn-txt" style="font-size:11px" :title="st.sendError">
+            最近 {{ st.custom.contactedWithinDays ?? 3 }} 天：{{ st.sendError }}
+          </span>
+          <span v-else-if="st.sendSync" class="dim" style="font-size:11px">
+            最近 {{ st.sendSync.days }} 天：已读 {{ st.sendSync.sends }} 条 · {{ st.sendSync.people }} 人{{ st.sendSync.truncated ? '（未走完窗口，可能不全）' : '' }}
+          </span>
+          <span v-else class="dim" style="font-size:11px">尚未读取（最近 {{ st.custom.contactedWithinDays ?? 3 }} 天）</span>
           <label class="field"><input v-model="st.custom.excludeMine" type="checkbox"> 我司员工</label>
           <label class="field" :title="`命中清单：最近 ${st.hitIdsCap} 个挖到过的人（不是「最近 N 次运行」），超出淘汰最老的`">
             <input v-model="st.custom.excludeHistory" type="checkbox"> 历史已挖到
@@ -301,12 +308,7 @@
         <button v-if="st.source === 'search' && !st.idMode && st.searchTotal == null" class="btn" :disabled="st.running || st.sysEmpty"
                 title="花 1 次请求问一下这类人全服有多少（只取 total，不核验）" @click="st.probeSearchTotal()">预估人数</button>
         <span v-if="st.sysEmpty" class="warn-txt">系统条件全空：全服几十万人，至少给一个条件</span>
-        <template v-if="st.running">
-          <button v-if="!st.paused" class="btn" @click="st.pause()">暂停</button>
-          <button v-else class="btn" @click="st.resume()">继续</button>
-          <button class="btn btn-danger" @click="st.cancel()">取消（保留结果）</button>
-        </template>
-        <button v-else class="btn btn-pri" :disabled="!st.canStart" @click="st.start()">开始挖！</button>
+        <!-- 主按钮只在折叠摘要行保留一份：展开时这里不再重复，避免两个「开始挖！」 -->
       </div>
       </div><!-- /hh-body 条件区折叠容器 -->
     </div>
@@ -366,6 +368,7 @@
         :empty-title="emptyTitle"
         :empty-hint="emptyHint"
         :marks="viewRunId === 'current' ? marksMap : undefined"
+        :pitched="st.pitchedMap"
         @note="st.setNote"
         @pitch="openCompose"
         @copy="copyPitch"
@@ -575,10 +578,11 @@ function copyPitch(playerId: number): void {
 
 /**
  * 「私信」按钮：直接开 Torn 的消息系统写消息页（`messages.php#/p=compose&XID=`，需求 D14）。
- * 不在本地记「联系过」——真发出去之后官方日志里会有 `Message send`，下次同步自动进冷却期，
- * 只点开不发送的人不该被当成已联系。
+ * 「已联系」的判定仍然是官方日志 Message send（真发出去才进冷却期过滤，D14 不变）；
+ * 本地只记一个「今天点过」的视觉标记（pitchedMap，当天有效），帮用户核对哪几行还没点，不参与过滤。
  */
 function openCompose(playerId: number): void {
+  st.markPitched(playerId);
   const url = `https://www.torn.com/messages.php#/p=compose&XID=${playerId}`;
   try {
     if (browser?.tabs?.create) void browser.tabs.create({ url });

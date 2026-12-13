@@ -1,10 +1,11 @@
 // 应用层用例：总仪表盘（本地可算部分）—— 跨域编排的唯一位置（DDD 应用服务，同 lib/app/dashboard.ts 的角色）
 // 状态栏的实时数据（user/bars,cooldowns,status,travel 合并 selection）不在这里：store 层拉取后与本视图合并。
 // 数据通道（docs/总仪表盘/需求文档.md §12.2）：当日计数走日志聚合（aggregateDay，D17）；
-// gym 属性增量走快照差值（snapshotDeltas，无日志可数的唯一保留场景）；personalstats 差值只做交叉校验。
+// gym 属性增量与训练规划「实际锻炼记录」同源——aggregateGymDays 按 Torn 日切当日 Gym train 日志求和；
+// 快照差值保留给 personalstats 交叉校验，不再驱动 KPI（2026-12-10 用户裁定：滚动快照窗口不等于“今日”）。
 import { todayKey } from '../utils/date';
 import { aggregateDay } from '../economy';
-import { snapshotDeltas, STAT_KEYS, type PsCross, type StatKey, type TrainingSnapshot } from '../training';
+import { aggregateGymDays, snapshotDeltas, STAT_KEYS, type PsCross, type StatKey, type TrainingSnapshot } from '../training';
 import { buildRows, type FinanceRecord } from '../finance';
 import type { ItemQuote, RawLogEntry } from '../economy';
 
@@ -39,13 +40,13 @@ export interface OverviewLocalInput {
   companyMode?: 'director' | 'proxy' | 'none';
 }
 
-/** gym 增量（四维）。负值 = 采集异常信号（属性只增不减），原样返回由视图显示「—」（§7.3） */
+/** gym 当日增量（四维，来自官方 Gym train 日志的 *_increased 之和） */
 export type GymDelta = { [K in StatKey]: number };
 
 export interface OverviewLocal {
-  /** gym 属性增量（快照差值主口径）。null = 今日快照未采 / 今日是首条快照（§6 不造 0） */
-  gym: { stats: GymDelta; /** 今日快照采集时刻（秒） */ at: number } | null;
-  /** 四维出现负增量（属性只增不减）→ 采集异常信号，视图按「—」处理（§7.3） */
+  /** gym 属性增量（Torn 日 00:00 → 统计时刻，与训练规划「实际锻炼记录」同口径）。null = 日志未就绪 */
+  gym: { stats: GymDelta; /** 统计窗口截止时刻（秒，UTC） */ at: number } | null;
+  /** 兼容字段：日志口径不存在“四维回退”，恒 false（视图保留降级分支） */
   gymStale: boolean;
   /** personalstats 交叉差值（null = 不可交叉）。与日志计数对不上时以日志为准并 log（store 层职责） */
   cross: PsCross | null;
@@ -104,10 +105,13 @@ export function buildOverviewLocal(input: OverviewLocalInput) {
   const snaps = [...(input.snaps || [])].filter((s) => s && s.date).sort((a, b) => (a.date < b.date ? -1 : 1));
   const tk = todayKey(new Date(input.now * 1000));   // input.now 是秒（与 from/to 同单位），todayKey 吃毫秒
   const todayIdx = snaps.findIndex((s) => s.date === tk);
-  // 从今日快照往回找最近一条「昨日」快照（间隔可能不是 24h，如实差值）
+  // 快照差只服务 cross（personalstats 交叉校验）；KPI 不再消费它——滚动采集窗口 ≠ Torn 当日。
   const todaySnap = todayIdx >= 0 ? snaps[todayIdx] : null;
   const yesterdaySnap = todayIdx > 0 ? snaps[todayIdx - 1] : null;
   const deltas = todaySnap ? snapshotDeltas(todaySnap, yesterdaySnap) : null;
+
+  // gym 当日增量：与训练规划「实际锻炼记录」共用聚合器，窗口 = Torn 日 00:00 → input.now（秒）
+  const gymToday = aggregateGymDays(input.entries || [], 1, input.now * 1000).rows[0] ?? null;
 
   const day = aggregateDay({
     entries: input.entries,
@@ -122,11 +126,10 @@ export function buildOverviewLocal(input: OverviewLocalInput) {
     companyMode: input.companyMode,
   });
 
-  // gym 增量：按 STAT_KEYS 顺序取差值（模型层已防御 NaN）
-  const gymStats = deltas
-    ? (Object.fromEntries(STAT_KEYS.map((k) => [k, deltas.stats[k]])) as GymDelta)
+  // gym 增量取当日 Gym train 日志的四维 *_increased 之和；官方值非负，钳零防脏数据
+  const gymStats: GymDelta | null = gymToday
+    ? Object.fromEntries(STAT_KEYS.map((k) => [k, Math.max(0, Number(gymToday[k]) || 0)])) as GymDelta
     : null;
-  const gymStale = deltas ? STAT_KEYS.some((k) => deltas.stats[k] < 0) : false;
 
   // 公司卡：finance 最新落库行（buildRows 按 date 升序 → 末条）
   const financeRows = buildRows(input.financeRows || []);
@@ -135,8 +138,8 @@ export function buildOverviewLocal(input: OverviewLocalInput) {
   const num = (v: unknown): number | null => (Number.isFinite(Number(v)) && v !== null && v !== undefined && v !== '' ? Number(v) : null);
 
   return {
-    gym: deltas && gymStats && todaySnap ? { stats: gymStats, at: deltas.todayTs } : null,
-    gymStale,
+    gym: gymStats ? { stats: gymStats, at: input.now } : null,
+    gymStale: false,
     cross: deltas?.ps ?? null,
     flyProfit: day.flyProfit,
     flyUnpricedQty: day.flyUnpricedQty,

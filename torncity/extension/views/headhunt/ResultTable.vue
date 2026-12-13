@@ -3,11 +3,15 @@
     <div class="panel-title" style="justify-content:flex-start;gap:8px">
       <span>结果</span>
       <span class="badge" :class="rows.length ? 'b-green' : 'b-yellow'">{{ rows.length }} 人达标</span>
+      <span v-if="rows.length" class="badge" :class="pitchedCount === rows.length ? 'b-green' : 'b-yellow'"
+            title="今天点过「发私信」的人数 / 达标总人数；两个数对不上 = 还有没点的。标记当天有效，只代表点过按钮，不代表已发出">
+        已点 {{ pitchedCount }} / {{ rows.length }}</span>
       <span class="dim" style="font-size:11px">{{ coverText }}</span>
       <span style="flex:1"></span>
       <!-- 手机档排序入口（桌面有表头，CSS 隐藏）：字段下拉 + 升降切换，语义同表头点击 -->
       <span class="hh-sort-wrap">
         <select class="in" :value="sort.key" @change="onSortKey" title="排序字段（换字段重置为降序）">
+          <option value="">发现顺序</option>
           <option v-for="c in sortCols" :key="c.key" :value="c.key">{{ c.label }}</option>
         </select>
         <button class="btn" :title="sort.dir === 2 ? '当前降序，点击改升序' : '当前升序，点击改降序'"
@@ -90,8 +94,9 @@
               </td>
               <td class="act-cell" data-td-key="act">
                 <button class="btn" @click.stop="emit('copy', r.playerId)">复制文案</button>
-                <button class="btn" title="打开 Torn 的写消息页（compose），内容你自己写、自己发；这里不记录任何东西"
-                        @click.stop="emit('pitch', r.playerId)">发私信</button>
+                <button class="btn" :class="{ 'pitched-btn': props.pitched?.[r.playerId] }"
+                        :title="pitchTitle(r)"
+                        @click.stop="emit('pitch', r.playerId)">{{ props.pitched?.[r.playerId] ? '已点 ✓' : '发私信' }}</button>
                 <span v-if="r.contactedAt != null" class="ct"
                       :title="`官方日志 Message send：${contactedText(r.contactedAt)}给他发过消息，会被「最近 N 天内发过消息」挡掉`">
                   已联系
@@ -139,6 +144,8 @@ const props = defineProps<{
   rows: ResultRow[]; isSearch: boolean; coverText: string; emptyTitle: string; emptyHint: string;
   /** 与上次运行的差异标记：key = playerId */
   marks?: Record<number, { tag: 'new' | 'gone' | 'ws' | 'mine'; delta?: number }>;
+  /** 今天点过「发私信」的标记：key = playerId，值 = 点击时刻 ms；纯视觉提示，不代表已发出 */
+  pitched?: Record<number, number>;
 }>();
 const emit = defineEmits<{
   note: [number, string]; copy: [number]; export: [];
@@ -200,14 +207,19 @@ const tableStyle = computed(() => {
 
 const fullCols = ref(false);
 const expanded = ref<number | null>(null);
-const sort = ref<{ key: string; dir: 1 | 2 }>({ key: 'ws', dir: 2 });
+/** 默认「发现顺序」（key='' = 不重排，先挖到的在顶部）；key 有值时按该列排序 */
+const sort = ref<{ key: string; dir: 1 | 2 }>({ key: '', dir: 2 });
 
 const cols = computed(() => (fullCols.value ? FULL_COLS : props.isSearch ? SEARCH_COLS : COMPANY_COLS));
-const shown = computed(() => sortRows(props.rows, sort.value.key, sort.value.dir === 2 ? -1 : 1));
+const shown = computed(() => (sort.value.key
+  ? sortRows(props.rows, sort.value.key, sort.value.dir === 2 ? -1 : 1)
+  : props.rows));
 
+/** 表头三态：换列重置为降序；同列 降序 → 升序 → 回发现顺序 */
 function toggleSort(key: string): void {
-  if (sort.value.key === key) sort.value.dir = sort.value.dir === 2 ? 1 : 2;
-  else sort.value = { key, dir: 2 };
+  if (sort.value.key !== key) { sort.value = { key, dir: 2 }; return; }
+  if (sort.value.dir === 2) sort.value = { key, dir: 1 };
+  else sort.value = { key: '', dir: 2 };
 }
 
 /** 手机档排序入口（表头 ≤719 被 CSS 收掉）：字段下拉 + 升降按钮，语义与表头点击一致（换字段重置降序） */
@@ -230,6 +242,16 @@ function contactedText(ts: number): string {
   if (m < 60) return '刚刚';
   if (m < 1440) return `${Math.round(m / 60)} 小时前`;
   return `${Math.round(m / 1440)} 天前`;
+}
+
+/** 已点计数：当前表里有多少行带「已点」标记（不排序、不改数据） */
+const pitchedCount = computed(() => props.rows.filter((r) => props.pitched?.[r.playerId]).length);
+
+function pitchTitle(r: ResultRow): string {
+  const ts = props.pitched?.[r.playerId];
+  return ts
+    ? `${fmtClockAuto(ts)} 点过「发私信」（标记当天有效，只代表点过按钮，不代表已发出；再点一次重新打开写消息页）`
+    : '打开 Torn 的写消息页（compose），内容你自己写、自己发';
 }
 /** 活跃值一律由「绝对时刻」现算：冻结的分钟数会让一行数据越看越假（D17） */
 function activeMinutes(r: ResultRow): number | null {
@@ -261,13 +283,12 @@ ${activeSource(r)}（活跃不跨轮复用，显示带数据时点）`;
 </script>
 
 <style scoped>
-/* ── 布局契约（v0.16.22）：本卡在 HeadhuntView 的 .page-primary 里（flex column 容器），
-   恒撑满视口剩余高度，表格在 .tbl-wrap 内部滚动——条件卡收起后列表吃掉全部死空间。
-   空态不收缩（用户反馈「列表窗口还是很低」）：卡片照常填满，空态两行字靠
-   table height:100% + td 默认 vertical-align:middle 垂直居中，不是顶在框顶 ── */
+/* ── 布局契约（v0.16.22，v0.18 调整）：表格高度由 .tbl-wrap 自带的 --list-max-h 决定，
+   不再靠 .page-primary 供高。空态仍要占一块像样的区域（用户反馈「列表窗口还是很低」），
+   所以给空态下的容器一个下限，而不是让 table height:100% 去撑（容器已不是被拉满的 flex item）── */
 .hh-result { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 .hh-result > .panel-title, .hh-result > .dim { flex: 0 0 auto; }
-.hh-result:has(.empty) table.emp { height: 100%; }
+.hh-result:has(.empty) .tbl-wrap { min-height: 220px; }
 /* ── 手机档排序入口 / 全字段开关（桌面档）──
    手机卡片化后没有表头：排序收进标题行下拉（换字段重置降序，与表头点击语义一致）；
    「全字段」的手机档意义被卡片折叠吸收（字段差异全进展开区），隐藏。桌面档反之 */
@@ -282,6 +303,9 @@ ${activeSource(r)}（活跃不跨轮复用，显示带数据时点）`;
 
 /* 桌面横滚宽度由 CSS 变量持有（原 inline min-width 无法被手机档媒体查询清零） */
 .tbl-wrap > table.emp { min-width: var(--hh-min-w); }
+
+/* 「已点 ✓」态（今天点过「发私信」，纯视觉提示；仍可点击重开 compose） */
+.pitched-btn { opacity: .55; color: var(--c-dim); }
 
 /* ── 手机档目标卡（G4，2026-12-07，用户确认 demo 方案）──────────
    同一 DOM 的 Grid 变形（帮派战 targets.css 同款机制）：≤719 表头收掉、tr 变 3 列 Grid

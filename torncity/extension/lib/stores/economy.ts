@@ -11,12 +11,12 @@ import { toast } from '../../components/toast';
 import { buildFlows, buildRecurring, buildReport, collectSnapshot, coverageGaps, coverageRatio, parseLogEntries, readCoverage, readLogs, resolveQuotes, todayUtc } from '../economy';
 import { ensureRange } from '../loghub';
 import type { Coverage, Flows, PropertyView, Recurring, RecurringOverrides, StockDividendView } from '../economy';
-import { POINTS_ITEM_ID, type CashCategory } from '../economy/types';
+import { type CashCategory } from '../economy/types';
 import { buildRows, type FinanceRecord } from '../finance';
 import { catalogStock, getCatalog, loadCatalog } from '../catalog';
 import type { EconConfig, EconSnapshot, ItemQuote, ManualEntry, RawLogEntry, Report } from '../economy';
 
-export type RangeKey = '7d' | '30d' | 'month' | 'custom';
+export type RangeKey = '7d' | '30d' | 'week' | 'this_month' | 'month' | 'custom';
 
 const DAY = 86400;
 
@@ -89,11 +89,11 @@ export const useEconomyStore = defineStore('economy', () => {
   const propertyViews = ref<PropertyView[] | null>(null);
   const stockViews = ref<StockDividendView[] | null>(null);
   const cityBank = ref<{ profit: number; duration: number } | null>(null);
-  /** 31 天窗口的日志聚合（现金科目合计 / refill 点数 / Xanax 与捐赠礼包用量 / 覆盖天数） */
+  /** 31 天窗口的日志聚合（现金科目合计 / Xanax 与捐赠礼包用量 / 覆盖天数）。
+   *  refill 不在这里聚合：Energy / Nerve refill 固定 30 点/日（官方规则），不读实测。 */
   const recurringAgg = ref<{
     coverDays: number;
     cashRows: { category: CashCategory | null; amount: number }[];
-    refillPoints: number;
     xanaxUsed: number;
     donatorUsed: number;
     wage: { jobPayAt: number | null; companyPayAt: number | null; leftAt: number | null };
@@ -111,6 +111,19 @@ export const useEconomyStore = defineStore('economy', () => {
     const now = Math.floor(Date.now() / 1000);
     if (range.value === '7d') return { from: now - 7 * DAY, to: now };
     if (range.value === '30d') return { from: now - 30 * DAY, to: now };
+    if (range.value === 'week') {
+      // 本周：UTC 周一 00:00 起（与 Torn 日界对齐，北京周一 08:00），至今
+      const d = new Date();
+      const mondayOffset = (d.getUTCDay() + 6) % 7; // 周一=0 … 周日=6
+      const start = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - mondayOffset) / 1000;
+      return { from: start, to: now };
+    }
+    if (range.value === 'this_month') {
+      // 当月：本月 1 号 00:00（UTC）起，至今
+      const d = new Date();
+      const start = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) / 1000;
+      return { from: start, to: now };
+    }
     if (range.value === 'custom') {
       const from = Date.parse(customFrom.value + 'T00:00:00Z') / 1000;
       const to = Date.parse(customTo.value + 'T23:59:59Z') / 1000;
@@ -373,7 +386,6 @@ export const useEconomyStore = defineStore('economy', () => {
     return buildRecurring({
       coverDays: agg.coverDays,
       cashRows: agg.cashRows,
-      refillPoints: agg.refillPoints,
       xanaxUsed: agg.xanaxUsed,
       donatorUsed: agg.donatorUsed,
       properties: propertyViews.value,
@@ -522,17 +534,15 @@ export const useEconomyStore = defineStore('economy', () => {
       memoOverrides: config.value.memoOverrides,
     });
     const byCat = new Map<CashCategory, number>();
-    let refillPoints = 0;
+    // refill 不再聚合点数：Energy / Nerve refill 固定 30 点/日（官方规则，纯函数层写死）。
     let xanaxUsed = 0;
     let donatorUsed = 0;
     for (const e of parsed.events) {
       if (e.internal) continue;
       const cash = e.posts.filter((p) => p.kind === 'cash').reduce((sum, p) => sum + p.amount, 0);
       if (e.cashCategory && cash > 0) byCat.set(e.cashCategory, (byCat.get(e.cashCategory) ?? 0) + cash);
-      const isRefill = /refill/i.test(e.title);
       for (const p of e.posts) {
         if (p.kind !== 'item' || p.dir !== 'out') continue;
-        if (p.itemId === POINTS_ITEM_ID && isRefill) refillPoints += p.qty ?? 0;
         if (p.itemId === XAN_ITEM_ID && p.reason === 'consume') xanaxUsed += p.qty ?? 0;
         if (p.itemId === DONATOR_ITEM_ID && p.reason === 'consume') donatorUsed += p.qty ?? 0;
       }
@@ -553,7 +563,6 @@ export const useEconomyStore = defineStore('economy', () => {
     recurringAgg.value = {
       coverDays: Math.min(31, Math.max(Math.round(coverageRatio(cov, win) * 31), loggedDays)),
       cashRows: [...byCat].map(([category, amount]) => ({ category, amount })),
-      refillPoints,
       xanaxUsed,
       donatorUsed,
       wage: {

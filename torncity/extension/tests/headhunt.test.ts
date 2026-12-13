@@ -8,12 +8,14 @@ import {
   buildFilters, buildSearchPath, classifyJob, isSysEmpty, needsJob, needsProfile, normalizeIcons, parseIdQuery, passCustom,
   chooseFlag, passSysLocal,
   coverage, estimateScan, tenureDays, sortCompanyCandidates, sortRows, toCsv, buildPitch, pagesScanned,
-  ICON_SPRITE_PITCH, iconLevel, iconOffset, pickMessageSends, lastRatingSettlement,
+  ICON_SPRITE_PITCH, iconLevel, iconOffset, pickMessageSends, fetchRecentSends, lastRatingSettlement,
   diffRuns, fmtDelta, filterCompanies,
+  dayStartMs, prunePitched,
   passCompanyFree, runScan,
   type Candidate, type CustomFilter, type PoolRow, type ResultRow, type ScanDeps, type SysFilter,
 } from '../lib/headhunt';
 import { emptyCompanyFilter, emptyCustom, emptySys, type Employee, type SearchUser } from '../lib/headhunt';
+import { API } from '../lib/core/api';
 
 const sys = (patch: Partial<SysFilter> = {}): SysFilter => ({ ...emptySys(), ...patch });
 const custom = (patch: Partial<CustomFilter> = {}): CustomFilter => ({ ...emptyCustom(), ...patch });
@@ -293,6 +295,22 @@ describe('model', () => {
     ] as unknown as ResultRow[];
     expect(sortRows(rows, 'lastActive', -1).map((r) => r.playerId)).toEqual([2, 1, 3]);   // 最近活跃在前，缺失最后
     expect(sortRows(rows, 'lastActive', 1).map((r) => r.playerId)).toEqual([1, 2, 3]);
+  });
+
+  it('已点私信标记 · 当天有效：零点前的条目丢弃，非法 id / NaN 时刻一律丢', () => {
+    const floor = dayStartMs(new Date(2026, 11, 13, 10, 0, 0).getTime());   // 2026-12-13 00:00 本地
+    const out = prunePitched({ 1: floor - 1, 2: floor, 3: floor + 100, 0: floor + 5, [-2]: floor + 5, 6: Number.NaN }, floor);
+    expect(Object.keys(out).map(Number).sort((a, b) => a - b)).toEqual([2, 3]);
+  });
+
+  it('已点私信标记 · 容量上限按最旧淘汰', () => {
+    const floor = 0;
+    const m: Record<number, number> = {};
+    for (let i = 1; i <= 600; i++) m[i] = i;          // ts 升序 = id 升序
+    const out = prunePitched(m, floor, 500);
+    expect(Object.keys(out).length).toBe(500);
+    expect(out[1]).toBeUndefined();                   // 最旧的被淘汰
+    expect(out[600]).toBe(600);                       // 最新的保留
   });
 
   it('CSV 与文案', () => {
@@ -753,6 +771,65 @@ describe('发信日志解析（官方日志 Message send）', () => {
     const got = pickMessageSends(rows);
     expect([...got.keys()]).toEqual([4033481]);
     expect(got.get(4033481)).toBe(1796137999 * 1000);
+  });
+
+  it('只查 log=7200 并按官方 prev 链接翻页；不发未文档的 sort', async () => {
+    const now = 1_800_000_000_000;
+    const spy = vi.spyOn(API, 'v2')
+      .mockResolvedValueOnce({
+        log: [{ timestamp: Math.floor(now / 1000) - 60, details: { title: 'Message send' }, data: { receiver: 123 } }],
+        _metadata: { nanostamp: 'stamp-1', links: { prev: 'https://api.torn.com/v2/user/log?log=7200&limit=100&from=100&nanostamp=stamp-1' } },
+      })
+      .mockResolvedValueOnce({
+        log: [{ timestamp: Math.floor(now / 1000) - 86_400 - 60, details: { title: 'Message send' }, data: { receiver: 456 } }],
+        _metadata: { links: { prev: null } },
+      });
+    const got = await fetchRecentSends(1, 4, now);
+    expect(spy.mock.calls[0][0]).toContain('log=7200');
+    expect(spy.mock.calls[0][0]).not.toContain('sort=');
+    expect(spy.mock.calls[1][0]).toContain('nanostamp=stamp-1');
+    expect(got.requests).toBe(2);
+    expect(got.data.sends).toBe(2);
+    expect([...got.data.byPlayer.keys()]).toEqual([123, 456]);
+    expect(got.data.truncated).toBe(false);
+    spy.mockRestore();
+  });
+
+  it('prev 为空时即使 nanostamp 非零也停下：防止绕回第一页把 8 页读完还是 0 人', async () => {
+    const spy = vi.spyOn(API, 'v2').mockResolvedValueOnce({
+      log: [{ timestamp: 1_799_999_940, details: { title: 'Message send' }, data: { receiver: 123 } }],
+      _metadata: { nanostamp: 0, links: { prev: null } },
+    });
+    const got = await fetchRecentSends(15, 8, 1_800_000_000_000);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(got.data.byPlayer.size).toBe(1);
+    expect(got.data.truncated).toBe(false);
+    spy.mockRestore();
+  });
+
+  it('空日志页明确返回 0 人、未截断，不再把翻页上限误报成可能不全', async () => {
+    const spy = vi.spyOn(API, 'v2').mockResolvedValueOnce({ log: [], _metadata: {} });
+    const got = await fetchRecentSends(15, 8, 1_800_000_000_000);
+    expect(spy.mock.calls[0][0]).toContain('log=7200');
+    expect(got.data.sends).toBe(0);
+    expect(got.data.byPlayer.size).toBe(0);
+    expect(got.data.truncated).toBe(false);
+    spy.mockRestore();
+  });
+
+  it('翻到页数上限且官方仍有 prev 时明确报 truncated，不再误报完整', async () => {
+    const now = 1_800_000_000_000;
+    const send = (receiver: number, ts: number) => ({
+      log: [{ timestamp: ts, details: { title: 'Message send' }, data: { receiver } }],
+      _metadata: { links: { prev: 'https://api.torn.com/v2/user/log?log=7200&nanostamp=more' } },
+    });
+    const spy = vi.spyOn(API, 'v2')
+      .mockResolvedValueOnce(send(123, Math.floor(now / 1000) - 60))
+      .mockResolvedValueOnce(send(456, Math.floor(now / 1000) - 120));
+    const got = await fetchRecentSends(1, 2, now);
+    expect(spy).toHaveBeenCalledTimes(2);
+    expect(got.data.truncated).toBe(true);   // 还有下一页但页数到顶：结果不全
+    spy.mockRestore();
   });
 });
 

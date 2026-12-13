@@ -6,7 +6,7 @@
 //       闹钟按「每件目标间隔」唤醒页面，页面按 lastScannedAt 挑到期物品做一批扫描，跑完再排下一拍。
 //       SW 只负责唤醒，不自己跑扫描；IndexedDB 状态（队列/快照/到期时刻）跨上下文恢复，不靠内存。
 // 合规：只读 weav3r.dev 官方公开 API；自压 = 官方 90%（filler 540/1800、完整查询 54/108，匿名/注册 key）；
-//       池子不设上限，池子装不进额度时拉长周期至额度内（需求 §5）；429 按 Retry-After 挂桶；连续失败即停。
+//       池子不设上限，池子装不进额度时拉长周期至额度内（需求 §5）；429 固定 1s 挂桶；连续失败即停。
 import { DB, getSetting, setSetting, cloneable } from '../core/db';
 import { chromeApi } from '../core/chrome';
 import { webLocks } from '../core/locks';
@@ -247,6 +247,19 @@ export async function liveStats(prev: DealsStats): Promise<DealsStats> {
   return withLiveUsage(prev, usage, meta.failCount);
 }
 
+/**
+ * 下一拍等待（v0.20 重写，纯函数便于单测）：闸门放行时刻就是调度源。
+ * - 阻塞中（resumeWaitMs > 0，来自 client.nextResumeWaitMs()）：**替换**周期等待，直接等到恢复点。
+ *   v0.19 曾用 max(周期, 恢复点+1s)，导致恢复点早于周期末尾时仍按周期排——倒计时结束后多等数秒的根因。
+ *   不再加缓冲：挂起时刻与当前时刻同源（本地时钟），闸门放行时会再精确复核一次；提前到只会被拒并推后。
+ * - 无阻塞：用周期等待，并在这里（而非 scheduleKick）做防忙等下限——
+ *   elapsed > interval 时 setTimeout(0) 会空转出无 targets 的批次，下限只用于这条正常路径。
+ */
+export function nextKickWaitMs(intervalWaitMs: number, resumeWaitMs: number, busyFloorMs = 0): number {
+  if (resumeWaitMs > 0) return resumeWaitMs;
+  return Math.max(busyFloorMs, intervalWaitMs);
+}
+
 export async function publishStats(): Promise<DealsStats> {
   const [items, meta, usage, settings] = await Promise.all([listItems(), loadMeta(), bucketUsage(), loadSettings()]);
   const pool = items.filter((i) => !i.invalid).length;
@@ -263,7 +276,7 @@ export async function publishStats(): Promise<DealsStats> {
   const now = Date.now();
   const suspended = usage.suspendedUntil > now;
   const stretched = usage.filler >= usage.fillerCap * QUOTA_SAFE_RATIO;
-  const plan = planFillerRate(pool, settings.targetInterval, usage.fillerCap);
+  const plan = planFillerRate(pool, settings.targetInterval, usage.fillerCap, { hasKey: usage.hasKey });
   const lamp = lampOf(meta.failCount, suspended, stretched);
   const stats: DealsStats = {
     pool,
@@ -310,6 +323,11 @@ interface TickState {
   broken: DealsApiError | null;
   /** worker 中止信号：窗口满 / 挂起 / 中断后本轮到此为止，未扫物品下拍重试 */
   halted: boolean;
+  /** 本轮是否已处理过真 429 挂桶：4 并发 worker + full 链可能同时收到 429，
+   *  只让第一个挂桶（固定 1s），避免并发重复刷新挂起终点 */
+  rateLimitedHandled: boolean;
+  /** 429 挂桶时刻（ms）：本轮恢复判断预留，当前恢复走固定 1s 定时器，暂只记录不读 */
+  rateLimitedMs: number;
 }
 
 /**
@@ -326,7 +344,7 @@ export async function runDealsTick(opts: { fromPage?: boolean; manual?: boolean;
   const targetSet = opts.targets ? new Set(opts.targets) : null;
   const scanItems = targetSet ? active.filter((i) => targetSet.has(i.itemId)) : active;
   if (!scanItems.length) return { scanned: 0, alerted: 0, queued: meta0.queue.length, skipped: 'due' };
-  const plan: FillerRatePlan = planFillerRate(active.length, settings.targetInterval, usage0.fillerCap);
+  const plan: FillerRatePlan = planFillerRate(active.length, settings.targetInterval, usage0.fillerCap, { hasKey: usage0.hasKey });
 
   const now0 = Date.now();
   if (!opts.targets && !opts.manual && now0 - meta0.lastRoundAt < plan.effectiveInterval * 1000) {
@@ -375,11 +393,21 @@ export async function runDealsTick(opts: { fromPage?: boolean; manual?: boolean;
     fullRetryLater: new Set<number>(),
     broken: null,
     halted: false,
+    rateLimitedHandled: false,
+    rateLimitedMs: 0,
   };
   let alerted = 0;
   const budget0 = Math.max(0, usage0.fullCap - usage0.full);
   const immediateFullCap = Math.floor(budget0 * IMMEDIATE_FULL_RATIO);
   let fullChain: Promise<void> = Promise.resolve(); // 串行链：快照/去重/保险丝计数的写顺序与旧实现一致
+
+  /** 真 429：本轮只挂一次桶（固定 1 秒后恢复，2026-12-10 用户指定，不再按 Retry-After 等待）。
+   *  并发 429 不重复挂桶：重复挂会刷新挂起终点、无谓延长本轮等待。 */
+  const suspendOnRateLimit = async (): Promise<void> => {
+    if (state.rateLimitedHandled) return;
+    state.rateLimitedHandled = true;
+    await suspendBuckets();
+  };
 
   /** 单物品完整查询：实时基准复核 + 回写缓存 + 去重状态机 + 通知链（原 ④ 阶段循环体）。
    *  entry = 入队时的队列条目，精查失败时回填队列让下拍重试。 */
@@ -393,11 +421,11 @@ export async function runDealsTick(opts: { fromPage?: boolean; manual?: boolean;
       const err = e as DealsApiError;
       if (err.kind === 'not-found') { await markInvalid(item, now); queue.delete(itemId); return; }
       if (err.kind === 'cf-challenge') { state.broken = err; state.fullBroken = true; if (entry) queue.set(itemId, entry); state.fullRetryLater.add(itemId); return; }
-      if (err.kind === 'rate-limited') {
-        if (err.status === 429) await suspendBuckets(err.retryAfterMs ?? 0);
-        state.fullBroken = true; if (entry) queue.set(itemId, entry); state.fullRetryLater.add(itemId);
-        return;
-      }
+        if (err.kind === 'rate-limited') {
+          if (err.status === 429) await suspendOnRateLimit();
+          state.fullBroken = true; if (entry) queue.set(itemId, entry); state.fullRetryLater.add(itemId);
+          return;
+        }
       log.warn('完整查询失败', itemId, err.message);
       if (entry) queue.set(itemId, entry);       // 单物品失败不阻塞本轮其它物品，下拍重试
       state.fullRetryLater.add(itemId);
@@ -520,7 +548,7 @@ export async function runDealsTick(opts: { fromPage?: boolean; manual?: boolean;
           continue;
         }
         if (err.kind === 'rate-limited') {
-          if (err.status === 429) await suspendBuckets(err.retryAfterMs ?? 0);   // 真收到 429 才挂桶（闸门拒绝自会恢复）
+          if (err.status === 429) await suspendOnRateLimit();  // 真收到 429 才挂桶（闸门拒绝自会恢复）
         } else if (!state.broken) {
           state.broken = err;                               // cf-challenge / server / network
         }

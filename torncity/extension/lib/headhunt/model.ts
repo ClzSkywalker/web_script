@@ -127,6 +127,30 @@ export function sortCompanyCandidates<T extends Pick<Candidate, 'rating' | 'tenu
   });
 }
 
+/**
+ * 「已点私信」标记的清理（当天有效 + 容量上限）：floor 之前的一律丢，容量按最旧淘汰。
+ * 纯函数供 store 与单测共用；标记只是视觉提示，丢一条不影响任何过滤逻辑。
+ */
+export function prunePitched(
+  m: Record<number, number>, floorMs: number, cap = 500,
+): Record<number, number> {
+  const keep = Object.entries(m)
+    .map(([k, ts]) => ({ id: Number(k), ts: Number(ts) }))
+    .filter((e) => Number.isInteger(e.id) && e.id > 0 && Number.isFinite(e.ts) && e.ts >= floorMs)
+    .sort((a, b) => a.ts - b.ts)
+    .slice(-cap);
+  const out: Record<number, number> = {};
+  for (const e of keep) out[e.id] = e.ts;
+  return out;
+}
+
+/** 当天有效的下界：本地时区的今天 00:00 */
+export function dayStartMs(now = Date.now()): number {
+  const d = new Date(now);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
+
 /** 结果表排序；dir 1 = 升序，-1 = 降序；缺失值永远排在后面 */
 export function sortRows(rows: ResultRow[], key: string, dir: 1 | -1): ResultRow[] {
   const pick = (r: ResultRow): number | string => {

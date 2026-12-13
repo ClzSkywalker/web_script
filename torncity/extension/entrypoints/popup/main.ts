@@ -5,6 +5,7 @@ import { browser } from '#imports';
 import App from './App.vue';
 import { router } from './router';
 import { DB } from '../../lib/core/db';
+import { useAppStore } from '../../lib/stores/app';
 import { loadCatalog } from '../../lib/catalog';
 import { loadLogCatalog } from '../../lib/economy';
 import { loadDisplayTimezone } from '../../lib/app/displayTimezone';
@@ -26,8 +27,17 @@ try {
 } catch { /* 非扩展环境（localhost 预览）无 SW，跳过 */ }
 
 void (async () => {
-  // 与旧 app.js 一致：先开 IndexedDB（getSetting 等操作依赖），失败不阻塞渲染
-  try { await DB.init(); } catch (e) { log.error('DB 初始化失败', e); }
+  const pinia = createPinia();
+  // 与旧 app.js 一致：先开 IndexedDB（getSetting 等操作依赖），失败不阻塞渲染。
+  // 但失败**必须让界面知道**：DB 打不开时每一次 getSetting/put 都抛「IndexedDB 未初始化」，
+  // 采集、设置、备份全在空转；此前只 log.error，用户看到的只是「凭据框变空了」，
+  // 会误判成配置丢失（2026-12-12 Edge 159 升级后的真实事故）。
+  try {
+    await DB.init();
+  } catch (e) {
+    log.error('DB 初始化失败', e);
+    useAppStore(pinia).setDbError((e as Error)?.message || String(e));
+  }
   // 展示时区在首帧前注入：晚一步会让整页先按北京渲染再跳成用户时区。
   // 只读展示配置，不动任何归属日计算（Torn 日 UTC 00:00 切，见 lib/utils/date.ts）。
   await loadDisplayTimezone();
@@ -39,5 +49,5 @@ void (async () => {
   // 后置会让首屏已解析的条目进未识别池且不会自动修正，所以必须就绪后再 mount。
   // 只有 40KB，成本可忽略（审核 R3 已把它从首屏 JS 移到 JSON）。
   await loadLogCatalog();
-  createApp(App).use(createPinia()).use(router).mount('#app');
+  createApp(App).use(pinia).use(router).mount('#app');
 })();

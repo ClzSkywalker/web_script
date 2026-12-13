@@ -1,8 +1,8 @@
 // 行业分析域 · 已发布接口（DDD Published Language）
 // 域外一律从 '<path>/lib/industry' 导入（eslint 禁域外深路径）；域内文件怎么拆、怎么改名都不影响调用方。
 export {
-  fetchCompanySeats, fetchCompanyStaff, fetchStockPrices, fetchWorkTotal, normalizeCompany, normalizeSeats, normalizeStaff,
-  normalizeWorkTotal,
+  fetchCompanyProfile, fetchCompanySeats, fetchCompanyStaff, fetchStockPrices, fetchWorkStats, fetchWorkTotal,
+  normalizeCompany, normalizeCompanyProfile, normalizeSeats, normalizeStaff, normalizeWorkStats, normalizeWorkTotal,
 } from './api';
 export { industryCatalog, industryType, industryTypes, loadIndustryCatalog } from './catalog';
 export type { IndustryCatalog } from './catalog';
@@ -14,14 +14,14 @@ export {
 } from './model';
 export type { AggregateInput } from './model';
 export {
-  clearIndustryData, commitType, isStaffFresh, latestWeekPerType, loadAllMetas, loadCompanies, loadMeta,
-  loadPrevCompanies, loadStaff, loadWeeks, refreshMetaCounts, saveStaff,
+  clearIndustryData, commitType, findIndustryCompany, isStaffFresh, latestWeekPerType, loadAllMetas, loadCompanies,
+  loadMeta, loadPrevCompanies, loadStaff, loadWeeks, refreshMetaCounts, saveStaff,
 } from './store';
 export type { CommitInput } from './store';
 export { estimateRequests, isSyncing, isWeekSnapshotDue, lastSettlement, needsSync, syncAllTypes, syncType } from './sync';
 export type { SyncAllResult, SyncOptions, SyncProgress, TypeSyncResult } from './sync';
 export type {
-  CompanyStaff, CostBreakdown, CostConfig, Credibility, IndustryAnalysis, IndustryCompany, IndustryListRow, IndustryMeta,
+  CompanyProfileDetail, CompanyStaff, CostBreakdown, CostConfig, Credibility, IndustryAnalysis, IndustryCompany, IndustryListRow, IndustryMeta,
   IndustryType, IndustryWeekRow, PositionRow, SnapshotDiff, SpecialRow, StaffSeat, StarBucket, StatTriple, StockPrices,
   ThresholdRow,
 } from './types';

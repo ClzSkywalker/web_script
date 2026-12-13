@@ -272,6 +272,8 @@ const hasMainKey = ref(true);
 const RANGES = [
   { key: '7d' as const, label: '近 7 天', tip: '默认区间：数据量小、结果出得快' },
   { key: '30d' as const, label: '近 30 天', tip: '完整口径：覆盖一个月，请求量最大' },
+  { key: 'week' as const, label: '本周', tip: '本周一 00:00（UTC，与 Torn 日对齐）至今' },
+  { key: 'this_month' as const, label: '当月', tip: '本月 1 号 00:00（UTC）至今' },
   { key: 'month' as const, label: '上月', tip: '上一个 UTC 自然月' },
   { key: 'custom' as const, label: '自定义', tip: '按自然日区间' },
 ];

@@ -42,9 +42,9 @@
       <div class="sub">crime {{ v.nerve.crime }} · bust {{ v.nerve.bust }}</div>
     </div>
 
-    <!-- gym 属性增量：复合卡（§7.3 微列数字用准主值字号）；无日志可数，唯一保留的快照差值通道 -->
+    <!-- gym 属性增量：复合卡（§7.3 微列数字用准主值字号）；与训练规划「实际锻炼记录」同口径 -->
     <div class="dk a-gold">
-      <div class="hd" data-tip="gym 增量 = 今日快照 − 昨日快照（唯一保留的快照差值场景：gym 无日志可数，新鲜度滞后至下次快照采集）；四维出现回退 = 采集异常，显示「—」"><span class="dot"></span>gym 属性增量</div>
+      <div class="hd" data-tip="gym 增量 = Torn 日 00:00 起当日 Gym train 官方日志的 *_increased 之和（与训练规划「实际锻炼记录」同口径）；今日没练显示 +0，非快照差值"><span class="dot"></span>gym 属性增量</div>
       <div v-if="v.gym && !v.gymStale" class="gym-mini">
         <div><span>st</span><b>{{ fmtDelta(v.gym.stats.strength) }}</b></div>
         <div><span>df</span><b>{{ fmtDelta(v.gym.stats.defense) }}</b></div>
@@ -77,11 +77,11 @@ const coveredClock = computed(() => {
 
 const fmtDelta = (n: number): string => (n < 0 ? '—' : `+${fmtShort(n)}`);
 
-// 2026-12-07 用户裁定：常态的「截至今日 HH:mm 采集」不展示（时间戳属于采集细节，不是业务数据）。
-// 只保留真正需要用户知道的两类异常——没采集到、采集到但四维回退被置空。
+// 2026-12-10 口径切换：日志通道给得出「今日练了多少」的确定值，无日志就是 +0；
+// 只有日志尚未就绪时才提示，不再有“快照回退”这类异常文案。
 const gymSub = computed(() => {
-  if (!props.v.gym) return '今日快照未采集（次日自动）';
-  if (props.v.gymStale) return '采集异常（四维出现回退），已置空';
+  if (!props.v.gym) return '当日锻炼日志未就绪';
+  if (props.v.gymStale) return '数据异常，已置空';
   return '';
 });
 </script>

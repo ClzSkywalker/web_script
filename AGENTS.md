@@ -36,7 +36,7 @@
 
 ## 通用行为探针（AI 辅助脚本开发的标准调研工具）
 
-本仓库维护了一个站点无关的只读探针：`universal-probe.user.js`（仓库根目录，用户脚本，ScriptCat / Tampermonkey 均可运行）。
+本仓库维护了一个站点无关的只读探针：`torncity/scripts/local/universal-probe.user.js`（2026-12-10 从仓库根目录迁入；用户脚本，ScriptCat / Tampermonkey 均可运行）。用户脚本统一放 `torncity/scripts/local/`（自研 / 本地维护）与 `torncity/scripts/online/`（互联网油猴脚本原件）。
 
 **核心原则**：AI 不应凭猜测写站点脚本，开发任何站点脚本前必须先用探针调研。完整的用途、标准协作流程与合规边界见 **[docs/通用行为探针-调研流程.md](docs/通用行为探针-调研流程.md)**，要点：
 

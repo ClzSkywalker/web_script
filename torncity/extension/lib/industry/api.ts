@@ -2,11 +2,18 @@
 // 合规：只走 lib/core/api.ts（1000ms 串行 + 跨上下文配额）；本文件不含任何 URL 字面量。
 import { API, type TornJson } from '../core/api';
 import { logger } from '../core/log';
-import type { CompanyStaff, IndustryCompany, StaffSeat, StockPrices } from './types';
+import type { CompanyProfileDetail, CompanyStaff, IndustryCompany, StaffSeat, StatTriple, StockPrices } from './types';
 
 const log = logger('industry-api');
 
 export const PAGE_LIMIT = 100;         // 官方 ApiLimit100Default20 的 maximum
+
+/** 官方字段可能是 null / '' / 字符串数字：统一成数值或 null（「没数据」不能当成 0 进分母） */
+function numOrNull(v: unknown): number | null {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
 
 /** 单页原始公司 → 快照行（纯映射，便于单测） */
 export function normalizeCompany(raw: TornJson, typeId: number, syncedAt: number): IndustryCompany | null {
@@ -31,6 +38,74 @@ export function normalizeCompany(raw: TornJson, typeId: number, syncedAt: number
     applicationsAllowed: raw?.applications_allowed === true,
     syncedAt,
   };
+}
+
+/**
+ * 公司详情 · /v2/company/{id}/profile 的单形态映射（需求 §3.6）。
+ * 他司返回 12 个基础字段 + Extended 字段全 null；有权限的公司同一端点自动多出 8 个字段。
+ * 单映射便于单测：他司 / 我司走完全同一份代码，只有 extended 是否为 null 的差别。
+ */
+export function normalizeCompanyProfile(raw: TornJson, fetchedAt: number): CompanyProfileDetail | null {
+  // 官方 v2 by-id 响应是 { profile: {...} }（实测 tmp/2026-12-13-company-detail-probe/out/peer-profile-1.json）；
+  // 也兼容直接传 profile 本体（ui-check 假响应 / 单测），两种形态共用同一份映射。
+  const p: TornJson = raw?.profile && typeof raw.profile === 'object' ? (raw.profile as TornJson) : (raw ?? {});
+  const id = Number(p.id);
+  if (!Number.isInteger(id) || id <= 0) return null;
+  const typeRaw = p.type;
+  const typeId = Number(typeRaw && typeof typeRaw === 'object' ? typeRaw.id : typeRaw) || 0;
+  const typeName = String((typeRaw && typeof typeRaw === 'object' ? typeRaw.name : '') || '').trim();
+  const directorRaw = p.director && typeof p.director === 'object' ? (p.director as TornJson) : null;
+  const extRaw = {
+    funds: numOrNull(p.funds),
+    popularity: numOrNull(p.popularity),
+    efficiency: numOrNull(p.efficiency),
+    environment: numOrNull(p.environment),
+    trains: numOrNull(p.trains),
+    advertisementBudget: numOrNull(p.advertisement_budget),
+    upgrades: p.upgrades && typeof p.upgrades === 'object' && !Array.isArray(p.upgrades)
+      ? (p.upgrades as Record<string, number>) : null,
+    value: numOrNull(p.value),
+  };
+  const hasExtended = Object.values(extRaw).some((v) => v != null);
+  // 官方 director.status 是 { state, description, color, until } 对象，不是字符串
+  const ds = directorRaw?.status;
+  const directorStatus = ds && typeof ds === 'object'
+    ? String((ds as TornJson).state ?? (ds as TornJson).description ?? '')
+    : (ds != null ? String(ds) : '');
+  return {
+    id,
+    name: String(p.name ?? 'Unknown'),
+    image: p.image != null ? String(p.image) : null,
+    typeId,
+    typeName,
+    rating: Number(p.rating) || 0,
+    daysOld: Number(p.days_old) || 0,
+    createdAt: numOrNull(p.created_at),
+    hired: Number(p.employees?.hired) || 0,
+    capacity: Number(p.employees?.capacity) || 0,
+    incomeDaily: numOrNull(p.income?.daily),
+    incomeWeekly: numOrNull(p.income?.weekly),
+    customersDaily: numOrNull(p.customers?.daily),
+    customersWeekly: numOrNull(p.customers?.weekly),
+    applicationsAllowed: p.applications_allowed === true,
+    director: directorRaw ? {
+      id: numOrNull(directorRaw.id ?? directorRaw.player_id),
+      name: String(directorRaw.name ?? ''),
+      status: directorStatus || null,
+      lastAction: numOrNull(directorRaw.last_action?.timestamp ?? directorRaw.last_action),
+    } : null,
+    extended: hasExtended ? extRaw : null,
+    fetchedAt,
+  };
+}
+
+/** 拉一家公司的公开档案（1 次请求；他司 / 我司同端点，Extended 由 key 与公司的关系决定） */
+export async function fetchCompanyProfile(companyId: number): Promise<CompanyProfileDetail> {
+  const id = Number(companyId);
+  const data = await API.v2(`/company/${id}/profile?striptags=true`);
+  const row = normalizeCompanyProfile(data, Date.now());
+  if (!row) throw new Error(`公司 ${id} 的档案缺少有效 id`);
+  return row;
 }
 
 export interface IndustryFetchResult {
@@ -162,6 +237,32 @@ export async function fetchCompanyStaff(
  * 逐人名单（需求 §13.4，同行排班调研用）：与 normalizeStaff 同一个端点、同一份响应，
  * 区别是保留「哪个员工 id 坐哪个岗位」，属性随后逐人补。单映射，便于单测。
  */
+/** 效能负分量：这些官方键数值越大惩罚越重；视图只展示非零项 */
+const EFF_NEG_KEYS = ['drug_addiction', 'alcohol_addiction', 'inactive', 'hospital', 'jail', 'traveling', 'sleeping', 'illness'] as const;
+
+/** v2 Full 的 stats：同时认 {manual_labor,intelligence,endurance} 与 {MAN,INT,END} 两种键名 */
+function seatStats(raw: TornJson): StatTriple | null {
+  const s = raw?.stats;
+  if (!s || typeof s !== 'object') return null;
+  const r = s as TornJson;
+  const m = numOrNull(r.manual_labor ?? r.MAN);
+  const i = numOrNull(r.intelligence ?? r.INT);
+  const e = numOrNull(r.endurance ?? r.END);
+  if (m == null || i == null || e == null) return null;
+  return { manual_labor: m, intelligence: i, endurance: e };
+}
+
+function seatNeg(raw: TornJson): Record<string, number> | undefined {
+  const eff = raw?.effectiveness;
+  if (!eff || typeof eff !== 'object') return undefined;
+  const out: Record<string, number> = {};
+  for (const k of EFF_NEG_KEYS) {
+    const v = numOrNull((eff as TornJson)[k]);
+    if (v != null && v > 0) out[k] = v;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 export function normalizeSeats(
   raw: TornJson,
   input: { typeId: number; companyId: number; capacity: number; ts: number },
@@ -174,7 +275,32 @@ export function normalizeSeats(
     const name = String((pos && typeof pos === 'object' ? (pos as TornJson).name : pos) ?? '').trim();
     const id = Number(e?.id ?? e?.player_id);
     if (!name || !Number.isInteger(id) || id <= 0) continue;
-    seats.push({ id, position: name, total: null, at: 0 });
+    const status = e?.status && typeof e.status === 'object' ? (e.status as TornJson) : null;
+    const stats = seatStats(e);
+    const seat: StaffSeat = {
+      id,
+      position: name,
+      total: stats ? stats.manual_labor + stats.intelligence + stats.endurance : null,
+      at: stats ? input.ts : 0,
+    };
+    // ↓ 公司详情页骨架字段：只在官方真的下发时写入，旧样本 / 他司保持原四点结构（不影响既有调研断言）
+    if (e?.name != null) seat.name = String(e.name);
+    const days = numOrNull(e?.days_in_company);
+    if (days != null) seat.days = days;
+    const last = numOrNull(e?.last_action?.timestamp ?? e?.last_action);
+    if (last != null) seat.last = last;
+    if (status?.state != null) seat.state = String(status.state);
+    if (status?.description != null) seat.stateDesc = String(status.description);
+    if (stats) seat.stats = stats;
+    const eff = numOrNull(e?.effectiveness?.total);
+    if (eff != null) seat.eff = eff;
+    const neg = seatNeg(e);
+    if (neg) seat.neg = neg;
+    const wage = numOrNull(e?.wage);
+    if (wage != null) seat.wage = wage;
+    const value = numOrNull(e?.value);
+    if (value != null) seat.value = value;
+    seats.push(seat);
   }
   return { ...staff, seats };
 }
@@ -199,17 +325,30 @@ export async function fetchCompanySeats(
  * 三项分项（workstats）只能读自己，所以对他人只有总量。
  * 单映射，便于单测；字段缺失 / 非数值 → null（算「没数据」）。
  */
-export function normalizeWorkTotal(raw: TornJson): number | null {
-  const v = raw?.hof?.working_stats?.value;
-  if (v == null || v === '') return null;
-  const n = Number(v);
-  return Number.isFinite(n) && n >= 0 ? n : null;
+export function normalizeWorkStats(raw: TornJson): { total: number | null; rank: number | null } {
+  const ws = raw?.hof?.working_stats;
+  const total = numOrNull(ws?.value);
+  const rank = numOrNull(ws?.rank);
+  return {
+    // 保持排班调研既有口径：0 是合法值（从未工作过）；公司详情层再按 §3.5 把 0 当「没数据」
+    total: total != null && total >= 0 ? total : null,
+    rank: rank != null && rank > 0 ? rank : null,
+  };
 }
 
-/** 拉一名玩家的属性总量（1 次请求）；读不到返回 null，不抛——由编排层计数并决定是否继续 */
-export async function fetchWorkTotal(playerId: number): Promise<number | null> {
+export function normalizeWorkTotal(raw: TornJson): number | null {
+  return normalizeWorkStats(raw).total;
+}
+
+/** 拉一名玩家的属性总量 + 全服排名（1 次请求）；读不到返回 null，不抛——由编排层计数并决定是否继续 */
+export async function fetchWorkStats(playerId: number): Promise<{ total: number | null; rank: number | null }> {
   const id = Number(playerId);
-  if (!Number.isInteger(id) || id <= 0) return null;
+  if (!Number.isInteger(id) || id <= 0) return { total: null, rank: null };
   const data = await API.v2(`/user/${id}/hof`);
-  return normalizeWorkTotal(data);
+  return normalizeWorkStats(data);
+}
+
+/** 排班调研既有的单值入口：保持签名不变，内部复用同一次映射 */
+export async function fetchWorkTotal(playerId: number): Promise<number | null> {
+  return (await fetchWorkStats(playerId)).total;
 }

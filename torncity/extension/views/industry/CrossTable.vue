@@ -1,5 +1,8 @@
 <template>
-  <div class="tbl-wrap ind-scroll">
+  <!-- 外层不要再套 .tbl-wrap：ShellTable 自己就渲染 .tbl-wrap，套两层＝两个滚动容器
+       （v0.18 走查抓到：外层 max-height 372、内容也是 372，外层永远滚不动，只是多了一圈边框）。
+       .ind-scroll 只负责 max-width，让宽表在自己的 wrap 里横滚 -->
+  <div class="ind-scroll">
     <ShellTable :shell="shell" @sort="onSort">
       <tr v-for="r in rows" :key="r.typeId" class="clickable" :class="{ mine: r.typeId === myTypeId }"
         :title="`进入 ${r.name} 详情`" @click="emit('open', r.typeId)">

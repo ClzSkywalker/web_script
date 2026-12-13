@@ -163,7 +163,7 @@ function selectAll(e: FocusEvent): void {
 .cfg-text { width: 100%; box-sizing: border-box; background: #10131a; color: var(--c-text); border: 1px solid #3d444d; border-radius: 6px; padding: 8px;
   font-family: Consolas, monospace; font-size: 11px; margin: 6px 0; resize: vertical; }
 .cfg-text:focus { outline: none; border-color: var(--c-accent); }
-.cfg-changes { max-height: 260px; overflow: auto; border: 1px solid var(--c-border); border-radius: 6px; padding: 4px 8px; font-size: 12px; }
+.cfg-changes { max-height: var(--list-max-h-sm); overflow: auto; border: 1px solid var(--c-border); border-radius: 6px; padding: 4px 8px; font-size: 12px; }
 .cfg-change { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; padding: 3px 0; border-bottom: 1px solid var(--c-border); }
 .cfg-key { color: var(--c-blue); min-width: 160px; word-break: break-all; }
 .cfg-val { word-break: break-all; }

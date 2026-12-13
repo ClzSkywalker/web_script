@@ -1,0 +1,97 @@
+/* 独立标签页「公司查询」外壳（entrypoints/company） */
+.standalone-shell { min-height: 100vh; display: flex; flex-direction: column; }
+.standalone-head { position: sticky; top: 0; z-index: 80; display: flex; align-items: center; gap: 12px;
+  padding: 8px 14px; background: var(--c-surface); border-bottom: 1px solid var(--c-border); flex-wrap: wrap; }
+.standalone-head .brand { display: flex; align-items: center; gap: 7px; color: #fff; font-size: 13px; }
+.standalone-head .brand img { width: 22px; height: 22px; }
+.standalone-body { flex: 1 1 auto; min-height: 0; padding: 12px 16px 24px; width: 100%; max-width: 1500px; margin: 0 auto; }
+.lookup-form { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.lookup-form input.in { width: 220px; }
+.lookup-form code { background: #22272d; border: 1px solid var(--c-border); border-radius: 4px; padding: 0 4px; }
+@media (max-width: 719px) {
+  body { min-width: 0; }
+  .standalone-head { gap: 6px; padding: 8px 10px; }
+  .standalone-body { padding: 10px 10px 20px; }
+  .lookup-form input.in { width: 100%; }
+}
+
+/* 公司详情页（需求 docs/公司详情/需求文档.md §4）：只放本页专属类，其余复用 ui.css / industry.css / employees.css */
+.cd-kpis { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 8px; }
+.cd-kpis.five { grid-template-columns: repeat(5, minmax(0, 1fr)); margin-top: 8px; }
+.cd-kpis.ext .ind-kpi { box-shadow: inset 2px 0 0 var(--c-purple); }
+.cd-kpi .v.small { font-size: 14px; }
+
+/* 岗位构成：左条形 / 右与我司目标差异 */
+.cd-comp-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 16px; align-items: start; }
+.cd-comp-t { font-size: 11px; color: var(--c-dim); margin-bottom: 6px; }
+.cd-crow { display: flex; align-items: center; gap: 8px; margin: 5px 0; font-size: 12px; min-width: 0; }
+.cd-crow .cn { width: 132px; flex: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: help; }
+.cd-crow .cbar { flex: 1 1 auto; min-width: 40px; }
+.cd-crow .cbar i { display: block; height: 7px; border-radius: 2px; background: var(--c-yellow); }
+.cd-crow .n { width: 22px; flex: none; text-align: right; font-variant-numeric: tabular-nums; }
+.cd-crow .pct { width: 42px; flex: none; text-align: right; color: var(--c-dim); font-size: 11px; font-variant-numeric: tabular-nums; }
+table.cd-dt { border-collapse: collapse; width: 100%; font-size: 12px; }
+table.cd-dt th { color: var(--c-dim); text-align: right; font-weight: 600; padding: 3px 6px; border-bottom: 1px solid var(--c-border); white-space: nowrap; }
+table.cd-dt th:first-child { text-align: left; }
+table.cd-dt td { padding: 3px 6px; text-align: right; border-bottom: 1px solid #22282e; font-variant-numeric: tabular-nums; white-space: nowrap; }
+table.cd-dt td:first-child { text-align: left; cursor: help; }
+table.cd-dt tr:last-child td { border-bottom: none; }
+
+/* 员工聚合条 / 进度 / 筛选 */
+.cd-agg { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.cd-agg .cell { background: #22272d; border: 1px solid var(--c-border); border-radius: 6px; padding: 3px 10px; min-width: 0; }
+.cd-agg .cell .k { font-size: 10px; color: var(--c-dim); white-space: nowrap; }
+.cd-agg .cell .v { font-size: 13px; font-weight: 700; color: #fff; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cd-agg .cell .v.d-plus { color: #fca5a5; }
+.cd-agg .cell .v.d-new { color: var(--c-yellow); }
+.cd-pg-row { display: flex; align-items: center; gap: 10px; margin: 4px 0 10px; }
+.cd-pg { flex: 1; height: 8px; border-radius: 4px; background: #262b31; overflow: hidden; }
+.cd-pg i { display: block; height: 100%; background: var(--c-blue); transition: width .3s; }
+.cd-pg-t { font-size: 11px; color: var(--c-dim); white-space: nowrap; }
+.cd-fbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; }
+.cd-fchip { background: #2a2f36; border: 1px solid #3d444d; border-radius: 5px; color: var(--c-text);
+  padding: 3px 9px; font-size: 11.5px; cursor: pointer; font-family: inherit; }
+.cd-fchip.on { border-color: var(--c-accent); background: #2a1a1e; color: #fff; }
+.cd-fchip[disabled] { opacity: .4; cursor: not-allowed; }
+.cd-fcount { margin-left: auto; font-size: 11px; color: var(--c-dim); }
+.cd-tbl-wrap.mine table.emp { min-width: 820px; }
+.cd-sort-ind { margin-left: 4px; color: var(--c-accent); font-size: 9px; }
+.cd-nm { color: var(--c-blue); }
+.cd-st { display: inline-flex; align-items: center; gap: 5px; }
+.cd-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+.cd-mbadge { display: inline-block; background: #7f1d1d; color: #fca5a5; border-radius: 8px; font-size: 9px;
+  padding: 0 5px; margin-left: 4px; cursor: help; font-weight: 400; }
+.chip.ext { color: var(--c-purple); border-color: #4c3a63; background: #241b2e; }
+.chip.mini { font-size: 9px; padding: 0 5px; margin-left: 4px; }
+
+/* 移动端员工堆叠两行式（桌面隐藏） */
+.cd-cards { display: none; flex-direction: column; }
+.cd-ecard { border-bottom: 1px solid #22282e; padding: 8px 2px; font-size: 12px; }
+.cd-ecard:last-child { border-bottom: none; }
+.cd-e1 { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.cd-e1 .epos { color: var(--c-dim); font-size: 11px; flex: 0 0 auto; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cd-e1 .ename { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #fff; font-weight: 600; }
+.cd-e1 .ews { flex: 0 0 auto; font-variant-numeric: tabular-nums; font-weight: 700; }
+.cd-e2 { margin-top: 3px; color: var(--c-dim); font-size: 11px; display: flex; gap: 4px 10px; flex-wrap: wrap; align-items: center; min-width: 0; }
+
+/* 头部按钮组移动端折叠 */
+.cd-head { position: relative; }
+.cd-more { position: absolute; right: 0; top: calc(100% + 4px); background: var(--c-card); border: 1px solid var(--c-border);
+  border-radius: 8px; padding: 8px; display: flex; flex-direction: column; gap: 6px; min-width: 180px; z-index: 70; box-shadow: 0 8px 24px #000a; }
+.cd-more .btn { text-align: left; }
+.cd-more-trigger { display: none; }
+
+@media (max-width: 960px) {
+  .cd-kpis { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .cd-kpis.five { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .cd-comp-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 719px) {
+  .cd-kpis, .cd-kpis.five { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cd-head-btns { display: none; }
+  .cd-more-trigger { display: inline-block; }
+  .cd-tbl-wrap.staff { display: none; }
+  .cd-cards { display: flex; }
+  .cd-crow .cn { width: 108px; }
+  .cd-pg-t { white-space: normal; }
+}

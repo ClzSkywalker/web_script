@@ -26,7 +26,7 @@
 | 项目 | 文档入口 |
 |---|---|
 | Torn 工作台（扩展） | [torncity/extension/docs/](../torncity/extension/docs/README.md) |
-| Torn 玩家列表私聊按钮（脚本） | [torncity/Torn 玩家列表私聊按钮/docs/](../torncity/Torn%20玩家列表私聊按钮/docs/功能说明.md) |
+| Torn 用户脚本（local / online） | 无独立文档树；清单与状态见[项目总览](项目总览.md)，脚本在 `torncity/scripts/` |
 
 ## 命名约定
 

@@ -12,7 +12,7 @@
       <span class="dim" style="font-size:11px">切换容量档会载入该档预设模板</span>
     </div>
 
-    <div style="max-height:46vh;overflow-y:auto;margin:6px 0">
+    <div style="max-height:var(--list-max-h);overflow-y:auto;margin:6px 0">
       <div v-for="p in posList" :key="p.name" class="form-row" :title="p.note">
         <label>
           {{ p.name }}

@@ -7,8 +7,9 @@ import { DB, setSetting } from '../core/db';
 import { apiErrorText } from '../core/errors';
 import { logger } from '../core/log';
 import {
-  SYSTEM_JOBS, diffRuns, emptyCompanyFilter, emptyCustom, emptySys, filterCompanies,
+  SYSTEM_JOBS, diffRuns, emptyCompanyFilter, emptyCustom, emptySys, fetchRecentSends, filterCompanies,
   estimateScan, isSysEmpty, parseIdQuery, perPersonCost, runScan, toCsv, defaultDeps,
+  dayStartMs, prunePitched,
   Pool, Runs,
   type CompanyFilter, type CompanyRef, type CustomFilter, type ResultRow, type RunDiff, type RunRow,
   type ScanLimits, type ScanProgress, type Source, type SysFilter,
@@ -24,6 +25,8 @@ const K_PER_CO = 'headhunt.perCompany';
 const K_HITS = 'headhunt.hits';
 const K_HITS_CAP = 'headhunt.hitsCap';
 const K_FOLDED = 'headhunt.filtersFolded';   // 条件卡折叠（headhunt.* 键族已登记 local：本机屏幅/习惯偏好）
+/** 「已点私信」标记（playerId → 点击时刻 ms）：当天有效、上限 500，纯视觉提示不进冷却期过滤（D14） */
+const K_PITCHED = 'headhunt.pitched';
 /** 命中清单默认上限（D20：清单上限，不是「最近 N 次运行」的历史上限） */
 const HITS_CAP_DEFAULT = 300;
 
@@ -81,6 +84,8 @@ export const useHeadhuntStore = defineStore('headhunt', () => {
   /** 命中清单（最近 N 个命中 playerId，默认上限 300）：「历史已挖到」的来源 */
   const hitIds = ref<number[]>([]);
   const hitIdsCap = ref<number>(HITS_CAP_DEFAULT);
+  /** 今天点过「发私信」的人（playerId → 点击时刻 ms）：跨会话保留，零点过期；只做标记不进过滤 */
+  const pitchedMap = ref<Record<number, number>>({});
   /** 本轮现取的发信记录：过滤与「已联系」badge 都读它（不落库） */
   const contactedMap = ref<Map<number, number>>(new Map());
   const industryTypes = ref<{ typeId: number; name: string; nameZh: string }[]>([]);
@@ -106,6 +111,8 @@ export const useHeadhuntStore = defineStore('headhunt', () => {
   /** 发信日志同步状态（页面上给一行"最近同步"）；`at` 同时是增量同步的水位线，落 settings 跨会话复用 */
   const sendSync = ref<SendSyncInfo | null>(null);
   const syncingSends = ref(false);
+  /** 发信记录读取失败原因：不再静默（key 无 user→log 权限时，排除条件会形同虚设） */
+  const sendError = ref('');
 
   /** 当前结果 vs 基线的差异（新人 / 消失 / WS 变化 / 已入职） */
   const diff = computed<RunDiff | null>(() => {
@@ -327,6 +334,32 @@ export const useHeadhuntStore = defineStore('headhunt', () => {
   }
 
   /**
+   * 读「已点私信」标记：IndexedDB 与 chrome.storage.local 各一份、取新的那份（同条件快照的 readNewest）。
+   * 当天有效：载入时把零点前的条目丢掉（写入时也会顺手清，这里兜底跨天打开的场景）。
+   */
+  async function loadPitched(): Promise<void> {
+    try {
+      const v = await readNewest<{ at?: number; m?: Record<number, number> }>(K_PITCHED);
+      pitchedMap.value = prunePitched(v?.m ?? {}, dayStartMs());
+    } catch { pitchedMap.value = {}; }
+  }
+
+  /**
+   * 记「今天点过发私信」：双写（chrome.storage.local 由浏览器进程写，弹窗随时被点走也不丢）。
+   * 标记语义是「我点过这个按钮」，不是「已发出」——后者以官方日志 Message send 的「已联系」为准（D14），
+   * 所以这里绝不写进 contactedMap，也不参与「N 天内联系过」的过滤。
+   */
+  function markPitched(playerId: number): void {
+    const now = Date.now();
+    const m = prunePitched(pitchedMap.value, dayStartMs(now));
+    m[playerId] = now;
+    pitchedMap.value = m;
+    const value = { at: now, m };
+    mirrorSet(K_PITCHED, value);
+    void setSetting(K_PITCHED, value).catch(() => { /* 镜像路已写，DB 失败只丢跨会话恢复 */ });
+  }
+
+  /**
    * 用实时名录校正星级（1 次 ≈ ⌈公司数/100⌉ 请求，1h 缓存）。
    * 星级每周结算，快照里的 rating 过期会让「设 7★ 却出 10★」——这是必须走实时的理由。
    */
@@ -419,7 +452,7 @@ export const useHeadhuntStore = defineStore('headhunt', () => {
     // 条件先水合完，再并行读其它：反过来的话 loadSettings 的赋值会在 hydrating 落下后
     // 触发 watcher，把「读到一半」的条件写回库
     await loadConditions();
-    await Promise.all([loadSettings(), loadMineIds(), loadPoolStats(), loadRuns(), loadTypes()]);
+    await Promise.all([loadSettings(), loadMineIds(), loadPoolStats(), loadRuns(), loadTypes(), loadPitched()]);
     try {
       const folded = await DB.get<{ key: string; value: boolean }>('settings', K_FOLDED);
       filtersFolded.value = folded?.value !== false;   // 缺省（首次用）= 收起
@@ -442,16 +475,23 @@ export const useHeadhuntStore = defineStore('headhunt', () => {
   async function syncSends(days = custom.contactedWithinDays ?? 3): Promise<void> {
     if (syncingSends.value) return;
     syncingSends.value = true;
+    sendError.value = '';
     const startedAt = Date.now();
     try {
-      const { fetchRecentSends } = await import('../headhunt');
       const got = await fetchRecentSends(days, 8);
       contactedMap.value = got.data.byPlayer;
       sendSync.value = { at: startedAt, sends: got.data.sends, people: got.data.byPlayer.size, truncated: got.data.truncated, days };
       // 当前表里的行也同步刷新（上一轮留下的「已联系」不该继续显示）
       for (const r of results.value) r.contactedAt = got.data.byPlayer.get(r.playerId) ?? null;
     } catch (e) {
-      log.warn('读取发信记录失败', apiErrorText(e));
+      const text = apiErrorText(e);
+      // 权限错误要对得上设置页那句：Full Access + user → log，否则用户只看到「0 人」根本不知道哪里错
+      sendError.value = /权限|NO_ACCESS|code 16|错误 16/i.test(text)
+        ? '读取失败：需 Full Access key 且勾选 user → log'
+        : `读取失败：${text}`;
+      sendSync.value = null;
+      contactedMap.value = new Map();
+      log.warn('读取发信记录失败', text);
     } finally {
       syncingSends.value = false;
     }
@@ -504,6 +544,12 @@ export const useHeadhuntStore = defineStore('headhunt', () => {
     // 扫描前现取一次发信记录（D18）：不缓存、不看「刚才同步过没有」，每轮都是最新窗口
     if (custom.contactedWithinDays != null) {
       await syncSends();
+      // 读不到就不能静默跑：否则「排除最近 N 天发过消息」形同虚设，结果全是错的
+      if (sendError.value) {
+        running.value = false;
+        error.value = `发信记录读取失败，已停止（否则排除条件失效）：${sendError.value}`;
+        return;
+      }
       input.contacted = contactedMap.value;
     }
 
@@ -605,6 +651,7 @@ export const useHeadhuntStore = defineStore('headhunt', () => {
   async function clearPool(): Promise<void> {
     await Pool.clearAll();
     sendSync.value = null;
+    sendError.value = '';
     contactedMap.value = new Map();
     await loadPoolStats();
     await loadCompanies(company.typeId);
@@ -648,8 +695,8 @@ export const useHeadhuntStore = defineStore('headhunt', () => {
     // state
     source, sys, custom, company, limits, progress, results, running, paused, error, lastStop, filtersFolded,
     runs, poolStats, companies, mineIds, industryTypes, myTypeId, searchTotal, positionNames, rateWait, diffBaseId,
-    hitIds, hitIdsCap, contactedMap,
-    refreshPoolFlags, syncSends, sendSync, syncingSends,
+    hitIds, hitIdsCap, contactedMap, pitchedMap,
+    refreshPoolFlags, syncSends, sendSync, sendError, syncingSends, markPitched,
     rosterAt, rosterLoading, snapshotAt,
     // computed
     sysEmpty, canStart, estimate, perPerson, candidateTotal, diffCandidates, diff, idMode, idCount,

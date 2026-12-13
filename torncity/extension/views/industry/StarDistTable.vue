@@ -22,7 +22,12 @@
             <thead><tr><th>公司</th><th class="num">排名</th><th class="num">周收入</th><th class="num">员工</th><th class="num">招聘</th></tr></thead>
             <tbody>
               <tr v-for="c in diveRows" :key="c.id" :class="{ mine: c.id === myCompanyId }">
-                <td>{{ c.name }} <span class="dim">#{{ c.id }}</span></td>
+                <td>
+                  <router-link :to="`/company/${c.id}`" class="user-link" @click.stop>{{ c.name }}</router-link>
+                  <span class="dim">#{{ c.id }}</span>
+                  <a class="dim" :href="`https://www.torn.com/joblist.php#/p=corpinfo&ID=${c.id}`"
+                    target="_blank" rel="noopener" title="在 Torn 打开" style="margin-left:4px;text-decoration:none" @click.stop>↗</a>
+                </td>
                 <td class="num">#{{ rankOf(c.id) }}</td>
                 <td class="num">{{ fmtMoney(c.incomeWeekly) }}</td>
                 <td class="num dim">{{ c.hired }}/{{ c.capacity }}</td>

@@ -13,6 +13,11 @@ export const useAppStore = defineStore('app', () => {
   const updatedAt = ref<string | null>(null);
   /** 官方 API 限速退避（全局横幅：所有页面共用同一条提示） */
   const rateWait = ref<{ sec: number; retry: number; max: number } | null>(null);
+  /** 本地数据库（IndexedDB）启动失败原因；null = 正常。
+   *  2026-12-12：Edge 升级到 159 后该扩展的 IDB 打不开，启动只 console.error、界面零提示，
+   *  设置页四个凭据框里只剩 chrome.storage.local 那半边的 API Key，看着像「配置全丢了」。
+   *  数据层死了必须说出来：读写全部抛错、采集与备份都在白做。 */
+  const dbError = ref<string | null>(null);
   let rateTimer: ReturnType<typeof setTimeout> | undefined;
 
   let usagePending = false;
@@ -36,5 +41,8 @@ export const useAppStore = defineStore('app', () => {
   /** key 徽标（设置页校验/清除、启动检查共用）；null = 启动中 */
   function setKeyBadge(ok: boolean | null) { keyConfigured.value = ok; }
 
-  return { keyConfigured, apiUsage, companyLine, updatedAt, rateWait, refreshUsage, hookRateLimit, setKeyBadge };
+  /** 本地数据库状态：启动时 DB.init() 失败、或用户点「重试连接」成功后清空 */
+  function setDbError(msg: string | null) { dbError.value = msg; }
+
+  return { keyConfigured, apiUsage, companyLine, updatedAt, rateWait, dbError, refreshUsage, hookRateLimit, setKeyBadge, setDbError };
 });

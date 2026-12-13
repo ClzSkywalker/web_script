@@ -264,12 +264,14 @@ export function parseDetailPayload(json: unknown): ParsedDetail | null {
 }
 
 /** 页面是否为「写操作面」（会把物品卖/送出去的页面）。
- *  库存页 item.php 不算：用户要在那里看到锁标签；其余 bazaar / trade / 商店 / 市场 / 军械库要剔除锁定行。 */
+ *  库存页 item.php 不算：用户要在那里看到锁标签；trade / 商店 / 市场要剔除锁定行。
+ *  bazaar.php（2026-12-10 用户裁定）整页退出：别人的 bazaar 是买方视角，剔除会把卖家挂的
+ *  锁定同类商品藏掉；自己的 bazaar 管理不在防护范围。factions.php 同样整页退出（含军械库）。 */
 export function isSellSurface(path: string, query = ''): boolean {
   const p = String(path).toLowerCase();
   const q = String(query).toLowerCase();
   if (p.includes('item.php')) return false;
-  return ['bazaar.php', 'trade.php', 'shops.php', 'bigalgunshop.php', 'factions.php', 'itemmarket']
+  return ['trade.php', 'shops.php', 'bigalgunshop.php', 'itemmarket']
     .some((part) => p.includes(part) || q.includes(part));
 }
 

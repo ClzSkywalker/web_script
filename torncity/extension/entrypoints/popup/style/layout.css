@@ -9,6 +9,14 @@
 .top-mid { flex: 1; display: flex; align-items: center; gap: 12px; min-width: 0; }
 .top-right { display: flex; gap: 6px; }
 
+/* ── 本地数据库打不开的红色横幅（App.vue，2026-12-12 Edge 159 升级事故）──
+   横在顶栏下方、占满宽度，不遮内容：它是「本次数据不会保存」这种必须看见的告警，不是 toast */
+.db-alert { flex-shrink: 0; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 7px 12px; font-size: 12px; line-height: 1.6;
+  color: #ffd9d9; background: #3a1c1c; border-bottom: 1px solid #7a2b2b; }
+.db-alert b { color: #ff9d9d; }
+.db-alert-txt { flex: 1; min-width: 220px; color: #e7bcbc; }
+
 /* ── 布局 ── */
 /* 弹窗模式（参考 TCM）：显式固定 780×600 + 内部滚动，观感确定；
    全屏 tab / 本地预览无此约束，页面自适应填满视口（App.vue 启动时按环境加类） */
@@ -48,7 +56,8 @@ body.is-full .sidebar { width: 150px; }
 
 /* ── 布局契约原语（规范见 torncity/docs/UI布局规范.md）──────────
    .page                    页面根：height:100% 锚定视口；子项默认自然高度、不可压缩
-   .page-primary            主数据区：填满视口剩余高度，被压缩时到 240px 地板后内部滚动
+   .page-primary            主数据区：填满视口剩余高度——**只给非列表型主区**（图表/看板）。
+                            列表不再依赖它供高（v0.18：.tbl-wrap 自带 max-height，见规范 §7）
    .page-footer             收尾行（分页/图例）：视口够时钉在底部，永不被顶部展开推走
    .scroll-box              卡片内限高滚动区：内容过高时内部滚动，不推挤页面
    降级保证：顶部区块 + 主区地板超过视口时 .content 整页滚动——只滚动，永不裁剪
@@ -58,7 +67,8 @@ body.is-full .sidebar { width: 150px; }
 .page > *, :where(#page-content) > * { flex: 0 0 auto; min-width: 0; }
 .page-primary { flex: 1 1 auto; min-height: 240px; display: flex; flex-direction: column; }
 .page-footer { flex: 0 0 auto; }
-.scroll-box { overflow: auto; max-height: var(--scroll-cap); overscroll-behavior: contain; }
+/* 限高取 token；overscroll 拆轴同 .tbl-wrap（纵向永不 contain，否则滚不动时手势直接消失） */
+.scroll-box { overflow: auto; max-height: var(--list-max-h); overscroll-behavior-x: contain; overscroll-behavior-y: auto; }
 .u-ellipsis { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ── 窄窗口：侧栏收窄为图标列 ──

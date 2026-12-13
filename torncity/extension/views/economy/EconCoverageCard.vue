@@ -99,10 +99,10 @@
               <span class="faint">倍率（在「住房租金」行改）</span>
               <span class="cov-detail" :title="it.detail">{{ it.detail }}</span>
             </template>
-            <template v-else-if="it.id === 'energy_refill'">
+            <template v-else-if="it.id === 'energy_refill' || it.id === 'nerve_refill'">
               <span class="num">{{ it.qty }}</span><span>点/日 ×</span>
               <input class="in num cov-in cov-in-price" type="number" min="0" step="100" :value="it.unit"
-                title="点数单价（默认点数市场均价）" @change="onQty('refillPrice', $event)">
+                title="点数单价（默认点数市场均价；官方 refill 一天一次、每次 30 点）" @change="onQty('refillPrice', $event)">
             </template>
             <template v-else-if="it.id === 'donator_pack'">
               <input class="in num cov-in" type="number" min="0" step="0.5" :value="it.qty"

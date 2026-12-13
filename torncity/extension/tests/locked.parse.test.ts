@@ -135,12 +135,17 @@ describe('分页面剔除（用户实机：库存可见、卖货页剔除）', (
     expect(isSellSurface('/item.php', '?step=getCategoryList')).toBe(false);
   });
 
-  it('商店 / 交易 / bazaar / 市场 / 军械库算写操作页：锁定行要剔除', () => {
+  it('商店 / 交易 / 市场算写操作页：锁定行要剔除', () => {
     for (const [path, query] of [
-      ['/bazaar.php', ''], ['/trade.php', ''], ['/shops.php', ''],
-      ['/bigalgunshop.php', ''], ['/factions.php', '?sid=armoury'],
+      ['/trade.php', ''], ['/shops.php', ''], ['/bigalgunshop.php', ''],
       ['/page.php', '?sid=ItemMarket'],
     ]) expect(isSellSurface(path, query), `${path}${query}`).toBe(true);
+  });
+
+  it('bazaar / 帮派页整页退出（用户 2026-12-10 裁定）：不剔除、不注入', () => {
+    expect(isSellSurface('/bazaar.php', '?userID=4218227')).toBe(false);
+    expect(isSellSurface('/factions.php', '?sid=armoury')).toBe(false);
+    expect(isSellSurface('/factions.php', '')).toBe(false);
   });
 
   it('大小写混写与无关页面都稳', () => {

@@ -25,9 +25,20 @@
       <button class="btn" title="立即执行一次云备份（WebDAV；未配置会提示）" :disabled="backup.running" @click="onCloudSync">{{ backup.running ? '☁ 同步中…' : '☁ 云同步' }}</button>
       <button class="btn" title="刷新当前页面的数据（向官方接口重新拉取本页数据）" :disabled="refreshing" @click="onRefresh">{{ refreshing ? '⟳ 同步中…' : '⟳ 更新数据' }}</button>
       <button v-if="!IS_PWA" class="btn tb-full" title="在新标签页打开" @click="openFull">⛶ 全屏</button>
+      <button v-if="!IS_PWA" class="btn" title="独立标签页：按公司 ID 查询详情" @click="openCompanyLookup">公司查询</button>
       <button class="btn" title="设置" @click="router.push('/settings')">⚙</button>
     </div>
   </header>
+
+  <!-- 本地数据库打不开（2026-12-12 Edge 159 升级事故）：不提示的话用户只会看到一堆空框 -->
+  <div v-if="app.dbError" class="db-alert" role="alert">
+    <b>本地数据库打不开</b>
+    <span class="db-alert-txt">
+      数据读写全部失败，<b>本次采集与设置都不会保存</b>（{{ app.dbError }}）。凭据不受影响，仍在本地。
+      先彻底退出浏览器（任务管理器结束全部进程）再重开；仍失败就按设置页顶部的重建步骤处理。
+    </span>
+    <button class="btn" :disabled="dbRetrying" @click="retryDb">{{ dbRetrying ? '重试中…' : '重试连接' }}</button>
+  </div>
 
   <PwaInstallBanner v-if="IS_PWA" />
 
@@ -80,7 +91,7 @@ import { adoptCredentials, mirrorCredentials } from '../../lib/app/credentialsBa
 import { poke as logHubPoke, refresh as logHubRefresh, getLogHubStatus } from '../../lib/loghub';
 import { toast } from '../../components/toast';
 import { NAV_GROUPS, NAV_SETTINGS } from '../../lib/ui/nav';
-import { getSetting } from '../../lib/core/db';
+import { DB, getSetting } from '../../lib/core/db';
 import { useWatchStore } from '../../lib/stores/watch';
 import { initTapTip } from '../../lib/ui/taptip';
 import ToastHost from '../../components/ToastHost.vue';
@@ -209,6 +220,22 @@ function onCloudSync() {
   void backup.autoNow();
 }
 
+// —— 本地数据库打不开时的「重试连接」 ——
+// 成功 = 整页重载：各 store 的模块级缓存与已渲染的旧值都不会自己刷新，重载是最省事且正确的路径
+const dbRetrying = ref(false);
+async function retryDb(): Promise<void> {
+  dbRetrying.value = true;
+  try {
+    await DB.init();
+    app.setDbError(null);
+    location.reload();
+  } catch (e) {
+    toast('仍然打不开：' + ((e as Error)?.message || String(e)) + '（按提示彻底退出浏览器再重开）', 'error', 8000);
+  } finally {
+    dbRetrying.value = false;
+  }
+}
+
 function openFull() {
   try {
     if (browser?.runtime?.getURL) {
@@ -218,5 +245,16 @@ function openFull() {
   } catch (_) { /* 非扩展环境走下方 fallback */ }
   const sep = location.href.includes('?') ? '&' : '?';
   window.open(location.href + sep + 'mode=full', '_blank');
+}
+
+/** 独立标签页「公司查询」：按 ID 看单家公司，不占工作台侧栏 */
+function openCompanyLookup(): void {
+  try {
+    if (browser?.runtime?.getURL) {
+      void browser.tabs.create({ url: browser.runtime.getURL('/company.html') });
+      return;
+    }
+  } catch (_) { /* 非扩展环境走下方 fallback */ }
+  window.open('/company.html', '_blank');
 }
 </script>

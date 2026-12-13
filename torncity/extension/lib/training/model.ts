@@ -282,7 +282,8 @@ export function xanBudgetWarn(xantaken: number, xans: number, days: number): str
 export const statConstantsOf = (stat: StatKey) => STAT_CONSTANTS[stat];
 
 // ── 总仪表盘：快照差值（docs/总仪表盘/需求文档.md §12.2，D5/D17） ──
-// 四维增量 = gym 属性增量主口径；personalstats 差值 = D17 日志计数的交叉校验（不为主口径）。
+// 2026-12-10 起只服务 personalstats 交叉校验；gym 增量改走 aggregateGymDays（当日 Gym 日志），
+// 快照四维差保留在结果里仅为兼容/诊断，不再进入 KPI。
 
 /** personalstats 交叉差值：null = 任一侧快照缺该字段（老快照），不可交叉——绝不把缺失当 0 减 */
 export type PsCross = {
@@ -290,11 +291,11 @@ export type PsCross = {
 };
 
 export interface SnapshotDeltas {
-  /** 四维增量（gym 增量主口径）。负值 = 采集异常信号（属性只增不减），原样返回由视图显示「—」 */
+  /** 快照四维差（兼容/诊断用；KPI 不再消费，负值原样返回） */
   stats: Record<StatKey, number>;
   /** personalstats 累计差（交叉校验） */
   ps: PsCross;
-  /** 两次采集间隔 ms；todayTs 供副标「截至今日 HH:MM 采集」 */
+  /** 两次采集间隔 ms；todayTs = 今日快照 ts（毫秒） */
   gapMs: number;
   todayTs: number;
 }

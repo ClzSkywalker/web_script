@@ -160,7 +160,9 @@
 
 - **零测量契约不变**：移动端适配只用纯 CSS 媒体查询，禁止 JS 测宽 / resize 监听
 - **定宽表格不缩放**：窄屏由 `.tbl-wrap` 横向滚动（触屏原生滑动手势），冻结列 sticky 照常生效
-- `.content` 仍是唯一纵向滚动容器；整页不允许出现横向滚动条（`body` 移动档 `min-width: 0` 已放开）
+- `.content` 仍是唯一的**页面级**纵向滚动容器；整页不允许出现横向滚动条（`body` 移动档 `min-width: 0` 已放开）。
+  列表可以在自己的有界盒子里滚（§7），但那个盒子必须自己带 `max-height`——不许靠父级 flex 供高，
+  也不许把纵向 `overscroll-behavior` 设成 `contain`
 
 ### 3.3 新增 UI 的强制要求
 
@@ -257,3 +259,74 @@
   **新页面照此模式抄**：双 DOM + `.fw-desk/.fw-mob` 类名
 - G9 补充：横滚表格右缘阴影提示（原型已验证 background-attachment / 外层遮罩两种做法）
 - 候选：堆叠档排序控件（thead 隐藏后无排序入口）；帮派战「目标看板」面板（帮派选择+阅兵按钮群）移动档收纳
+
+## 7. 列表高度与滚动契约（v0.18 定稿）
+
+> 背景：用户反馈「很多列表组件不支持上下滑动，手机上很难用」。查下来不是漏写 `overflow`，
+> 而是**高度的来源错了**——`.tbl-wrap` 曾经靠 `flex: 1 1 auto` 从祖先 `.page-primary` 借高度，
+> 祖先链断一环（`.page-shell` / `.card` / 块级 `.deals`）列表就无界：自己不滚，而
+> `overscroll-behavior: contain` 又把滚不动容器上的手势一起吞掉 → **列表不滚、页面也不滚**。
+> 同一种错在扫货页、物品价格页（v0.17.13「鼠标放在数据列表中没法上下翻动」）、行业两页、
+> 员工两张折叠卡上各犯过一次，每次都是单页打补丁。本节把「高度自带」定为唯一模型。
+
+### 7.1 唯一模型：容器自己声明高度
+
+```css
+/* employees.css 公共层 */
+.tbl-wrap { overflow: auto; max-height: var(--list-max-h);
+  overscroll-behavior-x: contain; overscroll-behavior-y: auto; }
+/* tokens.css */
+--list-max-h:    clamp(240px, 62dvh, 720px);   /* 主列表 */
+--list-max-h-sm: clamp(160px, 32dvh, 320px);   /* 卡内小列表 */
+```
+
+- **`max-height` 而不是 `height`**：内容矮就按内容高（不留白），超了才内部滚
+- **不写 `flex`**：高度不再从父级借，`.page-primary` 链路断不断都影响不到列表
+- **`dvh` 而不是 `vh`**：手机地址栏伸缩时 `vh` 会跳，`dvh` 不会
+- **`overscroll-behavior` 必须拆轴**：x 留 `contain`（表内横滚不抢浏览器右滑返回手势），
+  y 改 `auto`（纵向永远允许链到 `.content`，不制造手势黑洞）
+- `.tbl-bare`（嵌在卡片 / `.scroll-box` 里的小表）额外 `max-height: none`——
+  外层已经限过，再套一层就是嵌套滚动，手指落在表上动不了
+
+### 7.2 为什么不用「页面滚 + sticky 表头」
+
+GitHub / Linear / Notion 的表是「页面滚 + `position: sticky` 表头」，只有一个滚动容器，最省事。
+**本项目用不了**：`overflow-x: auto` 会把 `overflow-y` 一并变成 `auto`，该容器一旦成为 scroll
+container，`sticky` 表头就只相对**它自己的 scrollport** 定位——容器不纵向滚动，表头跟着页面滚走。
+**宽表 + 横滚 + sticky 表头三者绑死**，这是 CSS 的硬约束，不是实现选择。所以定宽宽表只能走
+「单容器 + 显式高度」，与 AG Grid / Element Plus `height` / AntD `scroll={{ y }}` 同一条路。
+
+### 7.3 不引入虚拟滚动
+
+`PAGE_SIZE = 25`，物品价格 1000+ 条也分页，扫货列表有 `LIST_VIEW_LIMIT`。虚拟滚动要测容器高度，
+与 §3.2「零测量」契约相冲，收益为 0。真出现不翻页的千行表再上（TanStack Virtual），
+形态仍是 7.1 的单容器 + sticky 表头。
+
+### 7.4 机器闸门（防复发）
+
+`scripts/check-list-scroll.mjs`（`npm run check:scroll`，已进 `npm run check`）三条硬规则：
+
+| # | 规则 | 为什么 |
+|---|---|---|
+| R1 | `.tbl-wrap` 不许 `flex: <grow≠0>` / `height: 100%` | 那是退回「靠父级供高」的旧模型，死区会原样复发 |
+| R2 | `.tbl-wrap` / `.scroll-box` 的 `max-height` 只许 `var(--list-max-h)` | 禁止再出现 620 / 550 / 46vh / 24vh 这类逐页数字 |
+| R3 | `overscroll-behavior` 只许拆轴写，纵向不许 `contain` | 简写会把纵向锁死；`.content`（根滚动容器）例外 |
+
+### 7.5 迁移记录（v0.18）
+
+- `employees.css`：`.tbl-wrap` 去掉 `flex`/`min-height`，改 `max-height` + 拆轴；`.tbl-bare` 加 `max-height: none`
+- 撤销 `.emp-page > .page-primary { min-height: 700px }`（桌面）与 `440px`（≤719px）两处地板：
+  表不再随父级高低变化，地板只剩「表封顶后留一条空带」的副作用
+- `layout.css`：`.scroll-box` 从 `--scroll-cap: 24vh`（手机约 200px，井底）换成 `--list-max-h`；
+  `--scroll-cap` 删除。`.page-primary` 语义收窄为「非列表型主区」（图表 / 看板）
+- 清掉魔法数字：`economy.css` 620/550/46vh、`watch.css` `calc(100vh - 330px)`、`dashboard.css` 150px、
+  `TrainingView` 288/200px、`LockedItemsView` 300px/46vh、`ConfigSyncPanel` 260px、
+  `SettingsView` 320/400px、`StaffingEditor` 46vh、`ItemPricesView` 的 `:deep(.tbl-wrap)` flex 覆盖
+- `deals.css`：删掉单页补丁 `.deals > .tbl-wrap { overscroll-behavior-y: auto }`（已全站生效）
+- `headhunt/ResultTable.vue`：空态由 `table.emp { height: 100% }` 改 `.tbl-wrap { min-height: 220px }`
+- `industry/CrossTable.vue`：外层去掉 `.tbl-wrap`（ShellTable 自己就渲染一个）——套两层＝两个滚动容器，
+  外层 `max-height` 与内容等高、永远滚不动，只是多一圈边框（390/780 两档走查抓到的）
+
+**实机核对结论（390×844 / 780×600，2026-12-13）**：`.tbl-wrap` 高度 = 62dvh（523 / 372），
+`scrollHeight 1395 > clientHeight 511` 内部滚动生效，表头 sticky 生效，`overscroll-behavior-y: auto`，
+`.content` 仍可整页滚动；行业页 39 行表在手机上横竖双向都能滑。

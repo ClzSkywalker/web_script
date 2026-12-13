@@ -85,7 +85,7 @@
   border: 1px solid #242a32; border-radius: 999px; padding: 2px 10px; font-size: 11px; color: var(--c-text); }
 
 /* ── 预警卡列表 ── */
-.dash-list { flex: 1 1 auto; overflow-y: auto; max-height: 150px; min-height: 40px; }
+.dash-list { flex: 1 1 auto; overflow-y: auto; max-height: var(--list-max-h-sm); min-height: 40px; }
 .dash-row { display: flex; align-items: center; gap: 8px; background: #151920;
   border: 1px solid #232830; border-radius: 8px; padding: 5px 10px; font-size: 12px; margin-bottom: 5px;
   transition: border-color .15s ease; }

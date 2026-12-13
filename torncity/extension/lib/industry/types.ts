@@ -213,6 +213,72 @@ export interface StaffSeat {
   total: number | null;
   /** 属性的抓取时间（ms）；按「公司 + 员工」缓存 7 天（CONFIG.TTL_STAFF_MS） */
   at: number;
+  // ── 公司详情页扩展字段（需求 §6.2 / D8）：全部可选，旧样本缺字段时一律显示「—」 ──
+  /** 员工名（名单骨架自带） */
+  name?: string;
+  /** 入职天数 days_in_company */
+  days?: number | null;
+  /** 最后动作 Unix 秒（last_action.timestamp）；相对时间在渲染时现算，避免缓存里的「5m 前」越放越旧 */
+  last?: number | null;
+  /** 官方 status.state（Online / Idle / Hospital / Traveling …） */
+  state?: string | null;
+  /** 官方 status.description，悬停用 */
+  stateDesc?: string | null;
+  /** 全服工作属性排名（hof.working_stats.rank，逐人取总量时顺带拿到，0 额外成本） */
+  rank?: number | null;
+  /** 三项分项：仅我司 Full 返回；他司字段不存在 */
+  stats?: StatTriple | null;
+  /** effectiveness.total：仅我司 */
+  eff?: number | null;
+  /** 效能负分量（drug_addiction / inactive … → 数值）：仅我司 */
+  neg?: Record<string, number>;
+  /** 日薪：仅我司 */
+  wage?: number | null;
+  /** 员工对公司价值：仅我司；0 与 null 都按「—」展示 */
+  value?: number | null;
+}
+
+/**
+ * 公司详情页 · /v2/company/{id}/profile 的单形态快照（需求 §3.6）。
+ * 他司 public 只有 12 个基础字段；有权限的公司同一端点自动升级为 Extended（多 funds 等 8 项），
+ * 所以 extended 为 null 就是他司，视图按「有就显示」渲染，不做两套代码路径。
+ */
+export interface CompanyProfileDetail {
+  id: number;
+  name: string;
+  image: string | null;
+  typeId: number;
+  typeName: string;
+  rating: number;
+  daysOld: number;
+  /** 官方 created_at（Unix 秒；缺失为 null） */
+  createdAt: number | null;
+  hired: number;
+  capacity: number;
+  incomeDaily: number | null;
+  incomeWeekly: number | null;
+  customersDaily: number | null;
+  customersWeekly: number | null;
+  applicationsAllowed: boolean;
+  director: {
+    id: number | null;
+    name: string;
+    status: string | null;
+    lastAction: number | null;
+  } | null;
+  /** Extended 专属块：他司为 null（官方字段不存在，不是权限被拒） */
+  extended: {
+    funds: number | null;
+    popularity: number | null;
+    efficiency: number | null;
+    environment: number | null;
+    trains: number | null;
+    advertisementBudget: number | null;
+    upgrades: Record<string, number> | null;
+    value: number | null;
+  } | null;
+  /** 本次抓取时间（ms），供「数据截至」与 6h TTL 判定 */
+  fetchedAt: number;
 }
 
 /** 单公司岗位构成（需求 §12.4：/v2/company/{id}/employees 聚合，1 家 1 次请求） */

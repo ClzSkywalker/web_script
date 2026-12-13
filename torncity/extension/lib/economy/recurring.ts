@@ -13,6 +13,9 @@ export const RECURRING_DAYS = 31;
 export const DEFAULT_XANAX_PER_DAY = 3;
 /** 没有实测用量时的捐赠礼包默认：1 个 / 31 天（一个礼包正好管满整个窗口） */
 export const DEFAULT_DONATOR_PER_MONTH = 1;
+/** Energy / Nerve refill 固定日耗：官方规则 refill 一天一次（TCT 00:00 重置）、每次 30 点。
+ *  用户口径：两条都是固定 30 点/日，不按日志实测折算（实测会被样本天数抖成 29 / 30.97）。 */
+export const REFILL_PER_DAY = 30;
 
 /** 一套房产在「经常性覆盖」里的样子（由 /user/properties 归一而来） */
 export interface PropertyView {
@@ -60,8 +63,7 @@ export interface RecurringInput {
   coverDays: number;
   /** 窗口内现金科目合计（未折算） */
   cashRows: { category: CashCategory | null; amount: number }[];
-  /** 窗口内 refill 消耗的点数（点数账「消耗」口径） */
-  refillPoints: number;
+  // refill 不再吃实测点数：固定 30 点/日（REFILL_PER_DAY），官方规则一天一次、每次 30 点。
   /** 窗口内 Xanax 消耗支数 */
   xanaxUsed: number;
   /** 窗口内捐赠礼包（Donator Pack）开掉的个数 */
@@ -262,16 +264,23 @@ export function buildRecurring(input: RecurringInput): Recurring {
     manual: input.overrides?.xanaxPerDay != null || input.overrides?.xanaxPrice != null,
   });
 
-  // Energy refill：日志 points_used 的日均 × 点数单价
-  const refillPerDay = perDay(input.refillPoints);
+  // Energy / Nerve refill：固定 30 点/日 × 点数单价。
+  // 官方规则：refill 一天一次（TCT 00:00 重置）、每次 30 点——用户口径：两条都写死 30 点/日，
+  // 不按日志实测折算（实测会被样本天数抖成 29 / 30.97）。不需要该项时用行尾开关关掉。
   const pointsPrice = input.overrides?.refillPrice ?? input.pointsPrice ?? null;
-  if (refillPerDay > 0) {
+  const refillRows = [
+    { id: 'energy_refill', name: 'Energy refill' },
+    { id: 'nerve_refill', name: 'Nerve refill' },
+  ] as const;
+  for (const row of refillRows) {
     cost.push({
-      id: 'energy_refill', name: 'Energy refill', dir: 'out',
-      amount: pointsPrice != null ? refillPerDay * pointsPrice * days : 0,
-      source: '日志',
-      detail: pointsPrice == null ? '缺少点数单价' : `${round2(refillPerDay)} 点/日 × 点数均价`,
-      on: on('energy_refill'), qty: round2(refillPerDay), unit: pointsPrice ?? 0, unitName: '点/日',
+      id: row.id, name: row.name, dir: 'out',
+      amount: pointsPrice != null ? REFILL_PER_DAY * pointsPrice * days : 0,
+      source: '官方规则',
+      detail: pointsPrice == null
+        ? '缺少点数单价'
+        : `${REFILL_PER_DAY} 点/日 × 点数均价（官方：refill 一天一次、每次 30 点）`,
+      on: on(row.id), qty: REFILL_PER_DAY, unit: pointsPrice ?? 0, unitName: '点/日',
       manual: input.overrides?.refillPrice != null,
     });
   }

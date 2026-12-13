@@ -173,7 +173,8 @@
               <template v-for="s in survey.sample" :key="s.id">
                 <tr :class="{ main: seated && seatOf(s.id) }">
                   <td>
-                    <a class="user-link" :href="companyUrl(s.id)" target="_blank" rel="noopener">{{ s.name }}</a>
+                    <a class="user-link" href="#" :title="`查看 ${s.name} 的公司详情`" @click.prevent="openCompany(s.id)">{{ s.name }}</a>
+                    <a class="dim" :href="companyUrl(s.id)" target="_blank" rel="noopener" title="在 Torn 打开" style="margin-left:4px;text-decoration:none">↗</a>
                   </td>
                   <td>{{ s.rating }}★</td>
                   <td class="num">{{ fmtShort(s.incomeWeekly) }}</td>
@@ -206,6 +207,7 @@
 // 口径只有一份，避免两处长得不一样。
 // 整卡折叠（foldable / folded）只有员工页开：那边顶部卡片多，默认收起到只剩标题行，把高度让给主表。
 import { computed } from 'vue';
+import { useRouter } from 'vue-router';
 import {
   BENCH_MIN_SAMPLE, BENCH_SAMPLE, cohortScopeLabel, diffTargets, sampleMedianTotal, strongSeatsOf,
   type CohortScope, type StarPool,
@@ -388,6 +390,9 @@ const stale = computed(() => {
 });
 
 const fmtMedian = (v: number): string => (Number.isInteger(v) ? fmtInt(v) : String(v));
+const router = useRouter();
+/** P0 入口（需求 §5）：样本公司名改站内跳转；返回后基准卡星级档 / 样本展开状态由宿主保活 */
+const openCompany = (id: number): void => { void router.push(`/company/${id}`); };
 const companyUrl = (id: number): string => `https://www.torn.com/joblist.php#/p=corpinfo&ID=${id}`;
 const sampleComp = (positions: Record<string, number>): string =>
   Object.entries(positions).sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0])).map(([n, v]) => `${n} ${v}`).join(' · ');

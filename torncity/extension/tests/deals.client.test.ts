@@ -1,7 +1,7 @@
 // 扫货域 · weav3r 响应解析 + 桶闸门单测
 // 响应形状取自 2026-12-08 OpenAPI spec 与真实探针（docs/weav3r/技术文档-扫货.md §3.3）
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BucketGate, fillerCapFor, fullCapFor, parseFiller, parseFull, parseRetryAfterMs } from '../lib/deals';
+import { BucketGate, fillerCapFor, fillerGapFor, fullCapFor, fullGapFor, parseFiller, parseFull, parseRetryAfterMs, pacer } from '../lib/deals';
 
 describe('parseFiller（实测形状：≤10 条最便宜，仅 price/quantity）', () => {
   it('标准响应', () => {
@@ -98,6 +98,86 @@ describe('BucketGate（60s 窗口 + 429 挂起）', () => {
     expect(await gate.usage()).toBe(2);
     gate._deps.now = () => 1_000_000 + 120_000;
     expect(await gate.usage()).toBe(0);
+  });
+
+  it('blockedUntil：未阻塞返回 0', async () => {
+    expect(await gate.blockedUntil(CAP)).toBe(0);
+    await gate.tryAdmit(CAP);
+    expect(await gate.blockedUntil(CAP)).toBe(0);            // 窗口未满
+  });
+
+  it('blockedUntil：窗口满 → 最老时间戳滑出点（绝对时刻，与挂起时间戳同口径）', async () => {
+    for (let i = 0; i < CAP; i++) await gate.tryAdmit(CAP);
+    expect(await gate.blockedUntil(CAP)).toBe(1_060_050);       // t[0]+60000+50
+    expect(await gate.blockedUntil(CAP + 1)).toBe(0);           // 高档位未满
+  });
+
+  it('blockedUntil：窗口超额（并发在途超发）→ 等计数降到 cap 以下', async () => {
+    // 固定时钟下连发 CAP+2 条：t.length=5, cap=3，需 3 条滑出，排空点 = t[2]+60s+50
+    for (let i = 0; i < CAP + 2; i++) await gate.tryAdmit(CAP);
+    expect(await gate.blockedUntil(CAP)).toBe(1_060_050);           // t[2] 也是 1_000_000（同一时刻）
+    gate._deps.now = () => 1_000_000 + 60_100;
+    expect(await gate.blockedUntil(CAP)).toBe(0);                    // 5 条一起滑出，计数归 0
+  });
+
+  it('blockedUntil：挂起中返回挂起结束点；到期后窗口仍满则报排空点', async () => {
+    for (let i = 0; i < CAP; i++) await gate.tryAdmit(CAP);
+    await gate.suspendUntil(1_000_000 + 30_000);
+    expect(await gate.blockedUntil(CAP)).toBe(1_000_000 + 30_000);   // 挂起 > 窗口排空
+    gate._deps.now = () => 1_000_000 + 31_000;
+    expect(await gate.blockedUntil(CAP)).toBe(1_060_050);        // 挂起已过，窗口仍满
+    gate._deps.now = () => 1_000_000 + 61_000;
+    expect(await gate.blockedUntil(CAP)).toBe(0);                    // 时间戳全部滑出
+  });
+
+  it('suspendUntil：并发挂起取最晚终点（加锁后 readWin→writeWin 不丢更新）', async () => {
+    await Promise.all([
+      gate.suspendUntil(1_000_000 + 20_000),
+      gate.suspendUntil(1_000_000 + 40_000),
+      gate.suspendUntil(1_000_000 + 10_000),
+    ]);
+    expect(await gate.suspendedUntil()).toBe(1_000_000 + 40_000);
+    expect((await gate.tryAdmit(CAP)).suspended).toBe(true);
+  });
+});
+
+describe('起始节拍器（pacer，v0.19）', () => {
+  beforeEach(() => {
+    pacer._reset();
+    pacer._deps.now = () => 2_000_000;
+  });
+
+  afterEach(() => {
+    pacer._deps.now = () => Date.now();
+    vi.restoreAllMocks();
+  });
+
+  it('同桶相邻槽位间隔 ≥ gap：首槽立即，后续逐槽 +gap', () => {
+    expect(pacer.slot('filler', 250)).toBe(0);
+    expect(pacer.slot('filler', 250)).toBe(250);
+    expect(pacer.slot('filler', 250)).toBe(500);
+  });
+
+  it('两桶节拍互不影响', () => {
+    expect(pacer.slot('filler', 250)).toBe(0);
+    expect(pacer.slot('full', 1_400)).toBe(0);
+    expect(pacer.slot('filler', 250)).toBe(250);
+    expect(pacer.slot('full', 1_400)).toBe(1_400);
+  });
+
+  it('时钟前进后空闲的节拍立即放行（不累积欠账）', () => {
+    pacer.slot('filler', 250);                               // 槽位 2_000_000
+    pacer.slot('filler', 250);                               // 槽位 2_000_250
+    pacer._deps.now = () => 2_000_000 + 10_000;
+    expect(pacer.slot('filler', 250)).toBe(0);               // 已远超上槽 +gap
+    expect(pacer.slot('filler', 250)).toBe(250);             // 恢复 250ms 节拍
+  });
+
+  it('节拍常量按 key 分档（filler 匿名 250 / key 100，full 匿名 1400 / key 600）', () => {
+    expect(fillerGapFor(false)).toBe(250);
+    expect(fillerGapFor(true)).toBe(100);
+    expect(fullGapFor(false)).toBe(1_400);
+    expect(fullGapFor(true)).toBe(600);
   });
 });
 

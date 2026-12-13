@@ -1,6 +1,6 @@
 # web_script · 自定义 Web 脚本与扩展总仓库
 
-管理个人定制的浏览器用户脚本（ScriptCat / Tampermonkey）与浏览器扩展。按目标站点建子文件夹，未来多站点的多个扩展/脚本都在此开发。
+管理个人定制的浏览器用户脚本（ScriptCat / Tampermonkey）与浏览器扩展。按目标站点建子文件夹，未来多站点的多个扩展/脚本都在此开发。用户脚本统一放 `<站点>/scripts/`：`local/` 放我们自己做的（含本地维护的 fork 与修复版），`online/` 放互联网上的油猴脚本原件。
 
 ## 文档体系（两大类，两级存放）
 
@@ -11,13 +11,15 @@
 
 ## 项目清单
 
-完整清单（含第三方参考脚本）见 [docs/项目总览.md](docs/项目总览.md)：
+完整清单（含脚本存放路径与已删除项）见 [docs/项目总览.md](docs/项目总览.md)：
 
 | 项目 | 类型 | 说明 |
 |---|---|---|
 | [Torn 工作台](torncity/extension/) | 浏览器扩展 | WXT + Vue 3 + TS，矿业公司「员工管理」为首个业务模块 |
-| [Torn 玩家列表私聊按钮](torncity/Torn%20玩家列表私聊按钮/) | 用户脚本 | 玩家列表行内「私聊」按钮，直达原生 DM 窗口 |
-| universal-probe.user.js | 公共工具 | 通用行为探针：开发站点脚本前的标准调研工具 |
+| [TornChat](torncity/scripts/local/TornChat.js) | 用户脚本 · 本地维护 | 聊天翻译 + 悬浮可停靠聊天窗（v3.1.0） |
+| [Torn 玩家列表私聊按钮](torncity/scripts/local/Torn%20玩家列表私聊按钮.js) | 用户脚本 · 本地维护 | 玩家列表行内「私聊」按钮，直达原生 DM 窗口（v0.3.2；2026-12-10 迁入 `scripts/local/`） |
+| [通用行为探针](torncity/scripts/local/universal-probe.user.js) | 公共工具 | 开发站点脚本前的标准只读调研工具 |
+| Torn 用户脚本 | local / online | `torncity/scripts/local/` 自研或本地维护；`torncity/scripts/online/` 互联网脚本原件（只读参考） |
 
 ## 安装 / 更新（用户脚本）
 

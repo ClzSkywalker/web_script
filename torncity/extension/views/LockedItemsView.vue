@@ -203,7 +203,7 @@ function onClearTrash(): void {
 .lk-status { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; }
 .lk-input { background: var(--c-surface); border: 1px solid var(--c-border); color: var(--c-text); border-radius: 5px; padding: 5px 8px; min-width: 190px; font-size: 12px; }
 .lk-select { background: var(--c-surface); border: 1px solid var(--c-border); color: var(--c-text); border-radius: 5px; padding: 5px 6px; font-size: 12px; }
-.lk-add-list { max-height: 300px; overflow: auto; }
+.lk-add-list { max-height: var(--list-max-h-sm); overflow: auto; }
 .lk-add-row { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--c-border); font-size: 12px; }
 .lk-add-name { flex: 1; font-weight: 600; }
 .lk-table-wrap { padding: 0; overflow-x: auto; }
@@ -220,7 +220,7 @@ function onClearTrash(): void {
 .lk-modal-title { flex: 1; display: flex; flex-direction: column; }
 .lk-modal-title b { font-size: 15px; }
 .lk-modal-meta { display: flex; gap: 8px; align-items: center; font-size: 11px; padding-bottom: 8px; border-bottom: 1px solid var(--c-border); }
-.lk-sections { max-height: 46vh; overflow: auto; }
+.lk-sections { max-height: var(--list-max-h); overflow: auto; }
 .lk-section { margin: 10px 0; }
 .lk-sec-title { font-size: 11px; color: var(--c-blue); font-weight: 700; margin-bottom: 4px; }
 .lk-section .kv { font-size: 12px; }

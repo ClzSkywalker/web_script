@@ -45,6 +45,17 @@ export async function loadPrevCompanies(typeId: number): Promise<IndustryCompany
   return DB.getAllByIndex<IndustryCompany>(STORES.prev, 'by_type', typeId);
 }
 
+/**
+ * 按公司 id 反查本地名录（0 请求）：公司详情只有 id 没有 typeId，
+ * 先靠这张快照确定行业类型与目标公司名，命中不到才在页面里从 profile 读取。
+ */
+export async function findIndustryCompany(companyId: number): Promise<IndustryCompany | null> {
+  const id = Number(companyId);
+  if (!Number.isInteger(id) || id <= 0) return null;
+  const all = await DB.getAll<IndustryCompany>(STORES.company);
+  return all.find((c) => Number(c.id) === id) ?? null;
+}
+
 /** 周聚合行，按周升序 */
 export async function loadWeeks(typeId: number): Promise<IndustryWeekRow[]> {
   const rows = await DB.getAllByIndex<IndustryWeekRow>(STORES.week, 'by_type', typeId);

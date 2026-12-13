@@ -26,7 +26,7 @@
       <span>近 60s filler {{ store.stats?.fillerUsed ?? 0 }}/{{ store.stats?.fillerCap ?? 540 }} · full {{ store.stats?.fullUsed ?? 0 }}/{{ store.stats?.fullCap ?? 54 }}</span>
       <span>每件约每 <b>{{ store.stats?.effectiveInterval ?? 60 }}</b>s 扫一次</span>
       <span>数据时点 <b>{{ lastRoundText }}</b>（第 {{ store.stats?.round ?? 0 }} 批）</span>
-      <span v-if="store.stats && store.stats.suspendedMs > 0" class="badge b-yellow">429 挂起中，{{ Math.ceil(store.stats.suspendedMs / 1000) }}s 后恢复</span>
+      <span v-if="store.stats && store.stats.suspendedMs > 0" class="badge b-yellow">限速中（429/窗口满），{{ Math.ceil(store.stats.suspendedMs / 1000) }}s 后恢复</span>
       <span v-else-if="store.stats && store.stats.fillerUsed >= store.stats.fillerCap" class="badge b-yellow">filler 窗口已满，本轮中止</span>
       <span v-else-if="store.stats?.quotaStretched" class="badge b-yellow">filler 额度紧张（已用 ≥80%）</span>
     </div>

@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         赛车助手2.2.2[修复版]
-// @namespace    帅哥黑猫警长
+// @namespace    
 // @version      2.2.2
 // @description  改装助手+赛车助手
 // @author       SherrifCat[2893458]

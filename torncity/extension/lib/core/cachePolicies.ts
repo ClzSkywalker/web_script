@@ -37,6 +37,10 @@ export const CACHE_POLICIES = {
   /** 挖人 · 他司员工名单（7d 持久化；人级事实走 headhunt_player 表，不进 cache） */
   'headhunt:employees': { ttl: 7 * DAY, persist: true, maxStale: 30 * DAY } satisfies CachePolicy<unknown>,
 
+  /** 公司详情 · 单公司公开档案（需求 §6.2 / D3：6h 持久化；WS 与名单走 industry_company_staff 的 7 天缓存，不在这里）
+   *  他司资料只在 cache 表，天然不进备份；我司命中时同一条策略照样能省掉冷启动的 1 次请求 */
+  'company-detail': { ttl: 6 * HOUR, persist: true, maxStale: 7 * DAY } satisfies CachePolicy<unknown>,
+
   /** 飞花 · 国家表（航程分钟数几乎不变；6h 持久化，重开页面不再占一个闸门时隙） */
   'travel:countries': { ttl: 6 * HOUR, persist: true, maxStale: 7 * DAY } satisfies CachePolicy<unknown>,
 

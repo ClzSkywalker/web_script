@@ -294,10 +294,11 @@ describe('normalizeSeats', () => {
     // 排班明细只收得下有 id 的（没 id 没法取属性）
     expect(row.hired).toBe(4);
     expect(row.positions).toEqual({ 'Mill Operator': 3, 'Sales Executive': 1 });
+    // D8（公司详情）：名单骨架的 name 落进可选字段；其余可选字段官方未下发时不写入
     expect(row.seats).toEqual([
-      { id: 11, position: 'Mill Operator', total: null, at: 0 },
-      { id: 12, position: 'Sales Executive', total: null, at: 0 },
-      { id: 13, position: 'Mill Operator', total: null, at: 0 },
+      { id: 11, position: 'Mill Operator', total: null, at: 0, name: 'A' },
+      { id: 12, position: 'Sales Executive', total: null, at: 0, name: 'B' },
+      { id: 13, position: 'Mill Operator', total: null, at: 0, name: 'C' },
     ]);
   });
 });

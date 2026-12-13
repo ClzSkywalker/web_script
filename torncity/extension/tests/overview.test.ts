@@ -174,45 +174,54 @@ describe('buildOverviewLocal —— 应用层编排与降级', () => {
     happyCur: 0, happyMax: 0, energyMax: 0, xantaken: 0, donator: 0, gymId: null, ...over,
   });
 
-  it('今日快照未采 → gym / cross 为 null（§6 降级：不造 0）', () => {
+  const gym = (title: string, data: Record<string, unknown>, ts = T(60)) => entry(title, data, ts);
+
+  it('gym 增量 = 当日 Gym train 日志 *_increased 之和（与训练规划「实际锻炼记录」同口径）', () => {
+    const v = buildOverviewLocal({
+      snaps: [],
+      entries: [
+        gym('Gym train strength', { trains: 2, energy_used: 50, strength_increased: 120 }, T(10)),
+        gym('Gym train speed', { trains: 3, energy_used: 75, speed_increased: 500 }, T(20)),
+        gym('Gym train speed', { trains: 2, energy_used: 50, speed_increased: 300 }, T(30)),
+        gym('Gym train defense', { trains: 1, defense_increased: 40 }, T(40)),
+        gym('Gym train addict', { strength_increased: 9999 }, T(41)),   // 不出属性，忽略
+        gym('Gym train speed', { speed_increased: 4_700_000 }, T(-10)), // 昨日窗口外，忽略
+        gym('Gym train speed', { speed_increased: 4_700_000 }, NOW + 60), // 统计时刻之后，忽略
+      ],
+      quotes, pointsPrice: null, financeRows: [], profile: null, companyIncome: 0,
+      from: FROM, to: TO, coveredAt: null, now: NOW,
+    });
+    expect(v.gym?.stats).toEqual({ strength: 120, defense: 40, speed: 800, dexterity: 0 });
+    expect(v.gym?.at).toBe(NOW);
+    expect(v.gymStale).toBe(false);
+  });
+
+  it('当天无 Gym train 日志 → 四维 +0（日志通道确定值，不再因缺快照显示「—」）', () => {
     const v = buildOverviewLocal({
       snaps: [snap('2026-12-04', FROM - 86_400)],
       entries: [], quotes, pointsPrice: null,
       financeRows: [], profile: null, companyIncome: 0,
       from: FROM, to: TO, coveredAt: null, now: NOW,
     });
-    expect(v.gym).toBeNull();
-    expect(v.cross).toBeNull();
+    expect(v.gym?.stats).toEqual({ strength: 0, defense: 0, speed: 0, dexterity: 0 });
+    expect(v.gymStale).toBe(false);
+    expect(v.cross).toBeNull();      // cross 仍走快照差：无今日快照 → null
     expect(v.income.companyProfit).toBeNull();
     expect(v.income.companyDate).toBeNull();
   });
 
-  it('今日快照 + 昨日快照 → gym 增量与采集时刻；负差置 gymStale', () => {
+  it('快照四维大差值不再驱动 gym KPI（cross 仍保留快照差）', () => {
     const v = buildOverviewLocal({
       snaps: [
-        snap('2026-12-04', (NOW - 86_400) * 1000, { strength: 50, defense: 90, speed: 60, dexterity: 40 }),
-        snap(tk, (NOW - 3600) * 1000, { strength: 100, defense: 100, speed: 100, dexterity: 100 }),
+        snap('2026-12-04', (NOW - 86_400) * 1000, { strength: 50, speed: 100, xantaken: 97 }),
+        snap(tk, (NOW - 3600) * 1000, { strength: 100, speed: 4_700_100, xantaken: 100 }),
       ],
-      entries: [], quotes, pointsPrice: null,
-      financeRows: [], profile: null, companyIncome: 0,
+      entries: [gym('Gym train speed', { speed_increased: 50 }, T(30))],
+      quotes, pointsPrice: null, financeRows: [], profile: null, companyIncome: 0,
       from: FROM, to: TO, coveredAt: null, now: NOW,
     });
-    expect(v.gym?.stats).toEqual({ strength: 50, defense: 10, speed: 40, dexterity: 60 });
-    expect(v.gym?.at).toBe((NOW - 3600) * 1000);
-    expect(v.gymStale).toBe(false);
-  });
-
-  it('gym 四维出现负差 → gymStale = true（采集异常信号）', () => {
-    const v = buildOverviewLocal({
-      snaps: [
-        snap('2026-12-04', (NOW - 86_400) * 1000, { strength: 50 }),
-        snap(tk, (NOW - 3600) * 1000, { strength: 10 }),
-      ],
-      entries: [], quotes, pointsPrice: null,
-      financeRows: [], profile: null, companyIncome: 0,
-      from: FROM, to: TO, coveredAt: null, now: NOW,
-    });
-    expect(v.gymStale).toBe(true);
+    expect(v.gym?.stats.speed).toBe(50);        // 只认当日日志，不认滚动快照差
+    expect(v.cross?.xantaken).toBe(3);          // 交叉校验仍读快照差
   });
 
   it('当天收入卡：收入/支出两侧与净额闭合，物品三项如实透出（不再用钳零残差冒充物品进项）', () => {

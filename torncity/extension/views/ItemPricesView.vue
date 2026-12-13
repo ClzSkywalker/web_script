@@ -297,11 +297,11 @@ async function copyIds() {
 .ip-numin { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; cursor: help; }
 .ip-min { width: 96px; }
 .ip-min-s { width: 56px; }
-/* page-primary 契约（layout.css §3）：主区吃掉视口剩余高度、表格内部滚动——鼠标悬停在列表上滚轮直接翻行，
-   不再依赖 .content 整页滚动（顶部筛选条恒可见，v0.17.13 用户反馈「鼠标放在数据列表中没法上下翻动」） */
+/* 列表高度（v0.18）：.tbl-wrap 自带 max-height: --list-max-h，本页不再覆盖。
+   v0.17.13 的教训仍成立——「鼠标放在数据列表中没法上下翻动」就是无界表格造成的；
+   那次靠 .page-primary 供高修掉，但同一种错在别的页反复出现，所以改成容器自带高度。 */
 .ip-primary { padding-top: 10px; }
 .ip-table-card { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
-.ip-table-card :deep(.tbl-wrap) { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 .ip-footer { padding-top: 6px; }
 .ip-item { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .ip-icon { width: 18px; height: 18px; flex: 0 0 18px; }

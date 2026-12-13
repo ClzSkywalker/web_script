@@ -24,7 +24,12 @@
   --c-sb-thumb-active: #5c6774;
   /* 布局契约 token（规范见 torncity/docs/UI布局规范.md） */
   --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px;
-  --scroll-cap: 24vh;          /* .scroll-box 默认限高 */
+  /* 列表限高（唯一来源，契约见 docs/common/UI布局规范.md §7）
+     .tbl-wrap / .scroll-box / 各页主列表一律取 --list-max-h，卡内小列表取 -sm。
+     高度由**容器自己声明**，不再靠祖先 .page-primary 供高——那条链断一次就是一个滚不动的列表。
+     dvh 而非 vh：手机地址栏伸缩时 vh 会跳，dvh 不会。 */
+  --list-max-h: clamp(240px, 62dvh, 720px);
+  --list-max-h-sm: clamp(160px, 32dvh, 320px);
   --z-topbar: 50; --z-dd: 60; --z-modal: 80; --z-loading: 90; --z-toast: 100;
   /* 响应断点常量（纯 CSS 媒体查询不能用变量，此处文档化，实现保持字面量一致；
      详表与新增 UI 强制要求见 docs/common/UI布局规范.md §3）：

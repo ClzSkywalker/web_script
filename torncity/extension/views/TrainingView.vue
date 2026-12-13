@@ -650,7 +650,7 @@ function gymNamesOf(ids: number[]): string {
 /* 健身房选择表：一行一馆、四维各一列，聚焦属性列高亮 */
 .gym-pick { grid-column: 1 / -1; display: grid; gap: 4px; }
 .gp-head { display: flex; align-items: baseline; gap: 8px; font-size: 11px; color: var(--c-dim); }
-.gp-scroll { max-height: 288px; overflow-y: auto; overflow-x: hidden; border: 1px solid #3a3f49; border-radius: 4px; background: #1b1f24; }
+.gp-scroll { max-height: var(--list-max-h-sm); overflow-y: auto; overflow-x: hidden; border: 1px solid #3a3f49; border-radius: 4px; background: #1b1f24; }
 /* 定宽列：四维 dots 各 38px、e/次 38px、标记 44px，名称列吃掉剩余（超长省略号），永不横向滚动 */
 table.gp-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 11px; }
 table.gp-table thead th { position: sticky; top: 0; z-index: 1; background: #20242b; color: var(--c-dim);
@@ -702,7 +702,7 @@ table.gp-table .gp-e { width: 38px; }
 .xanmeter.warn .bar > span { background: var(--c-yellow); }
 .p-actions { display: flex; align-items: center; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
 .adv summary { cursor: pointer; margin-top: 8px; }
-.perkraw { max-height: 200px; overflow: auto; background: #1c1f25; border: 1px solid #3a3f49; border-radius: 4px; padding: 6px 8px; font-size: 10px; line-height: 1.35; white-space: pre-wrap; word-break: break-all; margin-top: 6px; }
+.perkraw { max-height: var(--list-max-h-sm); overflow: auto; background: #1c1f25; border: 1px solid #3a3f49; border-radius: 4px; padding: 6px 8px; font-size: 10px; line-height: 1.35; white-space: pre-wrap; word-break: break-all; margin-top: 6px; }
 
 /* ④ 四维对比 */
 .qrow { padding: 9px 8px; border-radius: 5px; cursor: pointer; border: 1px solid transparent; }

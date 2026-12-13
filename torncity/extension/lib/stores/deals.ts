@@ -14,7 +14,8 @@ import { catalogItemImage, catalogItemName, catalogItemSellPrice, getCatalog, lo
 import {
   addItems, bucketUsage, DEFAULT_SETTINGS, DEALS_ALIVE_LOCK, DEALS_SCAN_ALARM, DEALS_SCAN_KICK,
   dueItemIds, effectiveThresholds, evaluateGroup, groupBySeller, listEvents, listItems, loadMeta, loadSettings,
-  liveStats, markSuppressedSeen, planFillerRate, profileLabel, publishStats, removeItem, resetSeenForItem,
+  liveStats, markSuppressedSeen, nextKickWaitMs, nextResumeWaitMs, planFillerRate, profileLabel, publishStats,
+  removeItem, resetSeenForItem,
   clearItems,
   groupFirstSeen,
   runDealsTick, saveItem, saveSettings, type DealsEvent, type DealsItem, type DealsSettings,
@@ -24,6 +25,8 @@ import {
 const log = logger('deals-store');
 
 const UI_WATCH_MS = 5_000;
+/** 防忙等下限：只在 scanNow 无阻塞分支生效（elapsed > interval 时避免 setTimeout(0) 空转）；
+ *  429 恢复路径走 nextKickWaitMs 的阻塞分支，不受它约束——放行即跑。 */
 const KICK_FALLBACK_MS = 1_000;
 // 状态行心跳固定 1s（原 LIVE_STATS_MS）：now 走动 + 60s 窗口计数与 429 倒计时每秒推进，不等下一批扫描
 
@@ -198,7 +201,10 @@ export const useDealsStore = defineStore('deals', () => {
   function scheduleKick(delayMs: number) {
     if (!aliveWanted || !isLeader.value) return;
     if (kickTimer) { clearTimeout(kickTimer); kickTimer = undefined; }
-    const wait = Math.max(KICK_FALLBACK_MS, delayMs);
+    // v0.20：不再在这里垫 1s 下限——429 恢复要精确到「闸门放行时刻」。
+    // 防忙等下限已上移到 scanNow 的无阻塞分支（nextKickWaitMs 的 busyFloorMs）；
+    // scheduleKick(0) 的立即唤醒场景（acquireAlive / updateSettings / 恢复对齐）保持零延迟。
+    const wait = Math.max(0, delayMs);
     const visible = (globalThis as { document?: { visibilityState?: string } }).document?.visibilityState === 'visible';
     const alarms = chromeApi()?.alarms;
     if (visible) {
@@ -232,20 +238,34 @@ export const useDealsStore = defineStore('deals', () => {
     try {
       const [s, meta, pool, usage] = await Promise.all([loadSettings(), loadMeta(), listItems(), bucketUsage()]);
       const active = pool.filter((i) => !i.invalid);
-      const plan = planFillerRate(active.length, s.targetInterval, usage.fillerCap);
+      const plan = planFillerRate(active.length, s.targetInterval, usage.fillerCap, { hasKey: usage.hasKey });
       intervalMs = plan.effectiveInterval * 1000;
       const targets = force
         ? active.map((i) => i.itemId)
         : dueItemIds(active.map((i) => i.itemId), meta.lastScannedAt ?? {}, Date.now(), intervalMs);
       if (targets.length) {
         await runDealsTick({ fromPage: true, targets });
-        await reload();
+        // v0.20：UI 刷新不阻塞调度。reload 遍历物品/事件写库约 1–3s，原来 await 它导致
+        // finally 计算恢复点时挂起已被吃掉——倒计时归零后仍要等数秒的根因之一。
+        // 不 await 安全：reload 内部先读 meta 固定 seenRound（v0.13），5s 心跳会补齐竞态；
+        // 本轮数据已由 runDealsTick 写入 IndexedDB，reload 早晚读都能拿到。
+        void reload();
       }
     } catch (e) {
       log.warn('页面扫描异常', e);
     } finally {
       scanning = false;
-      scheduleKick(intervalMs - (Date.now() - started));
+      // v0.20：闸门放行时刻就是调度源——阻塞时直接替换周期等待（无缓冲、无 1s 下限），
+      // 无阻塞时才按周期排并加防忙等下限（elapsed > interval 时避免 setTimeout(0) 空转）。
+      const intervalWait = intervalMs - (Date.now() - started);
+      let waitMs: number;
+      try {
+        const resumeWait = await nextResumeWaitMs();
+        waitMs = nextKickWaitMs(intervalWait, resumeWait, KICK_FALLBACK_MS);
+      } catch {
+        waitMs = Math.max(KICK_FALLBACK_MS, intervalWait);
+      }
+      scheduleKick(waitMs);
     }
   }
 

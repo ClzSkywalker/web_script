@@ -1,6 +1,6 @@
 {
   "name": "torn-workbench",
-  "version": "0.17.14",
+  "version": "0.18.3",
   "private": true,
   "type": "module",
   "description": "Torn City 工作台扩展（WXT + Vue 3 + TS）：多业务数据分析，公司经营为首个业务板块。",
@@ -14,8 +14,9 @@
     "compile": "vue-tsc --noEmit",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
+    "check:scroll": "node scripts/check-list-scroll.mjs",
     "test": "vitest run",
-    "check": "npm run compile && npm run lint && npm test"
+    "check": "npm run compile && npm run lint && npm run check:scroll && npm test"
   },
   "dependencies": {
     "fflate": "^0.8.3",

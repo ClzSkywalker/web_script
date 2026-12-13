@@ -15,7 +15,7 @@
 import { linkedAbortSignal } from '../utils/fetch';
 import { webLocks } from '../core/locks';
 import { createLocalStore, type LocalStore } from '../core/localStore';
-import { W3B_BASE } from './types';
+import { fillerGapFor, fullGapFor, W3B_BASE } from './types';
 
 const WINDOW_MS = 60_000;
 const FETCH_TIMEOUT_MS = 15_000;
@@ -26,7 +26,7 @@ export const w3bKeyStore: LocalStore = createLocalStore('w3bKey', 'tcm.w3bKey');
 // ── 错误分类（技术文档 §3.2） ──────────────────────────────────────────────
 export type DealsErrorKind =
   | 'cf-challenge'   // 403 + 挑战页：暂停所有桶，弹 weav3r.dev 验证（技术文档 §8）
-  | 'rate-limited'   // 429：按 Retry-After 挂桶
+  | 'rate-limited'   // 429：固定 1 秒挂桶（2026-12-10，不再按 Retry-After）
   | 'not-found'      // 404：物品 ID 无效（实测 {"error":"Item not found"}）→ 标记失效
   | 'unauthorized'   // 401：key 无效 → 回落匿名，通知一次
   | 'server'         // 5xx / 其它 HTTP
@@ -158,6 +158,15 @@ function withLock(name: string, fn: () => Promise<void>): Promise<void> {
   return locks.request(name, fn);
 }
 
+/** 窗口计数降到 cap 以下的时刻（绝对时间戳）。t 为窗口内时间戳，已按时间升序。
+ *  需滑出的条数 = t.length − cap + 1（恰好降到 cap−1），对应索引 `t.length − cap`。
+ *  并发在途请求会超发：只等 t[0] 滑出时计数可能仍 ≥ cap，闸门会连续拒绝。 */
+export function windowDrainAt(t: number[], cap: number, now: number): number {
+  const sorted = [...t].sort((a, b) => a - b);
+  const idx = Math.max(0, sorted.length - Math.max(1, cap));
+  return Math.max((sorted[idx] ?? now) + WINDOW_MS + 50, now + 50);
+}
+
 export interface AdmitResult { ok: boolean; waitMs: number; suspended: boolean }
 
 /** 一个限速桶。tryAdmit 非阻塞给出「放行 / 等多久」——调用方（poller）据此决定中止本轮而不是抱着锁干等。
@@ -165,13 +174,23 @@ export interface AdmitResult { ok: boolean; waitMs: number; suspended: boolean }
 export class BucketGate {
   private fallback: WindowState = { t: [], sus: 0 };
   _deps = { now: () => Date.now() };
+  /** 本上下文内的 read-modify-write 串行队列：无 Web Locks 的环境（单测 / 老浏览器）也要保证
+   *  并发 tryAdmit / suspendUntil 不丢更新；有 Web Locks 时是额外的本地串行，跨上下文互斥仍由
+   *  withLock 负责（这里在 Web Lock 临界区内排队，不与它嵌套抢锁，不会死锁）。 */
+  private serial: Promise<unknown> = Promise.resolve();
+
+  private serialize<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.serial.then(fn, fn);
+    this.serial = run.then(() => undefined, () => undefined);
+    return run;
+  }
 
   constructor(private sharedKey: string, private lockName: string) {}
 
   async tryAdmit(cap: number): Promise<AdmitResult> {
     const now = this._deps.now();
     let result: AdmitResult = { ok: true, waitMs: 0, suspended: false };
-    await withLock(this.lockName, async () => {
+    await withLock(this.lockName, () => this.serialize(async () => {
       const st = await readWin(this.sharedKey, this.fallback);
       if (st.sus > now) {
         result = { ok: false, waitMs: st.sus - now, suspended: true };
@@ -179,21 +198,27 @@ export class BucketGate {
       }
       const t = st.t.filter((x) => now - x < WINDOW_MS);
       if (t.length >= cap) {
-        result = { ok: false, waitMs: Math.max((t[0] ?? now) + WINDOW_MS - now + 50, 50), suspended: false };
+        // 超额时（并发在途请求会超发）需等足够多条滑出、计数降到 cap 以下，而不是只等最老一条
+        const drainAt = windowDrainAt(t, cap, now);
+        result = { ok: false, waitMs: Math.max(drainAt - now, 50), suspended: false };
         return;
       }
       t.push(now);
       this.fallback = { t, sus: st.sus };
       await writeWin(this.sharedKey, { t, sus: st.sus });
-    });
+    }));
     return result;
   }
 
-  /** 429 / Retry-After：把桶挂起到指定时刻，期间所有请求直接排队不发出（技术文档 §3.1） */
+  /** 429 / Retry-After：把桶挂起到指定时刻，期间所有请求直接排队不发出（技术文档 §3.1）。
+   *  与 tryAdmit 同一把 Web Lock：并发 429 的 readWin→writeWin 不再丢更新/推后挂起终点。 */
   async suspendUntil(ts: number): Promise<void> {
-    const st = await readWin(this.sharedKey, this.fallback);
-    this.fallback = { t: st.t, sus: Math.max(st.sus, ts) };
-    await writeWin(this.sharedKey, { t: st.t, sus: Math.max(st.sus, ts) });
+    await withLock(this.lockName, () => this.serialize(async () => {
+      const st = await readWin(this.sharedKey, this.fallback);
+      const sus = Math.max(st.sus, ts);
+      this.fallback = { t: st.t, sus };
+      await writeWin(this.sharedKey, { t: st.t, sus });
+    }));
   }
 
   async usage(): Promise<number> {
@@ -204,6 +229,18 @@ export class BucketGate {
 
   async suspendedUntil(): Promise<number> {
     return (await readWin(this.sharedKey, this.fallback)).sus;
+  }
+
+  /** 「下一槽位真的可用」的时刻（挂起结束点与窗口排空点取大者）；未阻塞返回 0。
+   *  挂起只写 sus、不清窗口时间戳：429 前的突发会占满 60s 窗口，挂起结束后本地闸门仍在拦截——
+   *  状态行倒计时与下一拍调度都必须按这个时刻算，否则「倒计时归零了请求却不发」。 */
+  async blockedUntil(cap: number): Promise<number> {
+    const now = this._deps.now();
+    const st = await readWin(this.sharedKey, this.fallback);
+    if (st.sus > now) return st.sus;
+    const t = st.t.filter((x) => now - x < WINDOW_MS);
+    if (t.length >= cap) return windowDrainAt(t, cap, now);
+    return 0;
   }
 }
 
@@ -219,6 +256,35 @@ export const fullCapFor = (hasKey: boolean): number => (hasKey ? FULL_CAP_KEY : 
 
 export const fillerGate = new BucketGate('deals:win:filler', 'tci:deals-gate-filler');
 export const fullGate = new BucketGate('deals:win:full', 'tci:deals-gate-full');
+
+// ── 起始节拍器（pacer，v0.19）───────────────────────────────────────────────
+// 窗口闸门只限总量不限速率：并发 worker 的请求起始间隔 ≈ RTT÷并发，20 请求/秒级别的突发
+// 会撞上游更短窗口的限速规则（429 频发）。这里按桶强制最小起始间隔（types.ts 的 gap 常量），
+// 并发只用于掩盖 RTT，实际吞吐 = 1/gap。单扫描者由 Web Locks 选举保证，节拍状态只在本上下文生效。
+const paceDeps = { now: () => Date.now() };
+const paceLast: Record<'filler' | 'full', number> = { filler: 0, full: 0 };
+
+/** 占下一个节拍槽位，返回需等待的毫秒（槽位在调用时即登记，等完再发请求）。
+ *  暴露 _deps/_reset 供单测注入时钟。 */
+export const pacer = {
+  _deps: paceDeps,
+  _reset(): void { paceLast.filler = 0; paceLast.full = 0; },
+  slot(kind: 'filler' | 'full', gapMs: number): number {
+    const now = paceDeps.now();
+    const start = Math.max(now, paceLast[kind] + gapMs);
+    paceLast[kind] = start;
+    return start - now;
+  },
+};
+
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+/** 先占节拍槽位（等到位），再过窗口闸门——窗口时间戳贴真实发送时刻。 */
+async function paceThenAdmit(kind: 'filler' | 'full', gate: BucketGate, cap: number, gapMs: number): Promise<void> {
+  const wait = pacer.slot(kind, gapMs);
+  if (wait > 0) await sleep(wait);
+  await admitOrThrow(gate, cap);
+}
 
 // ── HTTP 层 ────────────────────────────────────────────────────────────────
 interface RawResponse { status: number; json: unknown; retryAfterMs: number | null; cfChallenge: boolean }
@@ -236,7 +302,7 @@ async function w3bFetch(path: string, query: string): Promise<RawResponse> {
     const retryAfterMs = parseRetryAfterMs(resp.headers.get('retry-after'));
     const ctype = resp.headers.get('content-type') ?? '';
     const cf = resp.headers.get('cf-mitigated') === 'challenge' || (ctype.includes('text/html'));
-    if (resp.status === 429) throw new DealsApiError('rate-limited', 'weav3r 限速（429），按 Retry-After 挂起', { retryAfterMs, status: 429 });
+    if (resp.status === 429) throw new DealsApiError('rate-limited', 'weav3r 限速（429），挂起 1 秒后重试', { retryAfterMs, status: 429 });
     if (resp.status === 401) throw new DealsApiError('unauthorized', 'weav3r key 无效（401），回落匿名额度', { status: 401 });
     if (resp.status === 404) throw new DealsApiError('not-found', '物品不存在（404 Item not found）', { status: 404 });
     if (resp.status === 403) {
@@ -269,7 +335,7 @@ async function admitOrThrow(gate: BucketGate, cap: number): Promise<void> {
 /** 监控层探针（filler 桶）。404 = 物品无效；429/挂起抛 DealsApiError。 */
 export async function fetchFiller(itemId: number): Promise<W3BFiller> {
   const key = await w3bKeyStore.get();
-  await admitOrThrow(fillerGate, fillerCapFor(!!key));
+  await paceThenAdmit('filler', fillerGate, fillerCapFor(!!key), fillerGapFor(!!key));
   const r = await w3bFetch(`/marketplace/${itemId}`, '?filler=1');
   return parseFiller(r.json);
 }
@@ -277,27 +343,43 @@ export async function fetchFiller(itemId: number): Promise<W3BFiller> {
 /** 触发层完整查询（full 桶，limit=10 小页档 60/分）。恒取最便宜 10 条。 */
 export async function fetchFull(itemId: number): Promise<W3BFull> {
   const key = await w3bKeyStore.get();
-  await admitOrThrow(fullGate, fullCapFor(!!key));
+  await paceThenAdmit('full', fullGate, fullCapFor(!!key), fullGapFor(!!key));
   const r = await w3bFetch(`/marketplace/${itemId}`, '?limit=10&sortField=price&sortDirection=asc');
   return parseFull(r.json);
 }
 
-/** 近 60s 两桶用量（状态行显示 + 配额自适应判据） */
+/** 近 60s 两桶用量（状态行显示 + 配额自适应判据）。
+ *  suspendedUntil（v0.19 起为「blockedUntil」口径）= 真的能恢复请求的时刻：
+ *  挂起结束点与窗口排空点取大——挂起结束后窗口仍满时，倒计时如实继续走，不再显示假恢复。 */
 export async function bucketUsage(): Promise<{ filler: number; full: number; fillerCap: number; fullCap: number; hasKey: boolean; suspendedUntil: number }> {
   const key = await w3bKeyStore.get();
-  const [filler, full, sus, fullSus] = await Promise.all([
+  const [filler, full, sus, fullSus, fillerBlocked, fullBlocked] = await Promise.all([
     fillerGate.usage(), fullGate.usage(), fillerGate.suspendedUntil(), fullGate.suspendedUntil(),
+    fillerGate.blockedUntil(fillerCapFor(!!key)), fullGate.blockedUntil(fullCapFor(!!key)),
   ]);
   return {
     filler, full,
     fillerCap: fillerCapFor(!!key), fullCap: fullCapFor(!!key), hasKey: !!key,
-    suspendedUntil: Math.max(sus, fullSus),
+    suspendedUntil: Math.max(sus, fullSus, fillerBlocked, fullBlocked),
   };
 }
 
-/** 429 后挂桶（poller 按 Retry-After 调用）。weav3r 按 IP 限速，不分桶，所以两桶一起挂。 */
-export async function suspendBuckets(ms: number): Promise<void> {
-  const until = Date.now() + Math.max(ms, 5_000);
+/** 距离「真的能发下一个请求」还有多少毫秒：两桶的挂起结束点与窗口排空点取最大，未阻塞返回 0。
+ *  页面调度（scanNow 下一拍对齐）与状态行倒计时共用这个口径。 */
+export async function nextResumeWaitMs(now = Date.now()): Promise<number> {
+  const key = await w3bKeyStore.get();
+  const [fillerBlocked, fullBlocked] = await Promise.all([
+    fillerGate.blockedUntil(fillerCapFor(!!key)),
+    fullGate.blockedUntil(fullCapFor(!!key)),
+  ]);
+  return Math.max(0, Math.max(fillerBlocked, fullBlocked) - now);
+}
+
+/** 429 后挂桶。weav3r 按 IP 限速，不分桶，所以两桶一起挂。
+ *  2026-12-10 用户指定：不再按 Retry-After 等待（原实现 max(Retry-After, 5s)），固定 1 秒后恢复；
+ *  连续 429 会按秒重试并再次挂起，由 60s 窗口闸门兜住总量。 */
+export async function suspendBuckets(): Promise<void> {
+  const until = Date.now() + 1_000;
   await fillerGate.suspendUntil(until);
   await fullGate.suspendUntil(until);
 }

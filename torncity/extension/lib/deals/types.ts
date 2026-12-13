@@ -221,5 +221,18 @@ export const EMPTY_META: DealsMeta = {
 /** weav3r 官方 API（OpenAPI spec 2026-12-08 实测核对：https://weav3r.dev/openapi-spec.json） */
 export const W3B_BASE = 'https://weav3r.dev/api';
 
+/* ── 请求起始节拍（pacer，v0.19）────────────────────────────────────────────
+ *  同桶相邻两次请求的最小起始间隔。60s 窗口闸门只限「量」不限「速」：4 并发下
+ *  起始间隔 ≈ RTT÷并发，实测 ≈20 请求/秒的突发会撞上游更短窗口的限速规则（429 频发）。
+ *  filler：匿名 250ms = 封顶 240/min（官方 600 的 40%）；带 key 100ms = 600/min（10 次/秒）。
+ *  key 档为用户指定的「100ms 内最多发 1 次」＝均匀间隔 100ms（2026-12-10 实测，与 v0.19 原设定一致）。
+ *  full 按官方小页档（60/120 每分钟）对齐：匿名 1400ms ≈ 43/min（自压 54）、key 600ms = 100/min（自压 108）。 */
+export const FILLER_GAP_MS_ANON = 250;
+export const FILLER_GAP_MS_KEY = 100;   // 「100ms 内最多 1 次」＝均匀 100ms 间隔，封顶 600/min
+export const FULL_GAP_MS_ANON = 1_400;
+export const FULL_GAP_MS_KEY = 600;
+export const fillerGapFor = (hasKey: boolean): number => (hasKey ? FILLER_GAP_MS_KEY : FILLER_GAP_MS_ANON);
+export const fullGapFor = (hasKey: boolean): number => (hasKey ? FULL_GAP_MS_KEY : FULL_GAP_MS_ANON);
+
 /** 状态灯三态（F9） */
 export type LampState = 'ok' | 'degraded' | 'down';

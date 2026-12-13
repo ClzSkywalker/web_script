@@ -23,7 +23,8 @@
 .w-card-b { padding: 10px 12px; }
 .w-card-b.tight { padding: 0; }
 
-.w-tbl-wrap { overflow: auto; max-height: calc(100vh - 330px); }
+.w-tbl-wrap { overflow: auto; max-height: var(--list-max-h);
+  overscroll-behavior-x: contain; overscroll-behavior-y: auto; }
 .w-tbl { border-collapse: separate; border-spacing: 0; width: 100%; min-width: 900px; font-size: 11.5px; }
 .w-tbl th {
   position: sticky; top: 0; z-index: 2; background: #20252b; color: #9aa2ac; font-weight: 600;

@@ -23,6 +23,8 @@ export const router = createRouter({
     { path: '/headhunt', name: 'headhunt', component: () => import('../../views/HeadhuntView.vue') },
     { path: '/industry', name: 'industry', component: () => import('../../views/IndustryListView.vue') },
     { path: '/industry/:typeId', name: 'industryDetail', component: () => import('../../views/IndustryDetailView.vue') },
+    // 公司详情（docs/公司详情/需求文档.md）：只从入口进，不设侧栏项；同行业详情懒加载
+    { path: '/company/:id', name: 'companyDetail', component: () => import('../../views/CompanyDetailView.vue') },
     { path: '/settings', name: 'settings', component: () => import('../../views/SettingsView.vue') },
   ],
 });
