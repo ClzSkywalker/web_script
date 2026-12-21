@@ -3,5 +3,6 @@
 export * from './types';
 export * from './build';
 export * from './store';
+export * from './regions';
 export { stockLogoPath, stockLogoUrl } from './stockLogo';
 export { loadCatalog } from './loader';

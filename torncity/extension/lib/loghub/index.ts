@@ -148,7 +148,8 @@ export function ensureRange(from: number, to: number, opts: EnsureOpts = {}): Pr
       });
       status.lastSyncAt = Date.now();
       await refreshCoveredTo();
-      if (r.fetched > 0) broadcast({ from, to, fetched: r.fetched, reason });
+      // 只按「真正新增」广播：抓取带重叠余量后每轮都会重抓几行旧日志，用 fetched 会让页面每 5 分钟白重算一次
+      if (r.saved > 0) broadcast({ from, to, fetched: r.saved, reason });
       return r;
     } catch (e) {
       status.lastError = (e as Error).message;

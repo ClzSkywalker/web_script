@@ -4,7 +4,7 @@
 import { defineStore } from 'pinia';
 import { ref } from 'vue';
 import { API } from '../core/api';
-import { getSetting, setSetting } from '../core/db';
+import { DB, getSetting, setSetting } from '../core/db';
 import { CONFIG } from '../core/config';
 import { toast } from '../../components/toast';
 import { useAppStore } from './app';
@@ -356,7 +356,6 @@ export const useSettingsStore = defineStore('settings', () => {
 
   /** 清除全部本地数据（IndexedDB 各 store + 本机 API key / FF key） */
   async function wipe() {
-    const { DB } = await import('../core/db');
     const app = useAppStore();
     await DB.clearAll();
     resetDisplayTimezone();

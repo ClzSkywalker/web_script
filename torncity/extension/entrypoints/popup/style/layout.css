@@ -102,6 +102,9 @@ body.is-full .sidebar { width: 150px; }
 
   /* 顶栏：信息行换到第二行（brand+按钮一行，key/用量/更新时间一行） */
   .topbar { height: auto; min-height: 46px; flex-wrap: wrap; row-gap: 2px; padding: 6px 10px; }
+  /* 390px 竖屏下顶栏按钮总宽会超出可用宽（实测 docScrollWidth 397 > 390），
+     不换行就冒出整页横向滚动条、底部 sheet 也被顶起 10px（规范 §3.2 不变量） */
+  .top-right { flex-wrap: wrap; min-width: 0; }
   .top-mid { order: 3; flex-basis: 100%; gap: 8px; }
   /* 全屏按钮移动档隐藏：手机浏览器/PWA 自带全屏，「新标签页打开」在触屏上没有使用场景 */
   .tb-full { display: none; }

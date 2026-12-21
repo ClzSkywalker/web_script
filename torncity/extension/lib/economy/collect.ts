@@ -105,16 +105,38 @@ export interface StoredLogRow {
   params?: Record<string, unknown>;
 }
 
-/** 原始日志落库（按 id upsert，可重复采集） */
+/**
+ * 原始日志落库（按 id upsert，可重复采集）。
+ * 返回**真正新增**的行数（不是传入行数）：抓取带重叠余量后每轮都会重抓几行已存日志，
+ * 用 entries.length 当「新增」会让提示虚报（「已抓取 100 条」其实一条新的都没有）。
+ */
 export async function saveLogs(entries: RawLogEntry[]): Promise<number> {
   await DB.init();
   if (!entries.length) return 0;
   const db = DB.db;
   if (!db) throw new Error('IndexedDB 未初始化');
+  // 同一批里重复 id 只算一条（官方分页理论上不会重，但重叠抓取会让相邻两轮各带一条）
+  const uniq = new Map<string, RawLogEntry>();
+  for (const e of entries) uniq.set(e.id, e);
+
+  // 先查已存在的 id（一只只读事务内一次性发出全部 count），再写
+  const existing = await new Promise<Set<string>>((resolve, reject) => {
+    const tx = db.transaction('econ_log', 'readonly');
+    const os = tx.objectStore('econ_log');
+    const hits = new Set<string>();
+    for (const id of uniq.keys()) {
+      const req = os.count(id);
+      req.onsuccess = () => { if (req.result > 0) hits.add(id); };
+    }
+    tx.oncomplete = () => resolve(hits);
+    tx.onerror = () => reject(tx.error ?? new Error('日志查重失败'));
+    tx.onabort = () => reject(tx.error ?? new Error('日志查重中止'));
+  });
+
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction('econ_log', 'readwrite');
     const os = tx.objectStore('econ_log');
-    for (const e of entries) {
+    for (const e of uniq.values()) {
       os.put({
         id: e.id,
         ts: e.timestamp,
@@ -129,7 +151,9 @@ export async function saveLogs(entries: RawLogEntry[]): Promise<number> {
     tx.onerror = () => reject(tx.error ?? new Error('日志写入失败'));
     tx.onabort = () => reject(tx.error ?? new Error('日志写入中止'));
   });
-  return entries.length;
+  let added = 0;
+  for (const id of uniq.keys()) if (!existing.has(id)) added += 1;
+  return added;
 }
 
 /** 读取本地日志（闭区间）：优先走 v6 的 ts 索引区间扫描，索引缺失时退回全表过滤 */
@@ -187,6 +211,15 @@ async function commitCoverage(segments: Coverage[]): Promise<void> {
 }
 
 /**
+ * 抓取起点回退的重叠余量（秒）。
+ * 覆盖表是「抓完就把这段记到窗口末端」，若官方日志入库有秒级延迟，延迟到达的那几条会落在
+ * 已标记为「已抓」的区间里，从此**永远补不回来**（缺口只按覆盖表算，不会重看已覆盖段）。
+ * 所以每轮把抓取起点往回退一段：多抓到的行按 id upsert 无害，通常也就多 0–3 条、仍是 1 页。
+ * 10 分钟 = 5 分钟后台闹钟的两倍周期，足够吃掉常见入库延迟。
+ */
+export const FETCH_OVERLAP_SEC = 600;
+
+/**
  * 一轮翻页实际覆盖到的区间：翻到底 = 整段可信；被页数上限或取消打断 = 只认翻过的那一段
  * （官方 prev 游标严格向前连续，所以「从最早一条往前 + 到 gap.to」一定都是这次抓到的）。
  */
@@ -201,7 +234,9 @@ export function fetchedSegment(
 }
 
 export interface EnsureResult {
+  /** API 返回的行数（含重叠余量重抓到的旧行，**不等于**新增） */
   fetched: number;
+  /** 真正新入库的行数——提示「新增 x 条」与「要不要重算」都该用它 */
   saved: number;
   pages: number;
   /** 本次处理的缺口段数 */
@@ -238,7 +273,10 @@ export async function ensureLogs(
     if (signal?.aborted) { cancelled = true; break; }
     const left = maxPages - pages;
     if (left <= 0) { stopped = true; break; }
-    const r = await fetchLogsPaged(gap.from, gap.to, (info) => {
+    // 起点回退重叠余量（见 FETCH_OVERLAP_SEC）：延迟入库的日志落在上一轮已覆盖的区间里，不回退就永远抓不到。
+    // 只回退到本次请求的窗口起点为止——窗口外的东西不该由这一轮负责。
+    const fetchFrom = Math.max(from, gap.from - FETCH_OVERLAP_SEC);
+    const r = await fetchLogsPaged(fetchFrom, gap.to, (info) => {
       opts.onProgress?.({ pages: pages + info.pages, fetched: fetched + info.fetched });
     }, left, signal);
     pages += r.pages;

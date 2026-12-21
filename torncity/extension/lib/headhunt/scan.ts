@@ -5,7 +5,10 @@ import { sleep } from '../utils/async';
 import { needsJob, needsProfile, parseIdQuery, passCustom, passSysLocal } from './filters';
 import { lastActiveMinutes, sortCompanyCandidates, tenureDays } from './model';
 import { Pool, type PoolPatch } from './pool';
-import { SEARCH_PAGE, type ProfileStats } from './api';
+import {
+  SEARCH_PAGE, fetchCompanyEmployees, fetchHof, fetchIcons, fetchJob, fetchProfileStats, searchUsers,
+  type ProfileStats,
+} from './api';
 import type {
   Candidate, CompanyFilter, CompanyRef, CustomFilter, Employee, IconRef, JobInfo, PoolRow, ResultRow,
   ScanLimits, ScanStats, SearchUser, Source, StopReason, SysFilter,
@@ -71,32 +74,16 @@ export interface ScanOutcome {
   error?: Error;
 }
 
+// 静态引用 api（原本这里用 await import('./api') 延迟加载，但 scan.ts 顶部已静态导入 SEARCH_PAGE/ProfileStats，
+// api 本就在同一 chunk 里，动态导入只会在打包时产生「dynamic import will not move module」警告）
 export const defaultDeps: ScanDeps = {
-  fetchEmployees: async (id, maxAgeMs) => {
-    const { fetchCompanyEmployees } = await import('./api');
-    return fetchCompanyEmployees(id, maxAgeMs);
-  },
-  fetchHof: async (id) => {
-    const { fetchHof } = await import('./api');
-    return fetchHof(id);
-  },
-  fetchJob: async (id) => {
-    const { fetchJob } = await import('./api');
-    return fetchJob(id);
-  },
-  fetchProfile: async (id) => {
-    const { fetchProfileStats } = await import('./api');
-    return fetchProfileStats(id);
-  },
-  fetchIcons: async (id) => {
-    const { fetchIcons } = await import('./api');
-    return fetchIcons(id);
-  },
+  fetchEmployees: fetchCompanyEmployees,
+  fetchHof,
+  fetchJob,
+  fetchProfile: fetchProfileStats,
+  fetchIcons,
   // offset 必须透传：带名字的搜索官方不发 cursor，只能靠 offset 往后翻
-  search: async (sys, cursor, offset = 0) => {
-    const { searchUsers } = await import('./api');
-    return searchUsers(sys, cursor, offset);
-  },
+  search: searchUsers,
   pool: Pool,
 };
 

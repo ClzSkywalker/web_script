@@ -17,6 +17,16 @@ export interface PoolVendor {
   name: string;
 }
 
+/** 分店回收条目（shops[] 里 sell_price > 0 的行；海外回收矩阵按它逐国展开） */
+export interface PoolSellShop {
+  country: string;
+  shop: string;
+  sell: number;
+}
+
+/** 池子结构版本：2 起保留分店回收明细 sellShops（旧缓存缺该字段 → 视为过期重拉一次） */
+export const PRICE_POOL_SCHEMA = 2;
+
 /** 池子行：只存会变的行情 + 新物品兜底所需的最小字段（目录类信息归 catalog，不进池子） */
 export interface PricePoolRow {
   /** 官方响应里的名字（新物品在 catalog 重生成前的兜底；查询链：池子 name → catalog name → #id） */
@@ -31,6 +41,8 @@ export interface PricePoolRow {
   abroadSell: number | null;
   /** abroadSell 的出处 "国家 · 店名" */
   abroadWhere: string | null;
+  /** 分店回收明细（含 Torn 本地；黑市类 shops[] 全 null → 空数组，回收价靠 vendor 兜底） */
+  sellShops: PoolSellShop[];
   /** 官方默认回收点（原样保留，UI 溯源） */
   vendor: PoolVendor | null;
   /** 扁平 value.sell_price（vendor 店的价；黑市类唯一有值的字段） */
@@ -48,8 +60,15 @@ export interface PricePoolRow {
 }
 
 export interface PricePool {
+  /** 结构版本（PRICE_POOL_SCHEMA）；旧缓存无此字段 → 不算当前格式 */
+  schema: number;
   asOf: number;
   rows: Record<string, PricePoolRow>;
+}
+
+/** 缓存里的池子是否为当前结构（缺 schema / 旧版只有聚合价 → 需要重拉一次） */
+export function isPoolCurrent(pool: PricePool | null | undefined): boolean {
+  return !!pool && (pool as { schema?: unknown }).schema === PRICE_POOL_SCHEMA;
 }
 
 /** 全量 /v2/torn/items 响应条目（只声明本模块消费的字段；其余不认识也不需要） */
@@ -101,16 +120,19 @@ export function buildPoolRows(items: unknown, asOf: number): Record<string, Pric
     let tornShop: string | null = null;
     let abroadSell: number | null = null;
     let abroadWhere: string | null = null;
+    const sellShops: PoolSellShop[] = [];
     const shops = Array.isArray(it.value?.shops) ? it.value.shops : [];
     for (const s of shops) {
       if (!s || typeof s !== 'object') continue;
       const sell = posNum(s.sell_price);
       if (sell == null) continue;
       const shop = typeof s.shop === 'string' && s.shop ? s.shop : '?';
-      if (s.country === 'Torn') {
+      const country = typeof s.country === 'string' && s.country ? s.country : '?';
+      sellShops.push({ country, shop, sell });
+      if (country === 'Torn') {
         if (tornSell == null || sell > tornSell) { tornSell = sell; tornShop = shop; }
       } else {
-        if (abroadSell == null || sell > abroadSell) { abroadSell = sell; abroadWhere = `${String(s.country)} · ${shop}`; }
+        if (abroadSell == null || sell > abroadSell) { abroadSell = sell; abroadWhere = `${country} · ${shop}`; }
       }
     }
 
@@ -131,7 +153,7 @@ export function buildPoolRows(items: unknown, asOf: number): Record<string, Pric
     rows[String(id)] = {
       name: typeof it.name === 'string' && it.name ? it.name : `#${id}`,
       type: typeof it.type === 'string' ? it.type : '',
-      tornSell, tornShop, abroadSell, abroadWhere, vendor, vendorSell,
+      tornSell, tornShop, abroadSell, abroadWhere, sellShops, vendor, vendorSell,
       recycle, recycleScope,
       market: posNum(it.value?.market_price),
       tradable: it.tradable !== false,

@@ -26,6 +26,13 @@ export const CACHE_POLICIES = {
     storeIf: (v: { rows?: Record<string, unknown> }) => !!v?.rows && Object.keys(v.rows).length > 0,
   } satisfies CachePolicy<{ rows?: Record<string, unknown> }>,
 
+  /** 我的库存 · 本人库存快照（官方 /v2/user/inventory 分页；5min，持久化便于重开秒出；
+   *  空/坏响应不落盘。服务端另有 ~15min 缓存，刷新太勤不会变，UI 注明数据时点） */
+  'inventory:me': {
+    ttl: 5 * MIN, persist: true, maxStale: HOUR,
+    storeIf: (v: { items?: unknown[] }) => Array.isArray(v?.items),
+  } satisfies CachePolicy<{ items?: unknown[] }>,
+
   /** 员工 / 公司数据（页面内 24h；保持既有行为：不跨会话持久化） */
   'employees:companyData': { ttl: CONFIG.TTL_COMPANY_MS } satisfies CachePolicy<unknown>,
   /** 挖人 · 行业实时名录（星级/员工数每小时刷一次；星级每周结算，1h 足够且省请求） */

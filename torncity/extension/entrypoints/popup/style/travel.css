@@ -176,3 +176,6 @@
 }
 
 .t-money { font-family: var(--mono); font-size: 15px; font-weight: 600; }
+
+/* ── 我的库存 · 带货（官方 /user inventory × 物品价格池） ── */
+.t-inv-note { font-size: 11px; line-height: 1.6; margin-top: 8px; }

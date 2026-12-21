@@ -157,6 +157,40 @@ describe('logHub · poke（D2/D1 节流与预算）', () => {
   });
 });
 
+describe('logHub · 新增计数与重叠余量（2026-12-14）', () => {
+  it('同一段重抓：fetched > 0 但 saved = 0（「新增」只认真正入库的新行）', async () => {
+    stubFetch([[entry('dedupe-1', 1500)]]);
+    const first = await ensureRange(1000, 2000, { force: true });
+    expect(first).toMatchObject({ fetched: 1, saved: 1 });
+    stubFetch([[entry('dedupe-1', 1500)]]);
+    const again = await ensureRange(1000, 2000, { force: true });
+    expect(again).toMatchObject({ fetched: 1, saved: 0 });
+  });
+
+  it('抓取起点回退 600s 重叠余量：已有 [1000,2000] 时补 [1000,3000] 从 1401 起抓', async () => {
+    await ensureRange(1000, 2000);                       // 记覆盖 [1000,2000]
+    calls.length = 0;
+    await ensureRange(1000, 3000);                       // 缺口 [2001,3000] → 回退到 1401
+    expect(calls.some((u) => u.includes('/user/log') && u.includes('from=1401&to=3000'))).toBe(true);
+  });
+
+  it('force 整段重抓不回退（从窗口起点抓，窗口外的东西不由这轮负责）', async () => {
+    await ensureRange(1000, 3000, { force: true });
+    expect(calls.some((u) => u.includes('/user/log') && u.includes('from=1000&to=3000'))).toBe(true);
+  });
+
+  it('重叠抓到的旧行不触发 updated 广播（否则后台每 5 分钟让页面白重算一次）', async () => {
+    stubFetch([[entry('broadcast-1', 1500)]]);
+    await ensureRange(1000, 2000);                       // 新行 → 广播
+    const events: unknown[] = [];
+    onLogUpdated((info) => events.push(info));
+    stubFetch([[entry('broadcast-1', 1500)]]);           // 时间推进后的尾部缺口，只重抓到旧行
+    const r = await ensureRange(1000, 2100);
+    expect(r.saved).toBe(0);
+    expect(events).toHaveLength(0);
+  });
+});
+
 describe('logHub · 新鲜度（D4）', () => {
   it('覆盖后 isStale = false；从未抓过 = true', async () => {
     expect(isStale()).toBe(true);

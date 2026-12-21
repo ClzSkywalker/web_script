@@ -473,12 +473,17 @@ describe('rows: filterMembers', () => {
     expect(filterMembers(rows, flt({ bsMin: 400_000, bsMax: 800_000, showNoData: true }), NOW_MS).map((r) => r.xid)).toEqual([5]);
   });
 
-  it('住院剩余 0 至 5 分钟（冰蛙语义）：仅住院中且剩余落在区间内的命中', () => {
+  it('住院剩余 0 至 5 分钟：住院剩余落在区间内的 + 不在院（视为剩余 0）都命中', () => {
     const out = filterMembers(rows, flt({ hospMin: 0, hospMax: 5 }), NOW_MS);
-    expect(out.map((r) => r.xid)).toEqual([1]);           // 剩 2m 命中；剩 10m/不在院被隐藏
+    expect(out.map((r) => r.xid)).toEqual([1, 3, 5]);     // 剩 2m 命中；剩 10m 排除；3/5 正常按 0 命中
   });
 
-  it('住院剩余只填下界（5 至 留空）等价于「还要躺 ≥5 分钟」', () => {
+  it('住院剩余只填上界（留空 至 4）：包含不住院的以及住院剩余 ≤4 分钟的', () => {
+    const out = filterMembers(rows, flt({ hospMax: 4 }), NOW_MS);
+    expect(out.map((r) => r.xid)).toEqual([1, 3, 5]);     // 剩 2m + 正常（3/5）；剩 10m 排除
+  });
+
+  it('住院剩余只填下界（5 至 留空）等价于「还要躺 ≥5 分钟」，正常被排除', () => {
     const out = filterMembers(rows, flt({ hospMin: 5 }), NOW_MS);
     expect(out.map((r) => r.xid)).toEqual([2]);
   });

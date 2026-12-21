@@ -66,8 +66,9 @@ export interface FactionSnapshot {
 
 /**
  * 过滤器（需求 §4，可叠加）。
- * 住院剩余过滤语义与冰蛙宝鉴一致：任一端非 null 即启用，仅显示「住院中」且剩余分钟落在
- * [hospMin, hospMax] 内的成员（不在院的成员被该过滤隐藏）；两端皆 null = 不启用。
+ * 住院剩余过滤语义：任一端非 null 即启用，不在院（正常）视为剩余 0 分钟，
+ * 与住院中成员一起比较 [hospMin, hospMax]（故上界 / 0 至 N 包含正常成员，下界 N>0 只命中住院中 ≥ N）；
+ * 两端皆 null = 不启用。
  */
 export interface TargetsFilters {
   q: string;                       // 名字 / XID 关键词

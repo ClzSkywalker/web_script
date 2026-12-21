@@ -20,6 +20,8 @@ export interface TableCol {
   cls?: string;
   /** 移动档列行为（≤719px）。不声明 = stay。声明了 popin/hide 的表需在 .tbl-wrap 上加 .tbl-stack 才生效 */
   m?: MobileCol;
+  /** 单列是否可点排序（默认 true）；false = 该列表头不参与排序（无 data-key / 排序箭头 / 提示） */
+  sortable?: boolean;
 }
 
 export interface TableShellOpts {
@@ -55,13 +57,14 @@ export function tableShell(cols: TableCol[], { sortKey = '', sortDir = 0, tips =
   }).join('') + '</colgroup>';
 
   const ths = cols.map((c) => {
-    const ind = sortable && sortKey === c.key && sortDir ? (sortDir === 1 ? '▲' : '▼') : '';
+    const canSort = sortable && c.sortable !== false;
+    const ind = canSort && sortKey === c.key && sortDir ? (sortDir === 1 ? '▲' : '▼') : '';
     const tip = tips[c.key] || '';
     // 列的 cls（如 num）同时写到 th：表头与列内容同侧对齐（td.num 右对齐 → th.num 右对齐），
     // 否则窄列数字贴在右边缘、表头却居中，看着像"字段与数据没对上"（v0.15.9）。
     // ? 释义同时带 title（桌面 hover）与 data-tip（全站 TapTip 委托，触屏点按可看——规范 §3.3-2）
-    const cls = `g-${c.group}${c.cls ? ` ${c.cls}` : ''}${c.sticky ? ' sticky-col' : ''}${sortable ? '' : ' no-sort'}`;
-    const sortAttr = sortable ? `data-key="${c.key}" title="点击排序（升→降→默认）"` : '';
+    const cls = `g-${c.group}${c.cls ? ` ${c.cls}` : ''}${c.sticky ? ' sticky-col' : ''}${canSort ? '' : ' no-sort'}`;
+    const sortAttr = canSort ? `data-key="${c.key}" title="点击排序（升→降→默认）"` : '';
     const stickyAttr = c.sticky ? 'data-sticky="1"' : '';
     const tipAttr = tip ? `data-tip="${esc(tip)}"` : '';
     return `<th class="${cls}" ${sortAttr} ${stickyAttr}>${c.label}${tip ? `<span class="th-q" title="${esc(tip)}" ${tipAttr}>?</span>` : ''}${ind ? ` <span class="sort-ind">${ind}</span>` : ''}</th>`;

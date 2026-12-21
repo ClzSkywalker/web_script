@@ -163,7 +163,7 @@
 <script setup lang="ts">
 // 过滤工具条（需求 §4，条件全部可叠加；改动直接驱动 store.filtered，不分页）
 // 区间类过滤统一「下界 至 上界 + 单位」的写法：任一端留空 = 该侧不限，两端都空 = 不启用。
-// 住院剩余过滤语义见 lib/faction-war/rows.ts filterMembers 注释（冰蛙同款：启用后仅显示住院中的成员）。
+// 住院剩余过滤语义见 lib/faction-war/rows.ts filterMembers 注释（不在院视为剩余 0 分钟，正常成员不会被上界过滤排除）。
 // 地区筛选：桌面入口是分布条胶囊（RegionStats.vue 单选）；移动档入口在抽屉「地区」区——
 // 同一 filters.region 字段，手机上分布条由 targets.css 隐藏（≤719 它要占掉近一屏高度）。
 // 移动档（§6.4 G5）：桌面工具条与移动筛选行双 DOM 共存（CSS 断点切换，无 JS 测量），
@@ -186,7 +186,7 @@ const LOC_TIP: Record<Location, string> = {
   abroad: '已在海外国家（status.state = Abroad，或 state = Hospital 但状态文本指明海外医院）',
 };
 
-const HOSP_TIP = '住院剩余分钟区间（含两端，留空 = 该侧不限）。\n启用后只显示「住院中」且剩余时间落在区间内的成员（不在院成员会被本过滤隐藏）\n例：0 至 5 = 5 分钟内出院（可以直接打）；60 至 留空 = 还要躺 1 小时以上';
+const HOSP_TIP = '住院剩余分钟区间（含两端，留空 = 该侧不限）。\n不在院（正常）视为剩余 0 分钟参与比较：只填上界 / 0 至 N 会同时包含正常成员；只填下界 N>0 只命中住院中剩余 ≥ N 的成员\n例：0 至 4 = 4 分钟内出院 + 正常成员（现在就能打）；60 至 留空 = 还要躺 1 小时以上';
 const FF_TIP = 'FF Scouter 估算（上限 3）：≥3 = 满 FF 高尊重目标，低 FF = 弱目标；留空 = 不限';
 
 /** 地区区释义（与 RegionStats 的 STRIP_TIP 同语义；文案就地维护，避免跨组件导出 UI 字符串） */

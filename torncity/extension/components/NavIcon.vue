@@ -22,6 +22,8 @@ const ICON_PATHS: Record<NavIconName, string> = {
   industry: '<path d="M3 21h18"/><path d="M4 21V10l5 3v-3l5 3V6h4v15"/>',
   faction: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
   watch: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  bounty: '<circle cx="12" cy="12" r="9"/><path d="M12 7v10"/>'
+    + '<path d="M15 9.2c-.6-.8-1.7-1.3-3-1.3-1.7 0-3 .9-3 2.1 0 1.3 1.3 1.8 3 2.2 1.7.4 3 .9 3 2.2 0 1.2-1.3 2.1-3 2.1-1.3 0-2.4-.5-3-1.3"/>',
   training: '<path d="M4 9v6"/><path d="M7 6v12"/><path d="M17 6v12"/><path d="M20 9v6"/><path d="M7 12h10"/>',
   economy: '<circle cx="12" cy="12" r="10"/><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8"/><path d="M12 18V6"/>',
   items: '<path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.5"/>',

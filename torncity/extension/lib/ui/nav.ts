@@ -2,7 +2,7 @@
 // 分区口径与视觉规格见 docs/common/UI布局规范.md §5。
 export type NavIconName =
   | 'overview' | 'dashboard' | 'employees' | 'headhunt' | 'finance' | 'industry'
-  | 'faction' | 'watch' | 'training' | 'economy' | 'items' | 'locked' | 'awards' | 'travel' | 'settings';
+  | 'faction' | 'watch' | 'bounty' | 'training' | 'economy' | 'items' | 'locked' | 'awards' | 'travel' | 'settings';
 
 export interface NavItem {
   to: string;
@@ -33,6 +33,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     items: [
       { to: '/targets', label: '帮派战', icon: 'faction' },
       { to: '/watch', label: '监视', icon: 'watch' },
+      { to: '/bounties', label: '悬赏看板', icon: 'bounty' },
       { to: '/deals', label: '扫货', icon: 'watch' },
       { to: '/training', label: '训练规划', icon: 'training' },
       { to: '/economy', label: '经济收益', icon: 'economy' },

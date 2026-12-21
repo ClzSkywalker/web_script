@@ -332,7 +332,7 @@ export const useOverviewStore = defineStore('overview', () => {
         // coverage 增量 + 跨调用单飞 + 事件广播；抓过的区间不重抓，当日活跃账号通常 0–3 页
         try {
           const r = await ensureDay({ reason: 'page' });
-          if (r.fetched > 0) log.info(`当日日志补采 ${r.fetched} 条 / ${r.pages} 页`);
+          if (r.saved > 0) log.info(`当日日志补采 ${r.saved} 条 / ${r.pages} 页`);
           if (r.stopped) log.warn('当日日志补采未翻到底（页数上限），覆盖段不完整');
         } catch (e) {
           log.warn('当日日志补采失败:', (e as Error).message);

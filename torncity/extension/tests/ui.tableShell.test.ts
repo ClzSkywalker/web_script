@@ -45,6 +45,17 @@ describe('tableShell · 定宽契约', () => {
     expect(s.ths).toContain('class="th-q" title="官方启动成本"');
   });
 
+  it('单列 sortable:false：该列表头不可点（无 data-key / 箭头 / 提示），其余列仍可排', () => {
+    const s = tableShell(
+      [...COLS, { key: 'ops', label: '操作', w: 60, group: 'basic', sortable: false }],
+      { sortKey: 'ops', sortDir: 2 },
+    );
+    expect(s.ths).not.toContain('data-key="ops"');
+    expect(s.ths).not.toContain('sort-ind">▼');
+    expect(s.ths).toContain('data-key="name"');
+    expect(s.ths).toContain('g-basic no-sort');
+  });
+
   it('表头与列内容同侧对齐：num 列的 th 也带 num（CSS 据此右对齐表头，别的列不带）', () => {
     const s = tableShell(COLS);
     expect(s.ths).toContain('<th class="g-basic num" ');

@@ -11,6 +11,8 @@ import { bindNotificationClick, pruneEvents, runTick as runWatchTick } from '../
 import { bindDealsNotificationClick, dealsPageAlive, DEALS_SCAN_ALARM, DEALS_SCAN_KICK, evaluateBazaar, MSG_BAZAAR_EVAL, pruneEvents as pruneDealsEvents, type BazaarRow } from '../lib/deals';
 import { canSync, ensureDay } from '../lib/loghub';
 import { LOGHUB_POLICY } from '../lib/loghub/policy';
+import { MSG_RECYCLE_DATA } from '../lib/recycle';
+import { getRecyclePayload } from '../lib/app/recycle';
 import {
   MSG_LOCKED_CHANGED, MSG_LOCKED_CLEAR, MSG_LOCKED_GET, MSG_LOCKED_IMPORT_LEGACY, MSG_LOCKED_NOTE,
   MSG_LOCKED_OPEN, MSG_LOCKED_REMOVE, MSG_LOCKED_RESTORE, MSG_LOCKED_SEEN, MSG_LOCKED_SYNC_STATUS,
@@ -77,7 +79,7 @@ async function runLogSync(tag: string) {
   try {
     if (!(await canSync())) return;
     const r = await ensureDay({ reason: 'background' });
-    if (r.fetched > 0) log.info(`日志后台补采 ${tag}: ${r.fetched} 条 / ${r.pages} 页`);
+    if (r.saved > 0) log.info(`日志后台补采 ${tag}: 新增 ${r.saved} 条 / ${r.pages} 页`);
     if (r.stopped) log.warn(`日志后台补采 ${tag}: 未翻到底（页数上限），下轮续补`);
   } catch (e) {
     log.warn(`日志后台补采 ${tag} 异常`, e);
@@ -299,7 +301,18 @@ export default defineBackground(() => {
   // 回应一律走 sendResponse + 同步 return true：Chrome 148 之前的 onMessage 不认「监听器返回 Promise」，
   // 那时页面侧收到的是 undefined，备份按钮会误报「失败」、私聊桥会误判「桥未就绪」。
   browser.runtime.onMessage.addListener((msg: unknown, _sender, sendResponse) => {
-    const m = msg as { type?: string; kind?: string; channel?: string; rows?: BazaarRow[] };
+    const m = msg as { type?: string; kind?: string; channel?: string; rows?: BazaarRow[]; force?: unknown };
+    // 飞行页海外回收浮窗：SW 读价格池（6h 缓存）→ 返回国家 × 物品矩阵；force 才重拉 1 次官方 API。
+    if (m?.type === MSG_RECYCLE_DATA) {
+      void getRecyclePayload({ force: m.force === true }).then(
+        (data) => sendResponse({ ok: true, data }),
+        (e: unknown) => {
+          log.warn('海外回收数据读取失败', e);
+          sendResponse({ ok: false, error: (e as Error)?.message ?? String(e) });
+        },
+      );
+      return true;
+    }
     // bazaar 侧栏：只读评定，内容脚本在 torn.com 源读不到扩展 IndexedDB，交给 SW 查表。零网络请求。
     if (m?.type === MSG_BAZAAR_EVAL) {
       void evaluateBazaar(Array.isArray(m.rows) ? m.rows : []).then(

@@ -8,7 +8,7 @@ import { API } from '../core/api';
 import { defineCache } from '../core/cache';
 import { CACHE_POLICIES } from '../core/cachePolicies';
 import { catalogItemName } from '../catalog/store';
-import { buildPoolRows, type PricePool } from './model';
+import { buildPoolRows, isPoolCurrent, PRICE_POOL_SCHEMA, type PricePool } from './model';
 
 const pricePool = defineCache<PricePool>('items:pricePool', CACHE_POLICIES['items:pricePool']);
 
@@ -18,14 +18,20 @@ export interface PoolSnapshot {
   fresh: boolean;
 }
 
-/** 拉价格池（6h 内 0 请求；force = 手动刷新，单飞合并并发调用） */
+async function loadPool(): Promise<PricePool> {
+  const j = await API.v2('/torn/items') as { items?: unknown };
+  const rows = buildPoolRows(j.items ?? [], Date.now());
+  if (!Object.keys(rows).length) throw new Error('官方物品目录为空（响应无 items）');
+  return { schema: PRICE_POOL_SCHEMA, asOf: Date.now(), rows };
+}
+
+/** 拉价格池（6h 内 0 请求；force = 手动刷新，单飞合并并发调用）。
+ *  旧结构缓存（无 schema / 缺分店明细）不算命中：自动重拉一次（失败仍按旧值降级，下游自判）。 */
 export async function getPricePool(opts: { force?: boolean } = {}): Promise<PoolSnapshot> {
-  const hit = await pricePool.getOrLoad(undefined, async () => {
-    const j = await API.v2('/torn/items') as { items?: unknown };
-    const rows = buildPoolRows(j.items ?? [], Date.now());
-    if (!Object.keys(rows).length) throw new Error('官方物品目录为空（响应无 items）');
-    return { asOf: Date.now(), rows };
-  }, { force: opts.force === true });
+  let hit = await pricePool.getOrLoad(undefined, loadPool, { force: opts.force === true });
+  if (!isPoolCurrent(hit.value)) {
+    hit = await pricePool.getOrLoad(undefined, loadPool, { force: true });
+  }
   return { pool: hit.value, fresh: hit.fresh };
 }
 

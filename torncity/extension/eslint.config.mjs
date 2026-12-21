@@ -22,17 +22,23 @@ const PURE_LAYER_FILES = [
   'lib/training/{formula,model,viewModel,gymLog}.ts',
   'lib/economy/{parse,aggregate,coverage,manual,flows,logText,amount,classify,recurring,accounts}.ts',
   'lib/headhunt/filters.ts',               // 挖人域 · 条件层（纯函数，零 I/O）
+  'lib/bounty/{parse,filters,engine,sort,merge,chips}.ts',  // 悬赏域 · 解析 / 过滤谓词 / 阈值与倒计时 / 排序 / 同目标合并 / 移动档 chips（纯函数，零 I/O）
   'lib/watch/{parse,diff,budget,format}.ts',
   'lib/deals/{threshold,dedup,budget,bazaarAssist,firstSeen,prices}.ts',  // 扫货域 · 阈值判定 / 去重状态机 / 额度与周期 / bazaar 侧栏判定 / 首次命中时点 / 价格体系内核（纯函数，docs/weav3r/技术文档-*.md）
+  'lib/deals/countryFilter.ts',            // 扫货域 · 回收国家白名单（准入 + 多国取高基准，纯函数，需求 D23）
   'lib/awards/{types,model,translate,parse}.ts', // 荣誉奖项域：类型/视图模型/翻译查询/响应解析（docs/荣誉奖项/技术文档.md §4；v0.16.17 起无图标层）
   'lib/core/backup/{registry,davError}.ts', // 备份域注册表（纯函数）与 WebDAV 错误分类
   'lib/ui/tableShell.ts',
   'lib/ui/pwaInstall.ts',                 // PWA 安装提示的状态判定与文案（docs/common/PWA-技术文档.md §4.6）
   'lib/core/configSync/model.ts',         // 配置同步内核：包格式 / 编解码 / 导入计划（docs/common/配置同步-需求文档.md）
   'lib/catalog/{types,build,store}.ts',
+  'lib/catalog/regions.ts',                 // 固定信息 · Torn 12 国表（单一真相源，纯常量，docs/weav3r/需求文档-扫货.md D23）
   'lib/itemprices/model.ts',               // 物品价格池 · 官方响应解析与三级回收价派生（纯函数，Node 可测；docs/物品价格/需求文档.md §4）
+  'lib/recycle/{model,protocol,inventory}.ts', // 海外回收域 · 国家×物品矩阵 / 利润与排序 / 消息契约 / 我的库存带货（纯函数，docs/海外回收/需求文档.md、docs/飞花/技术文档.md §9）
   'lib/locked/{protocol,parse,detailCache,render}.ts', // 锁定物品域 · 消息守卫 / HTML 载荷解析 / 详情 LRU / 详情卡视图模型（纯函数，Node 可测）
   'lib/utils/date.ts',
+  'lib/utils/regions.ts',           // 目的地（地区）表与地区解析（纯函数，Node 可测；帮派战/悬赏看板共用）
+  'lib/utils/ffstats.ts',           // ffscouter 契约解析（纯函数，Node 可测；帮派战/悬赏看板共用）
   'lib/utils/timezone.ts',          // 展示时区内核：IANA 名 + 逐时刻偏移（Node 可测，零 IO）
   'lib/utils/format.ts',
   'lib/utils/async.ts',
@@ -219,7 +225,8 @@ export default tseslint.config(
     // fetch 客户端白名单（重新声明禁令清单，仅去掉 fetch）
     // catalog/loader.ts 与 economy/logCatalogLoader.ts：读扩展包内 public/data/*.json（本地资源，非网络请求面，无外部 host）
     // lib/awards/{catalog,dict}.ts：同款——奖项目录与翻译词典快照（D7/D4，docs/荣誉奖项/技术文档.md §2）
-    files: ['lib/core/api.ts', 'lib/faction-war/ffscouter.ts', 'lib/travel/api.ts', 'lib/catalog/loader.ts', 'lib/industry/catalog.ts', 'lib/economy/logCatalogLoader.ts', 'lib/awards/catalog.ts', 'lib/awards/dict.ts', 'lib/deals/client.ts'],
+    // lib/core/ffscouter.ts：战力/FF 客户端下沉到公共层（帮派战与悬赏看板共用，域间禁止互相 import）
+    files: ['lib/core/api.ts', 'lib/core/ffscouter.ts', 'lib/faction-war/ffscouter.ts', 'lib/travel/api.ts', 'lib/catalog/loader.ts', 'lib/industry/catalog.ts', 'lib/economy/logCatalogLoader.ts', 'lib/awards/catalog.ts', 'lib/awards/dict.ts', 'lib/deals/client.ts'],
     rules: {
       'no-restricted-globals': ['error',
         { name: 'chrome', message: GLOBAL_BANS.chrome },

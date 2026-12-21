@@ -7,6 +7,7 @@
 // 不可堆叠物品只能一条条上架，卖家挂 10 件就是 10 条 qty=1 的行；逐条判定永远卡在门槛外，
 // 合计后才反映「这一趟跑下来能赚多少」。
 import { legacyBaseToBook, marketValue, recycleValue, type PriceBook } from './prices';
+import { basisIn, type SellBasis } from './countryFilter';
 import type { DealsItem, DealsProfile, DealsSettings, ProfileId, SubBase } from './types';
 
 /** 物品归属配置合并后的生效阈值（覆盖不跨配置） */
@@ -186,6 +187,25 @@ export function estimateBase(item: DealsItem, settings: DealsSettings): { value:
   const t = effectiveThresholds(item, settings);
   const book = item.priceBook ?? legacyBaseToBook(item.lastKnownBase);
   return pickBase(t.subBase, book);
+}
+
+/**
+ * filler 粗筛估算基准（回收国家白名单版，需求 D23）：
+ *  · 配置 A（sellPrice）：直接用本拍注入的「白名单内最高回收价」基准矩阵，**不读 priceBook 旧缓存**——
+ *    白名单一改立即生效，不会拿旧口径的回收价估算；
+ *  · 配置 B：沿用 priceBook 的市场价缓存。
+ */
+export function estimateBaseWithBasis(
+  item: DealsItem,
+  settings: DealsSettings,
+  basis: SellBasis | null | undefined,
+): { value: number; source: SubBase } | null {
+  const t = effectiveThresholds(item, settings);
+  if (t.subBase === 'sellPrice') {
+    const b = basisIn(basis, item.itemId, settings.recoveryCountries);
+    return b ? { value: b.value, source: 'sellPrice' } : null;
+  }
+  return estimateBase(item, settings);
 }
 
 export function fmtMoney(n: number): string {

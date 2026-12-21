@@ -71,3 +71,17 @@ export const catalogItemSellPrice = (id: unknown): number | null => catalogItem(
 export const catalogItemBuyPrice = (id: unknown): number | null => catalogItem(id)?.buyPrice ?? null;
 /** 主城回收价出处（哪家店给得最高），UI 溯源用；主城无店收购 → null */
 export const catalogItemShopSell = (id: unknown): ItemInfo['shopSell'] => catalogItem(id)?.shopSell ?? null;
+
+/**
+ * 某物品「官方国名 → 该国最高收购价」（含主城 Torn；只看 sell > 0 的店）。
+ * 回收国家白名单的 catalog 兜底基准从这里取；无店收购的物品返回空对象。
+ */
+export function catalogItemSellByCountry(id: unknown): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const s of catalogItem(id)?.shops ?? []) {
+    if (!s || !s.country || s.sell == null || !(s.sell > 0)) continue;
+    const cur = out[s.country] ?? 0;
+    if (s.sell > cur) out[s.country] = s.sell;
+  }
+  return out;
+}

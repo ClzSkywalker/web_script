@@ -81,6 +81,8 @@ export interface ItemInfo {
   sellPrice: number | null;
   /** 主城回收价最高的一家店（sellPrice 的出处，UI 溯源用）；主城无店收购为 null */
   shopSell: { price: number; country: string; shop: string } | null;
+  /** 官方分店明细快照（value.shops[] 原样；回收国家筛选按它逐国取价，build.ts 由 ...raw 带入） */
+  shops: RawItemShop[];
   /** 图片地址（按 id 规则推导，生成时校验过；少数例外记录在 meta.imageOverrides） */
   image: string;
 }

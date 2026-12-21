@@ -241,9 +241,10 @@ export const useEconomyStore = defineStore('economy', () => {
         onProgress: (info) => { if (current()) syncInfo.value = { ...info, range: key }; },
       });
       if (!current() || r.cancelled) return;
-      if (r.fetched > 0) toast(`已抓取 ${r.fetched} 条日志`, 'success');
+      // 提示与重算都按「真正新增」：重叠抓取会重抓几行旧日志，用 fetched 会天天报「已抓取 x 条」却没有新数据
+      if (r.saved > 0) toast(`新增 ${r.saved} 条日志（查了 ${r.pages} 页）`, 'success');
       else if (force) toast('本地已是最新，无需重抓', 'success');
-      if (r.fetched > 0) await refresh();      // 有新增才重算，纯缓存命中不重算
+      if (r.saved > 0) await refresh();      // 有新增才重算，纯缓存命中不重算
     } catch (e) {
       if (!current()) return;
       error.value = (e as Error).message;
@@ -579,7 +580,7 @@ export const useEconomyStore = defineStore('economy', () => {
     syncing.value = true;
     try {
       const r = await ensureRange(now - 31 * DAY, now, { reason: 'page', force: false });
-      if (r.fetched > 0) toast(`已补抓 ${r.fetched} 条日志`, 'success');
+      if (r.saved > 0) toast(`已补抓 ${r.saved} 条日志`, 'success');
       await refreshCoverage();
       await refreshRecurringLogs();
     } catch (e) {

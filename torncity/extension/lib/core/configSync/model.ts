@@ -71,6 +71,8 @@ export const SETTINGS_KEYS: Readonly<Record<string, SettingsSyncClass>> = {
   'watch.stats': 'local',                    // 侧栏徽标用的命中计数，每拍由本机重算
   'deals.settings': 'sync',                  // 扫货配置（docs/weav3r/需求文档-扫货.md F4/F5；随 settings 域走）
   'deals.stats': 'local',                    // 扫货状态行数据（配额/轮次/灯态）：每轮由本机重算
+  'deals.runState': 'local',                 // 扫货运行态（暂停/启动）：本机操作，不跨设备搬（2026-12-19 D24）
+  'bounty.config': 'sync',                   // 悬赏看板：过滤条件 + 预设（用户资产，跨设备同步；docs/悬赏/需求文档.md）
   'training:params': 'sync',
   'training:focus': 'local',                 // 训练页当前聚焦的属性：界面记忆（需求 v0.4 补记）
   'training:lastGymId': 'local',

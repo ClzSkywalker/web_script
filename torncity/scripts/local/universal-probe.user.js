@@ -53,6 +53,62 @@
     //   beacons       webpack chunk 信标正则（null = 跳过代码层扫描）
     const PRESETS = [
         {
+            // —— Torn 健身房页 · Gym EXP 进度调研（2026-12-15） ——
+            // 目的：训练规划模块想把「需 Gym EXP 106.3k」改成「还需锻炼多少次」。API 拿不到当前 EXP
+            //      （/v2/user/gym 只有 gym+unlocked_gyms；personalstats 全字段无 exp），需确认页面
+            //      是否直接暴露「当前 EXP / 下一馆进度 % / 剩余能量」，以及 gym.php 自己的 AJAX
+            //      响应里有没有 exp / progress / threshold 字段。
+            // 用法：打开 https://www.torn.com/gym.php → 等馆列表渲染完 → 面板「快照」→「复制全部」贴回。
+            //      另外把鼠标悬停在「下一馆 / George's」按钮和进度条上再点一次「快照」（tooltip 常藏精确数字）。
+            //      网络区：L2 过滤 gym → L3 钻取看响应体。若快照全空，跑 __probe.l2('gym') 再 __probe.l3(序号)。
+            //      本预设必须排在通用 'torn' 之前。
+            //      respRules：getInitialGymInfo 响应体（含全部馆的 status / 会员费 / 可能的 EXP 门槛字段）
+            //      必须完整落盘——2026-12-15 实测通用预设 respRules=null 导致该响应只留截断片段。
+            name: 'torn-gym-exp',
+            match: /https?:\/\/(www\.)?torn\.com\/gym\.php/i,
+            autoShowPanel: true,
+            eventFilter: /gym|exp|progress|train|unlock/i,
+            storageFilter: null,
+            respRules: [
+                { test: /gym\.php/i, limit: 30000 },
+                { test: /sidebarAjaxAction/i, limit: 4000 },
+            ],
+            domWatch: [],
+            snapshot: [
+                { selector: '#gymroot', label: 'gym根容器', limit: 8000 },
+                { selector: '[class*="exp"], [class*="progress"], [class*="unlock"], [class*="threshold"]', label: 'exp/进度/解锁元素', limit: 6000 },
+                { selector: '#gymroot .gym-list, #gymroot ul, #gymroot [class*="list"]', label: '馆列表', limit: 6000 },
+                { selector: '[class*="tooltip"]', label: '悬停提示(常藏门槛数字)', limit: 4000 },
+                { selector: '#mainContainer [class*="next"], #mainContainer [class*="Next"]', label: '下一馆元素', limit: 4000 },
+            ],
+            beacons: null,
+        },
+        {
+            // —— Torn 私信撰写页 · 一键填充脚本调研（2026-12-15） ——
+            // 目的：拿到 messages.php 撰写页 title / content 输入框的真实结构（id/name/class/placeholder
+            //      /是否 contenteditable）。正文框可能是 torn_text_editor 富文本组件，必须实机确认。
+            // 用法：打开 messages.php#/p=compose&XID=xxx → 等表单渲染完 → 面板「快照」→「复制全部」贴回。
+            //      若全部「未找到元素」，改跑 __probe.l2('messages') 找 tt-xhr 事件再 __probe.l3(序号)
+            //      取 compose 响应 HTML。本预设必须排在 'torn' / 'torn-chat-input' 之前。
+            name: 'torn-compose',
+            match: /https?:\/\/(www\.)?torn\.com\/messages\.php/i,
+            autoShowPanel: true,
+            eventFilter: /message|compose|mail|send/i,
+            storageFilter: null,
+            respRules: null,
+            domWatch: [],
+            snapshot: [
+                { selector: '#mainContainer form', label: '撰写表单', limit: 8000 },
+                { selector: '#mainContainer input[type="text"]', label: '文本输入框', limit: 3000 },
+                { selector: '#mainContainer textarea', label: 'textarea', limit: 3000 },
+                { selector: '#mainContainer [contenteditable="true"]', label: '富文本框', limit: 3000 },
+                { selector: 'form', label: '页面全部form兜底', limit: 8000 },
+                { selector: 'textarea', label: '页面textarea兜底', limit: 3000 },
+                { selector: '[contenteditable="true"]', label: '页面富文本兜底', limit: 3000 },
+            ],
+            beacons: null,
+        },
+        {
             // —— Torn 卖货页 · 锁定物品「剔除行」调研（2026-12-09 Big Al 翻车后补） ——
             // 目的：拿到 bigalgunshop / shops / bazaar / trade / ItemMarket / factions 的真实行 HTML，
             //      确认行容器、身份属性（data-id / data-armoryid / data-item）、全选控件的位置。

@@ -6,7 +6,7 @@
 import { buildCatalog, tornSellCoverage, type CatalogSource } from './build';
 import { getCatalog, setCatalog } from './store';
 import { logger } from '../core/log';
-import type { Catalog } from './types';
+import type { Catalog, ItemsFile } from './types';
 
 const log = logger('catalog');
 const DIR = 'data/catalog';
@@ -26,6 +26,19 @@ async function readJson<T>(name: string): Promise<T> {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`${url} → HTTP ${res.status}`);
   return (await res.json()) as T;
+}
+
+/**
+ * 原始物品静态快照（含每家店的 shops[] 明细）——无 key / 价格池不可用时的兜底数据源。
+ * 只读扩展包内 JSON（本地资源），失败返回 null；调用方自己标注「静态快照（旧）」。
+ */
+let rawItems: Promise<ItemsFile | null> | null = null;
+export function loadRawCatalogItems(): Promise<ItemsFile | null> {
+  rawItems ??= readJson<ItemsFile>('items.json').catch((e) => {
+    log.warn('物品静态快照读取失败', e);
+    return null;
+  });
+  return rawItems;
 }
 
 /**

@@ -40,6 +40,21 @@ export function parsePanelPos(raw: unknown): FloatPanelPos | null {
   return { l, t, c: r.c === true };
 }
 
+/** 初始定位（纯函数便于单测）：left 优先于 right；都没给时沿用 CSS 默认（top 76 / right 12） */
+export function initialBoxCss(
+  opts: Pick<FloatPanelOptions, 'top' | 'left' | 'right'>,
+): { top?: number; left?: number; right?: number | 'auto' } {
+  const out: { top?: number; left?: number; right?: number | 'auto' } = {};
+  if (opts.top !== undefined) out.top = opts.top;
+  if (opts.left !== undefined) {
+    out.left = opts.left;
+    out.right = 'auto';
+  } else if (opts.right !== undefined) {
+    out.right = opts.right;
+  }
+  return out;
+}
+
 function loadPos(id: string): FloatPanelPos | null {
   try {
     const raw = localStorage.getItem(STORAGE_PREFIX + id);
@@ -71,6 +86,8 @@ export interface FloatPanelOptions {
   width?: number;
   /** 初始 top px，默认 76 */
   top?: number;
+  /** 初始 left px（优先于 right；适用于需要停左上角的浮窗） */
+  left?: number;
   /** 初始 right px，默认 12（拖动过后改为记 left） */
   right?: number;
   /** 标题栏自定义按钮（排在折叠按钮前） */
@@ -151,8 +168,10 @@ export class FloatPanel {
       const { left, top } = clampPos(saved.l, saved.t, r.width || (opts.width ?? 300), r.height || 120, innerWidth, innerHeight);
       this.place(left, top);
     } else {
-      if (opts.top !== undefined) this.box.style.top = `${opts.top}px`;
-      if (opts.right !== undefined) this.box.style.right = `${opts.right}px`;
+      const init = initialBoxCss(opts);
+      if (init.top !== undefined) this.box.style.top = `${init.top}px`;
+      if (init.left !== undefined) this.box.style.left = `${init.left}px`;
+      if (init.right !== undefined) this.box.style.right = `${init.right}px`;
     }
 
     this.head.addEventListener('pointerdown', (e) => this.startDrag(e));

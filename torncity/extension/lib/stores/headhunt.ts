@@ -7,13 +7,18 @@ import { DB, setSetting } from '../core/db';
 import { apiErrorText } from '../core/errors';
 import { logger } from '../core/log';
 import {
-  SYSTEM_JOBS, diffRuns, emptyCompanyFilter, emptyCustom, emptySys, fetchRecentSends, filterCompanies,
+  SYSTEM_JOBS, diffRuns, emptyCompanyFilter, emptyCustom, emptySys, fetchIndustryRoster, fetchRecentSends,
+  filterCompanies, lastRatingSettlement, searchUsers,
   estimateScan, isSysEmpty, parseIdQuery, perPersonCost, runScan, toCsv, defaultDeps,
   dayStartMs, prunePitched,
   Pool, Runs,
   type CompanyFilter, type CompanyRef, type CustomFilter, type ResultRow, type RunDiff, type RunRow,
   type ScanLimits, type ScanProgress, type Source, type SysFilter,
 } from '../headhunt';
+import {
+  industryType, industryTypes as industryTypeList, loadCompanies as loadIndustryCompanies, loadIndustryCatalog, loadMeta as loadIndustryMeta,
+} from '../industry';
+import { useIndustryStore } from './industry';
 
 const log = logger('headhunt');
 /** 旧版把停止条件单独存过这两个键（v0.7.32 起只在共享键里存一份），载入时清掉 */
@@ -368,7 +373,6 @@ export const useHeadhuntStore = defineStore('headhunt', () => {
     if (typeId == null) return 0;
     rosterLoading.value = true;
     try {
-      const { fetchIndustryRoster } = await import('../headhunt');
       const got = await fetchIndustryRoster(typeId, force);
       allCompanies.value = got.data;
       rosterAt.value = got.at ?? Date.now();
@@ -385,8 +389,7 @@ export const useHeadhuntStore = defineStore('headhunt', () => {
   async function loadCompanies(typeId: number | null): Promise<void> {
     if (typeId == null) { allCompanies.value = []; return; }
     try {
-      const { loadCompanies: load, loadMeta } = await import('../industry');
-      const [rows, meta] = await Promise.all([load(typeId), loadMeta(typeId)]);
+      const [rows, meta] = await Promise.all([loadIndustryCompanies(typeId), loadIndustryMeta(typeId)]);
       snapshotAt.value = meta?.syncedAt ?? null;
       allCompanies.value = rows.map((r) => ({ id: r.id, name: r.name, rating: r.rating, hired: r.hired ?? 0 }));
     } catch (e) {
@@ -401,7 +404,6 @@ export const useHeadhuntStore = defineStore('headhunt', () => {
   async function loadPositions(typeId: number | null): Promise<void> {
     if (typeId == null) { positionNames.value = []; return; }
     try {
-      const { industryType, loadIndustryCatalog } = await import('../industry');
       await loadIndustryCatalog();
       positionNames.value = (industryType(typeId)?.positions ?? []).map((p) => p.name);
     } catch { positionNames.value = []; }
@@ -411,7 +413,6 @@ export const useHeadhuntStore = defineStore('headhunt', () => {
   async function probeSearchTotal(): Promise<void> {
     if (sysEmpty.value || idMode.value) return;   // 直查档没有 search 可探
     try {
-      const { searchUsers } = await import('../headhunt');
       const page = await searchUsers({ ...sys }, null);
       searchTotal.value = page.data.total ?? page.data.users.length;
     } catch (e) {
@@ -421,9 +422,8 @@ export const useHeadhuntStore = defineStore('headhunt', () => {
 
   async function loadTypes(): Promise<void> {
     try {
-      const { industryTypes: types, loadIndustryCatalog } = await import('../industry');
       await loadIndustryCatalog();
-      industryTypes.value = types()
+      industryTypes.value = industryTypeList()
         .map((x) => ({ typeId: x.id, name: x.name, nameZh: x.nameCN ?? x.name }))
         .sort((a, b) => a.typeId - b.typeId);
     } catch { industryTypes.value = []; }
@@ -432,7 +432,6 @@ export const useHeadhuntStore = defineStore('headhunt', () => {
   /** 我司行业：读行业快照的 profile.company_type；不在玩家公司则为 null */
   async function resolveMyType(): Promise<number | null> {
     try {
-      const { useIndustryStore } = await import('./industry');
       const ind = useIndustryStore();
       await ind.detectMyType();
       myTypeId.value = ind.myTypeId ?? null;
@@ -556,7 +555,6 @@ export const useHeadhuntStore = defineStore('headhunt', () => {
     // 扫描前校正星级：星级每周日 18:00 UTC 才变，只在「上一次结算之后还没取过」时才重拉
     let rosterRequests = 0;
     if (source.value === 'company') {
-      const { lastRatingSettlement } = await import('../headhunt');
       const stale = rosterAt.value == null || rosterAt.value < lastRatingSettlement();
       if (stale) rosterRequests = await refreshRoster(true);
       // 名录更新后重算候选，避免用旧星级排队

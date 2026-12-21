@@ -14,7 +14,11 @@
         <button class="btn plan">$1 扫货（规划中）</button>
         <button class="btn plan">全市场（规划中）</button>
       </div>
-      <button class="btn" :disabled="store.refreshing" title="强制扫描全池；普通节拍按每件目标间隔只扫到期物品" @click="store.refresh">
+      <button class="btn" :class="{ 'btn-pause': !store.paused }" @click="store.setPaused(!store.paused)"
+        :title="store.paused ? '启动扫货：立即扫一拍' : '暂停扫货：释放扫描权，零请求零唤醒'">
+        {{ store.paused ? '▶ 启动' : '⏸ 暂停' }}
+      </button>
+      <button class="btn" :disabled="store.refreshing || store.paused" title="强制扫描全池；普通节拍按每件目标间隔只扫到期物品" @click="store.refresh">
         {{ store.refreshing ? '刷新中…' : '立即刷新' }}
       </button>
       <button class="btn" @click="store.modalOpen = true">⚙ 监控配置</button>
@@ -22,6 +26,7 @@
 
     <div class="d-status">
       <span><i class="d-lamp" :class="lampClass"></i>{{ lampText }}</span>
+      <span v-if="store.paused" class="badge b-yellow">⏸ 已暂停（零请求）</span>
       <span>池 <b>{{ store.stats?.pool ?? 0 }}</b> 件 · 命中 <b>{{ store.hitCount }}</b> 个卖家 / {{ store.hitCards.length }} 物品</span>
       <span>近 60s filler {{ store.stats?.fillerUsed ?? 0 }}/{{ store.stats?.fillerCap ?? 540 }} · full {{ store.stats?.fullUsed ?? 0 }}/{{ store.stats?.fullCap ?? 54 }}</span>
       <span>每件约每 <b>{{ store.stats?.effectiveInterval ?? 60 }}</b>s 扫一次</span>
@@ -82,7 +87,7 @@
           <template v-else-if="c.rows.length">
             <div class="d-card-top"><b>TOP {{ Math.min(3, c.rows.length) }}</b> 符合过滤
               <span v-if="c.rows.length > 3">（共 {{ c.rows.length }} 个卖家）</span>
-              <span class="n">基准 {{ c.baseLabel }} {{ c.base != null ? money(c.base) : '待补' }}</span>
+              <span class="n">基准 {{ c.baseLabel }} {{ c.base != null ? money(c.base) : '待补' }}<template v-if="c.baseCountry"> · {{ regionZh(c.baseCountry) }}<span v-if="flightMin(c.baseCountry)" class="mini" :title="`需飞往${regionZh(c.baseCountry)}卖（单程 ${flightMin(c.baseCountry)} 分钟）`"> ✈{{ flightMin(c.baseCountry) }}分</span></template></span>
             </div>
             <div v-for="(r, i) in c.rows.slice(0, 3)" :key="`${r.sellerId ?? 'x'}-${r.price}-${i}`" class="d-row" :class="{ dim: r.stale || r.sold }">
               <span class="rank">{{ i + 1 }}</span>
@@ -215,6 +220,11 @@
                 <div style="margin-top:8px"><button class="btn" @click="addCheckedCats">加入所选分类</button></div>
               </div>
             </div>
+            <div v-if="kickedOut.length" class="d-cfgnote" style="margin:8px 0;color:var(--c-yellow)">
+              ⚠️ 以下 <b>{{ kickedOut.length }}</b> 件「配置 A」物品不在你选的回收国家内，<b>已暂停扫描（不占额度）</b>：
+              {{ kickedOut.map((k) => k.name).join('、') }}
+              —— 在「利润过滤 › 回收国家」里加入对应国家，或把它们改为「配置 B」继续按市场口径监控。
+            </div>
             <div class="mini" style="margin-bottom:8px;display:flex;align-items:center;gap:10px">
               <button class="btn btn-danger" style="margin-left:auto" :disabled="!store.items.length" @click="confirmClearPool">全部删除</button>
             </div>
@@ -269,6 +279,7 @@
             <div class="mini" style="margin-bottom:10px">
               展示门槛与通知门槛是唯一阈值轴（$/ % 任一满足 + 最低收益额底线），按配置各存一份、互不相干；物品级覆盖在「物品池」页签逐件设置。
             </div>
+            <CountryPicker />
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">
               <ProfileCard profile-id="A" />
               <ProfileCard profile-id="B" />
@@ -371,11 +382,12 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { toast } from '../components/toast';
 import { kfmt } from '../lib/utils/format';
 import { fmtTimeSecMs } from '../lib/utils/format';
-import { catalogItemName, getCatalog } from '../lib/catalog';
+import { catalogItemName, catalogItemSellByCountry, getCatalog, regionFlightMinutes, regionZh } from '../lib/catalog';
 import { useDealsStore, type DealCard, type DealRow } from '../lib/stores/deals';
 import { INTERVAL_OPTIONS, effectiveThresholds, fmtMoney, type DealsEvent } from '../lib/deals';
 import { tableShell, mobileTdClass, type TableCol } from '../lib/ui/tableShell';
 import ProfileCard from './deals/ProfileCard.vue';
+import CountryPicker from './deals/CountryPicker.vue';
 
 const store = useDealsStore();
 const search = ref('');
@@ -400,6 +412,21 @@ const shell = computed(() => tableShell(cols, { sortable: false }));
 
 const drawerCard = computed(() => store.cards.find((c) => c.itemId === store.drawerItemId) ?? null);
 
+/** 被回收国家白名单踢出的配置 A 物品（不静默消失，给迁移提示 + 引导） */
+const kickedOut = computed<Array<{ id: number; name: string }>>(() => {
+  const raw = store.settings.recoveryCountries ?? ['Torn'];
+  const wl = new Set(raw.length ? raw : ['Torn']);
+  const out: Array<{ id: number; name: string }> = [];
+  for (const it of store.items) {
+    if (it.profileId !== 'A' || it.invalid) continue;
+    const byC = catalogItemSellByCountry(it.itemId);
+    if (!Object.keys(byC).some((c) => wl.has(c))) {
+      out.push({ id: it.itemId, name: catalogItemName(it.itemId) ?? `物品 ${it.itemId}` });
+    }
+  }
+  return out;
+});
+
 const visibleCards = computed(() =>
   store.cards.filter((c) => c.invalid || c.rows.length > 0),
 );
@@ -423,6 +450,7 @@ onBeforeUnmount(() => store.dispose());
 
 /* ── 展示辅助 ── */
 const money = (n: number): string => fmtMoney(n);
+const flightMin = (country: string): number | null => regionFlightMinutes(country);
 const hhmm = (unixSec: number): string => fmtTimeSecMs(unixSec * 1000);   // 扫货时点带秒：15s 节拍下分钟级没有区分度
 const hhmmMs = (ms: number): string => fmtTimeSecMs(ms);
 function agoText(unixSec: number): string {

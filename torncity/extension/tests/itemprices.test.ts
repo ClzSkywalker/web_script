@@ -1,6 +1,6 @@
 // 物品价格池 · 解析纯函数测试（样本形态取自 2026-12-09 真 key 实测，证据见 docs/物品价格/需求文档.md §2）
 import { describe, expect, it } from 'vitest';
-import { buildPoolRows, recycleRatio, type PricePoolRow, type RawItemEntry } from '../lib/itemprices/model';
+import { buildPoolRows, isPoolCurrent, PRICE_POOL_SCHEMA, recycleRatio, type PricePoolRow, type RawItemEntry } from '../lib/itemprices/model';
 
 const AS_OF = 1_700_000_000_000;
 
@@ -22,6 +22,7 @@ describe('物品价格池 · buildPoolRows', () => {
     } as unknown as RawItemEntry], AS_OF);
     const r = rows['206'];
     expect(r.recycle).toBe(825000);
+    expect(r.sellShops).toEqual([]);          // 黑市分店 sell_price 全 null → 明细为空，靠 vendor 兜底
     expect(r.recycleScope).toBe('abroad');   // vendor 指海外 → abroad
     expect(r.vendor?.country).toBe('United Kingdom');
     expect(r.vendorSell).toBe(825000);
@@ -50,6 +51,10 @@ describe('物品价格池 · buildPoolRows', () => {
     expect(r.tornShop).toBe("Big Al's Gun Shop");
     expect(r.abroadSell).toBe(18750000);
     expect(r.abroadWhere).toBe('Hawaii · Arms Dealer');
+    expect(r.sellShops).toEqual([
+      { country: 'Hawaii', shop: 'Arms Dealer', sell: 18750000 },
+      { country: 'Torn', shop: "Big Al's Gun Shop", sell: 17000000 },
+    ]);                                        // 分店明细保留（海外回收矩阵按它逐国展开）
     expect(r.recycle).toBe(17000000);          // 本地能收 → 本地价
     expect(r.recycleScope).toBe('torn');
   });
@@ -123,12 +128,20 @@ describe('物品价格池 · buildPoolRows', () => {
 
   it('recycleRatio：缺一边返回 null', () => {
     const mkRow = (over: { recycle?: number | null; market?: number | null }): PricePoolRow => ({
-      name: '', type: '', tornSell: null, tornShop: null, abroadSell: null, abroadWhere: null,
+      name: '', type: '', tornSell: null, tornShop: null, abroadSell: null, abroadWhere: null, sellShops: [],
       vendor: null, vendorSell: null, recycle: over.recycle ?? null, recycleScope: 'none',
       market: over.market ?? null, tradable: true, asOf: 0,
     });
     expect(recycleRatio(mkRow({ recycle: null, market: 100 }))).toBeNull();
     expect(recycleRatio(mkRow({ recycle: 50, market: null }))).toBeNull();
     expect(recycleRatio(mkRow({ recycle: 50, market: 200 }))).toBe(0.25);
+  });
+
+  it('isPoolCurrent：只认当前 schema 的池子（旧缓存无 schema → 需重拉）', () => {
+    const rows = buildPoolRows([{ id: 1, name: 'Lemon', value: { shops: [{ country: 'Canada', shop: 'General Store', sell_price: 80 }] } }], AS_OF);
+    expect(isPoolCurrent({ schema: PRICE_POOL_SCHEMA, asOf: AS_OF, rows })).toBe(true);
+    expect(isPoolCurrent({ asOf: AS_OF, rows } as unknown as { schema: number; asOf: number; rows: Record<string, PricePoolRow> })).toBe(false);
+    expect(isPoolCurrent({ schema: PRICE_POOL_SCHEMA - 1, asOf: AS_OF, rows })).toBe(false);
+    expect(isPoolCurrent(null)).toBe(false);
   });
 });

@@ -30,6 +30,13 @@ export type NotifyMode = 'inherit' | 'on' | 'off';
 
 export interface DealsSettings {
   enabled: boolean;
+  /**
+   * 回收国家白名单（只作用于配置 A · 官方回收口径，需求 D23）：
+   *  · 准入：白名单内至少一国可回收的物品才扫描；
+   *  · 基准：配置 A 卖出基准 = 白名单内最高回收价（同价优先 Torn）；
+   *  · 空 = 不启用国家维度（沿用主城 Torn 价，与 v0.17 等价）。
+   */
+  recoveryCountries: string[];
   /** 兼容旧字段：历史轮询周期（秒）。新设置一律写 targetInterval，saveSettings 同步它 */
   interval: number;
   /** 每件物品的目标刷新间隔（秒）：15/30/60/120/300/600，默认 60 */
@@ -60,6 +67,7 @@ export const PROFILE_DEFAULTS: Record<ProfileId, DealsProfile> = {
 
 export const DEFAULT_SETTINGS: DealsSettings = {
   enabled: true,
+  recoveryCountries: ['Torn'],
   interval: 60,
   targetInterval: 60,
   notify: true,
@@ -167,6 +175,8 @@ export interface ListingsSnapshot {
   at: number;
   base: number | null;
   baseSource: SubBase | null;
+  /** 配置 A 基准的出处国家（回收国家白名单取高后的胜出地）；配置 B / 无基准 → null */
+  baseCountry?: string | null;
   marketPrice?: number | null;
   bazaarAverage?: number | null;
   totalCount?: number | null;

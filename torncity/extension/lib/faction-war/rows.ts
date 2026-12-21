@@ -15,8 +15,9 @@ export function hospRemainingSec(r: FactionMemberRow, nowMs = Date.now()): numbe
  * 过滤（需求 §4，全部可叠加）：
  * - 未收录成员默认隐藏（showNoData=true 才显示）；但仅在已阅兵（scanned=true）时生效——
  *   阅兵前全员都标记 noData，此时不做未收录隐藏，避免表格全空
- * - 住院剩余过滤（hospMin/hospMax 任一端非 null 启用）语义与冰蛙宝鉴一致：仅显示「住院中」
- *   且剩余分钟落在区间内的成员（含两端；只填一端 = 单边阈值）
+ * - 住院剩余过滤（hospMin/hospMax 任一端非 null 启用）：不在院（正常）视为剩余 0 分钟，
+ *   与住院中成员一起参与区间比较（含两端；只填一端 = 单边阈值）。
+ *   因此「0 至 5」/「只填上界 4」都包含正常成员；「只填下界 N>0」只命中住院中剩余 ≥ N 的成员
  * - 地区过滤（region 非 null 启用；入口是分布条的胶囊单选）：成员「人在 / 正飞往 / 住院」的目的地 = 所选地区，
  *   即「开曼群岛」= 已在开曼 + 正飞往开曼 + 在开曼医院住院；与「位置」叠加
  *   （再勾「飞行中」= 只看飞往该地区的）。选「认不出国家」（REGION_UNKNOWN）= 只看海外但状态文本认不出国名的成员
@@ -38,8 +39,7 @@ export function filterMembers(rows: FactionMemberRow[], f: TargetsFilters, nowMs
     if (f.ffMin != null && (r.ff == null || r.ff < f.ffMin)) return false;
     if (f.ffMax != null && (r.ff == null || r.ff > f.ffMax)) return false;
     if (f.hospMin != null || f.hospMax != null) {
-      const rem = hospRemainingSec(r, nowMs);
-      if (rem == null) return false;                      // 不在院 → 被住院过滤隐藏（冰蛙同款）
+      const rem = hospRemainingSec(r, nowMs) ?? 0;        // 不在院 = 正常可打，视为剩余 0 分钟
       if (rem < (f.hospMin ?? 0) * 60) return false;
       if (f.hospMax != null && rem > f.hospMax * 60) return false;
     }

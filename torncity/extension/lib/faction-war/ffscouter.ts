@@ -9,6 +9,10 @@
 import { CONFIG } from '../core/config';
 import { sleep } from '../utils/async';
 import { linkedAbortSignal } from '../utils/fetch';
+// 契约解析下沉到公共层（悬赏看板也要战力/FF，域间禁止互相 import）
+export { buildStatsUrl, chunkIds, parseStatsResponse, toMs } from '../utils/ffstats';
+export type { FfStat, ParseResult } from '../utils/ffstats';
+import { buildStatsUrl, chunkIds, parseStatsResponse, toMs, type ParseResult } from '../utils/ffstats';
 import type { FfStat } from './types';
 
 export class FfError extends Error {
@@ -65,62 +69,6 @@ export async function checkFFKey(key: string, signal?: AbortSignal): Promise<{ o
   const parsed = parseCheckKey(json);
   if (!parsed.ok && /HTTP 401/.test(parsed.error)) return { ok: false, error: '无效（401）：该 key 未在 ffscouter.com 注册' };
   return parsed;
-}
-
-/** get-stats 请求 URL（纯函数，便于单测断言参数形态） */
-export function buildStatsUrl(key: string, ids: number[]): string {
-  return `https://ffscouter.com/api/v1/get-stats?key=${encodeURIComponent(key)}&targets=${ids.join(',')}`;
-}
-
-/** 按单批上限切分目标 id（FF Scouter api_max_batch_size = 200 同款） */
-export function chunkIds(ids: number[], size: number = CONFIG.FF_BATCH_SIZE): number[][] {
-  const out: number[][] = [];
-  for (let i = 0; i < ids.length; i += size) out.push(ids.slice(i, i + size));
-  return out;
-}
-
-/** unix 时间归一为 ms（秒/毫秒双形态防御；非法 → null） */
-export function toMs(ts: unknown): number | null {
-  const n = Number(ts);
-  if (!Number.isFinite(n) || n <= 0) return null;
-  return n > 1e11 ? n : n * 1000;
-}
-
-export type ParseResult =
-  | { ok: true; stats: Map<number, FfStat> }
-  | { ok: false; code: number | null; error: string; retryAfterSec: number | null };
-
-/** 解析 get-stats 响应（纯函数）：成功数组 → Map；错误体 → ok:false（含 code 21 限速的 retry_after） */
-export function parseStatsResponse(json: unknown): ParseResult {
-  // 错误体：{error, code, retry_after_seconds?}（FF Scouter is_ff_success 判定同源）
-  if (json && typeof json === 'object' && !Array.isArray(json) && 'error' in (json)) {
-    const o = json as { error?: unknown; code?: unknown; retry_after_seconds?: unknown };
-    return {
-      ok: false,
-      code: Number.isFinite(Number(o.code)) && Number(o.code) !== 0 ? Number(o.code) : null,
-      error: String(o.error ?? '未知错误'),
-      retryAfterSec: Number.isFinite(Number(o.retry_after_seconds)) && Number(o.retry_after_seconds) > 0
-        ? Number(o.retry_after_seconds) : null,
-    };
-  }
-  if (!Array.isArray(json)) return { ok: false, code: null, error: '响应不是目标数组', retryAfterSec: null };
-  const stats = new Map<number, FfStat>();
-  for (const item of json) {
-    if (!item || typeof item !== 'object') continue;
-    const o = item as Record<string, unknown>;
-    const pid = Number(o.player_id);
-    if (!Number.isFinite(pid)) continue;
-    const ff = Number(o.fair_fight);
-    const bs = Number(o.bs_estimate);
-    const human = typeof o.bs_estimate_human === 'string' && o.bs_estimate_human ? o.bs_estimate_human : null;
-    // 核心展示字段缺失 → 未收录（FF Scouter V2 判 no_data 同思路，此处仅要求 FF+BS 两个核心字段）
-    if (!Number.isFinite(ff) || ff <= 0 || !Number.isFinite(bs) || bs <= 0) {
-      stats.set(pid, { playerId: pid, fairFight: null, bsEstimate: null, bsHuman: null, lastUpdated: null, noData: true });
-      continue;
-    }
-    stats.set(pid, { playerId: pid, fairFight: ff, bsEstimate: bs, bsHuman: human, lastUpdated: toMs(o.last_updated), noData: false });
-  }
-  return { ok: true, stats };
 }
 
 /** 单请求（统一超时 + 外部中止联动）；HTTP 非 2xx 统一转错误体形态（不抛异常，便于解析层归一） */

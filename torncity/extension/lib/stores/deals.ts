@@ -7,17 +7,20 @@ import { computed, reactive, ref } from 'vue';
 import { defineStore } from 'pinia';
 import { apiErrorText } from '../core/errors';
 import { chromeApi } from '../core/chrome';
+import { getSetting, setSetting } from '../core/db';
 import { logger } from '../core/log';
 import { webLocks } from '../core/locks';
 import { toast } from '../../components/toast';
 import { catalogItemImage, catalogItemName, catalogItemSellPrice, getCatalog, loadCatalog } from '../catalog';
+import { loadFreshSellBasis } from '../app/dealsBasis';
 import {
-  addItems, bucketUsage, DEFAULT_SETTINGS, DEALS_ALIVE_LOCK, DEALS_SCAN_ALARM, DEALS_SCAN_KICK,
+  addItems, basisHasData, bucketUsage, buildCatalogBasis, DEFAULT_SETTINGS, DEALS_ALIVE_LOCK, DEALS_SCAN_ALARM, DEALS_SCAN_KICK,
   dueItemIds, effectiveThresholds, evaluateGroup, groupBySeller, listEvents, listItems, loadMeta, loadSettings,
   liveStats, markSuppressedSeen, nextKickWaitMs, nextResumeWaitMs, planFillerRate, profileLabel, publishStats,
   removeItem, resetSeenForItem,
   clearItems,
   groupFirstSeen,
+  sellableIn, type SellBasis,
   runDealsTick, saveItem, saveSettings, type DealsEvent, type DealsItem, type DealsSettings,
   type DealsStats, type DealListing, type ListingsSnapshot, type NotifyMode, type ProfileId,
 } from '../deals';
@@ -25,6 +28,8 @@ import {
 const log = logger('deals-store');
 
 const UI_WATCH_MS = 5_000;
+/** 扫货运行态（暂停/启动）：本机操作，不随配置同步（configSync 登记为 local，需求 D24） */
+const RUN_STATE_KEY = 'deals.runState';
 /** 防忙等下限：只在 scanNow 无阻塞分支生效（elapsed > interval 时避免 setTimeout(0) 空转）；
  *  429 恢复路径走 nextKickWaitMs 的阻塞分支，不受它约束——放行即跑。 */
 const KICK_FALLBACK_MS = 1_000;
@@ -68,6 +73,8 @@ export interface DealCard {
   profileText: string;
   base: number | null;
   baseLabel: string;
+  /** 配置 A 基准出处国家（白名单取高胜出地），UI 标国家 + 飞行分钟 */
+  baseCountry: string | null;
   marketPrice: number | null;
   bazaarAverage: number | null;
   totalCount: number | null;
@@ -91,6 +98,8 @@ export const useDealsStore = defineStore('deals', () => {
   const loading = ref(false);
   const error = ref<string | null>(null);
   const isLeader = ref(false);
+  /** 扫货是否已暂停（需求 D24）：暂停 = 释放扫描权、零请求零唤醒；本机态，不随配置同步 */
+  const paused = ref(false);
   const now = ref(Date.now());
   const refreshing = ref(false);
   const catalogReady = ref(false);
@@ -148,6 +157,15 @@ export const useDealsStore = defineStore('deals', () => {
       log.warn('物品目录加载失败（名称/图片退化）', e);
     }
     if (gen !== generation) return;
+    // 运行态（本机）：已暂停则不抢扫描权（否则一打开页面就扫一拍），但要保留心跳让页面同步别的设备的结果
+    try {
+      const rs = await getSetting<{ paused?: boolean }>(RUN_STATE_KEY);
+      if (gen !== generation) return;
+      paused.value = rs?.paused === true;
+    } catch (e) {
+      log.warn('扫货运行态读取失败，按运行中处理', e);
+    }
+    if (gen !== generation) return;
     // 「N秒前」要实时走动：now 与状态行用量共用一个 1s 心跳（原 now 10s 一跳，时点显示会冻结在旧值）
     nowTimer = setInterval(() => { now.value = Date.now(); void refreshLiveStats(); }, 1_000);
     chromeApi()?.runtime?.onMessage?.addListener(onKick);
@@ -155,7 +173,8 @@ export const useDealsStore = defineStore('deals', () => {
     // 从隐藏切回可见：隐藏期间走的闹钟有 30s 粒度下限，切回瞬间补一拍并恢复 setTimeout 精确节拍
     const doc = (globalThis as { document?: Document }).document;
     doc?.addEventListener?.('visibilitychange', onVisibility);
-    acquireAlive();
+    if (!paused.value) acquireAlive();
+    else void publishStats();
   }
 
   function dispose() {
@@ -171,6 +190,32 @@ export const useDealsStore = defineStore('deals', () => {
     isLeader.value = false;
     releaseAlive?.();
     releaseAlive = null;
+  }
+
+  /**
+   * 暂停 / 启动扫货（需求 D24）。
+   * 暂停 = 释放扫描权（连存活锁一起放开）→ 后台一次性闹钟发现没人持锁即清空，零请求零唤醒；
+   * 心跳（maybeReload / nowTimer）保留，别的页面/设备出的结果照样实时同步。
+   * 启动 = 重新抢锁并 scheduleKick(0)，立即扫一拍。
+   */
+  async function setPaused(next: boolean): Promise<void> {
+    if (paused.value === next) return;
+    paused.value = next;
+    try { await setSetting(RUN_STATE_KEY, { paused: next }); }
+    catch (e) { log.warn('保存暂停状态失败', e); }
+    if (next) {
+      aliveWanted = false;
+      isLeader.value = false;
+      if (kickTimer) { clearTimeout(kickTimer); kickTimer = undefined; }
+      void chromeApi()?.alarms?.clear(DEALS_SCAN_ALARM);
+      releaseAlive?.();
+      releaseAlive = null;
+    } else {
+      acquireAlive();
+    }
+    void publishStats();
+    void reload();
+    toast(next ? '已暂停扫货（零请求）' : '已启动扫货');
   }
 
   /** 页面开着即持锁并成为唯一扫描者；可见与否不影响。锁释放 = 页面关闭 = 后台零请求。 */
@@ -199,7 +244,7 @@ export const useDealsStore = defineStore('deals', () => {
    * 原实现无条件走闹钟（旧注释误称「下限 1 秒」），导致 15s 配置实际按 30s/60s 跑。
    */
   function scheduleKick(delayMs: number) {
-    if (!aliveWanted || !isLeader.value) return;
+    if (!aliveWanted || !isLeader.value || paused.value) return;
     if (kickTimer) { clearTimeout(kickTimer); kickTimer = undefined; }
     // v0.20：不再在这里垫 1s 下限——429 恢复要精确到「闸门放行时刻」。
     // 防忙等下限已上移到 scanNow 的无阻塞分支（nextKickWaitMs 的 busyFloorMs）；
@@ -231,20 +276,27 @@ export const useDealsStore = defineStore('deals', () => {
 
   /** 一批到期扫描：最后再排下一拍，周期不会被扫描耗时吃掉 */
   async function scanNow(force = false) {
-    if (!isLeader.value || scanning) return;
+    if (paused.value || !isLeader.value || scanning) return;
     scanning = true;
     const started = Date.now();
     let intervalMs = settings.targetInterval * 1000;
     try {
       const [s, meta, pool, usage] = await Promise.all([loadSettings(), loadMeta(), listItems(), bucketUsage()]);
-      const active = pool.filter((i) => !i.invalid);
+      const valid = pool.filter((i) => !i.invalid);
+      // 基准矩阵：价格池新鲜源优先，失败回落内置物品表（catalog 静态快照）
+      const fresh = await loadFreshSellBasis();
+      const built = buildCatalogBasis(valid.map((i) => i.itemId));
+      const basis: SellBasis | null = basisHasData(fresh) ? fresh : (basisHasData(built) ? built : null);
+      const wl = s.recoveryCountries;
+      // 配置 A 准入：白名单内无国回收 → 跳过（不占额度）；配置 B 不受影响（需求 D23）
+      const active = basis ? valid.filter((i) => i.profileId !== 'A' || sellableIn(basis, i.itemId, wl)) : valid;
       const plan = planFillerRate(active.length, s.targetInterval, usage.fillerCap, { hasKey: usage.hasKey });
       intervalMs = plan.effectiveInterval * 1000;
       const targets = force
         ? active.map((i) => i.itemId)
         : dueItemIds(active.map((i) => i.itemId), meta.lastScannedAt ?? {}, Date.now(), intervalMs);
       if (targets.length) {
-        await runDealsTick({ fromPage: true, targets });
+        await runDealsTick({ fromPage: true, targets, basis: basis ?? undefined });
         // v0.20：UI 刷新不阻塞调度。reload 遍历物品/事件写库约 1–3s，原来 await 它导致
         // finally 计算恢复点时挂起已被吃掉——倒计时归零后仍要等数秒的根因之一。
         // 不 await 安全：reload 内部先读 meta 固定 seenRound（v0.13），5s 心跳会补齐竞态；
@@ -347,6 +399,7 @@ export const useDealsStore = defineStore('deals', () => {
         profileText: profileLabel(item.profileId),
         base: snap?.base ?? null,
         baseLabel: baseLabelOf(item.profileId, snap?.baseSource ?? null),
+        baseCountry: snap?.baseCountry ?? null,
         marketPrice: snap?.marketPrice ?? null,
         bazaarAverage: snap?.bazaarAverage ?? null,
         totalCount: snap?.totalCount ?? null,
@@ -516,11 +569,20 @@ export const useDealsStore = defineStore('deals', () => {
 
   /* ── 设置 ── */
   async function updateSettings(patch: Partial<DealsSettings>): Promise<void> {
+    const countriesChanged = 'recoveryCountries' in patch
+      && JSON.stringify(patch.recoveryCountries) !== JSON.stringify(settings.recoveryCountries);
     Object.assign(settings, patch);
     await saveSettings(JSON.parse(JSON.stringify(settings)) as DealsSettings);
-    if ('targetInterval' in patch || 'interval' in patch || 'enabled' in patch) {
+    if (countriesChanged) {
+      // 配置 A 基准随白名单变 → 清掉 A 物品去重记录，避免旧 lastPrice 误判（与 F4 #3 切换归属同理）
+      for (const it of items.value) {
+        if (it.profileId === 'A') await resetSeenForItem(it.itemId);
+      }
+      await reload();
+    }
+    if ('targetInterval' in patch || 'interval' in patch || 'enabled' in patch || countriesChanged) {
       void publishStats();
-      if (isLeader.value) scheduleKick(0);   // 目标间隔变了，下一拍立刻按新节拍重排
+      if (isLeader.value && !paused.value) scheduleKick(0);   // 目标间隔/白名单变了，下一拍立刻按新口径重排
     }
   }
 
@@ -537,6 +599,7 @@ export const useDealsStore = defineStore('deals', () => {
 
   /* ── 刷新 / 横幅 ── */
   async function refresh(): Promise<void> {
+    if (paused.value) { toast('已暂停，先点「启动」再刷新'); return; }
     refreshing.value = true;
     try {
       if (!isLeader.value) { await reload(); toast('当前页面不是扫描者，已重新拉取最新数据'); return; }
@@ -555,11 +618,11 @@ export const useDealsStore = defineStore('deals', () => {
   }
 
   return {
-    items, events, settings, stats, snapshots, loading, error, isLeader, now, refreshing, catalogReady,
+    items, events, settings, stats, snapshots, loading, error, isLeader, paused, now, refreshing, catalogReady,
     viewMode, listFilter, listSort, cfgbarOpen, modalOpen, modalTab, drawerItemId,
     cards, hitCards, hitCount, listRows, recentEvents, suppressedBanner,
     init, dispose, reload, addItemFromCatalog, addBulkIds, addCategory, del, clearPool, setProfile, setNotifyMode,
     setOverride, patchOverride, revive, ignoreSeller, updateSettings, updateProfile, setViewMode,
-    refresh, dismissSuppressed, suggestProfile,
+    refresh, dismissSuppressed, suggestProfile, setPaused,
   };
 });

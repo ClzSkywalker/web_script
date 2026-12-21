@@ -56,6 +56,7 @@ describe('合规：请求面收口', () => {
     const allowed = new Set([
       join(ROOT, 'lib/core/api.ts'),              // 官方 API 客户端
       join(ROOT, 'lib/faction-war/ffscouter.ts'), // 用户决策的第三方数据源
+      join(ROOT, 'lib/core/ffscouter.ts'),        // 同上：战力/FF 客户端下沉到公共层（帮派战 + 悬赏看板共用）
       join(ROOT, 'lib/travel/api.ts'),            // 同上：飞花（Torn Oracle 只读接口，用户提供的 token）
       join(ROOT, 'lib/deals/client.ts'),          // 同上：weav3r 官方公开 API（扫货，docs/weav3r/技术文档-扫货.md §3）
       join(ROOT, 'lib/catalog/loader.ts'),        // 扩展包内静态 JSON（本地资源，不是网络面）

@@ -11,7 +11,7 @@ import { DB, getSetting, setSetting, cloneable } from '../core/db';
 import { chromeApi } from '../core/chrome';
 import { webLocks } from '../core/locks';
 import { logger } from '../core/log';
-import { catalogItemName, catalogItemSellPrice, loadCatalog } from '../catalog';
+import { catalogItem, catalogItemName, catalogItemSellPrice, isCatalogReady, loadCatalog } from '../catalog';
 import { QUOTA_SAFE_RATIO, planFillerRate, type FillerRatePlan } from './budget';
 import {
   DealsApiError, bucketUsage, fetchFiller, fetchFull, suspendBuckets, w3bKeyStore,
@@ -20,7 +20,8 @@ import { runDedup, type DedupRow } from './dedup';
 import { stampFirstSeen } from './firstSeen';
 import { deliverAlerts, notifyBroken, notifyInfo, sentInLastMinute, suppressedPending } from './notify';
 import { marketQuote, recycleQuote, type PriceBook } from './prices';
-import { effectiveThresholds, estimateBase, evaluate, evaluateGroup, aggregateRows, groupBySeller, fmtMoney, pickBase } from './threshold';
+import { basisHasData, basisIn, buildBasis, sellableIn, type SellBasis } from './countryFilter';
+import { effectiveThresholds, estimateBase, estimateBaseWithBasis, evaluate, evaluateGroup, aggregateRows, groupBySeller, fmtMoney, pickBase } from './threshold';
 import {
   DEFAULT_SETTINGS, EMPTY_META, type DealsEvent, type DealsItem, type DealsMeta, type DealsSeen,
   type DealsSettings, type LampState, type ListingsSnapshot, type QueueEntry,
@@ -334,13 +335,22 @@ interface TickState {
  * 扫一批。targets 不传 = 全池（手动刷新/兼容旧调用）；传了就只扫这几件（到期分片）。
  * 到期判断由调用方用 dueItemIds() 做，本函数不再用全局 interval 卡整批——否则 15s 档会被旧逻辑挡掉。
  */
-export async function runDealsTick(opts: { fromPage?: boolean; manual?: boolean; targets?: number[] } = {}): Promise<TickResult> {
+export async function runDealsTick(opts: { fromPage?: boolean; manual?: boolean; targets?: number[]; basis?: SellBasis } = {}): Promise<TickResult> {
   const settings = await loadSettings();
   if (!settings.enabled) return { scanned: 0, alerted: 0, queued: 0, skipped: 'disabled' };
   if (!opts.fromPage && await dealsPageLeaderActive()) return { scanned: 0, alerted: 0, queued: 0, skipped: 'page' };
 
   const [meta0, items, usage0] = await Promise.all([loadMeta(), listItems(), bucketUsage()]);
-  const active = items.filter((i) => !i.invalid);
+  const wl = settings.recoveryCountries;
+  const validItems = items.filter((i) => !i.invalid);
+  // 基准矩阵：优先用调用方注入的新鲜源（价格池）；未注入时仅在内置物品表就绪时才用 catalog 派生。
+  // 两者都无有效数据（如裸环境里 catalog 加载成空壳）→ basis=null，退回旧口径（priceBook 缓存），绝不误杀全部 A 物品。
+  const rawBasis = opts.basis ?? (isCatalogReady() ? buildCatalogBasis(validItems.map((i) => i.itemId)) : null);
+  const basis: SellBasis | null = basisHasData(rawBasis) ? rawBasis : null;
+  // 配置 A 准入（需求 D23）：白名单内没有一国回收 → 静默跳过，不浪费 filler/full 请求；配置 B 不受影响
+  const active = basis
+    ? validItems.filter((i) => i.profileId !== 'A' || sellableIn(basis, i.itemId, wl))
+    : validItems;
   const targetSet = opts.targets ? new Set(opts.targets) : null;
   const scanItems = targetSet ? active.filter((i) => targetSet.has(i.itemId)) : active;
   if (!scanItems.length) return { scanned: 0, alerted: 0, queued: meta0.queue.length, skipped: 'due' };
@@ -437,8 +447,11 @@ export async function runDealsTick(opts: { fromPage?: boolean; manual?: boolean;
     //   回收价体系 ← 内置物品表 shops 派生（Sell:N/A → value:null，不用市场价补）
     //   市场价体系 ← weav3r 完整查询（无价 → value:null，不用回收价补）
     const t = effectiveThresholds(item, settings);
+    // 配置 A 基准 = 白名单内最高回收价（需求 D23，同价优先 Torn）；basis 不可用时退回 catalog 主城价（旧口径）
+    const rb = basis ? basisIn(basis, itemId, wl) : null;
+    const recycleVal = basis ? (rb ? rb.value : null) : catalogItemSellPrice(itemId);
     const book: PriceBook = {
-      recycle: recycleQuote(catalogItemSellPrice(itemId), 'catalog', now),
+      recycle: recycleQuote(recycleVal, 'catalog', now),
       market: marketQuote(
         t.subBase === 'bazaar_average' ? full.bazaarAverage : full.marketPrice,
         t.subBase === 'bazaar_average' ? 'bazaar_average' : 'market_price',
@@ -461,6 +474,7 @@ export async function runDealsTick(opts: { fromPage?: boolean; manual?: boolean;
       at: now,
       base: base?.value ?? null,
       baseSource: base?.source ?? null,
+      baseCountry: rb?.country ?? null,
       marketPrice: full.marketPrice,
       bazaarAverage: full.bazaarAverage,
       totalCount: full.totalCount,
@@ -557,7 +571,7 @@ export async function runDealsTick(opts: { fromPage?: boolean; manual?: boolean;
       }
       if (!filler.listings.length) continue;                // 无挂单：正常，不粗筛
       const t = effectiveThresholds(item, settings);
-      const est = estimateBase(item, settings);
+      const est = basis ? estimateBaseWithBasis(item, settings, basis) : estimateBase(item, settings);
       // 粗筛：filler 不含卖家信息，只能把返回行整体合计（跨卖家，只会高估）用于入队，触发层再按卖家复核；
       //       单行也各判一次——合计点位是加权平均，可能低于最优单行，漏判就进不了触发层
       let hit = false;
@@ -689,6 +703,14 @@ function mergeSeen(prev: DealsSeen[], writes: DealsSeen[]): DealsSeen[] {
 
 function srcLabel(s: 'sellPrice' | 'market_price' | 'bazaar_average'): string {
   return s === 'sellPrice' ? 'NPC' : s === 'market_price' ? 'MRKT' : 'AVG';
+}
+
+/**
+ * catalog 兜底基准矩阵：从内置物品表 shops[] 派生（价格池不可用 / 未注入新鲜源时用）。
+ * 与价格池 sellShops 同源于官方 value.shops[]——口径一致，只是新鲜度不同（静态快照 vs 6h 池）。
+ */
+export function buildCatalogBasis(ids: readonly number[]): SellBasis {
+  return buildBasis(ids, (id) => catalogItem(id)?.shops ?? []);
 }
 
 export function profileLabel(id: 'A' | 'B'): string {

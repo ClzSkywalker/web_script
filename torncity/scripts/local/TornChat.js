@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TornChat
 // @namespace    torn.chat.multiprovider
-// @version      3.1.0
+// @version      3.1.1
 // @description  Translate Torn chat via Index-Translate / Bing / Google, add an input-box translate button, and add floating, dockable, resizable chat windows with input auto-grow
 // @author       Carol [4021053] (multi-provider fork), LuaMoRuffle [4261602] (chat layout)
 // @match        https://www.torn.com/*
@@ -418,10 +418,11 @@
         throw lastError;
     }
 
-    async function translateText(text, from, to) {
+    async function translateText(text, from, to, options) {
         if (!text) throw new Error('没有可翻译的文本');
+        const force = !!(options && options.force);
         const cacheKey = [providerId, from, to, text].join('\u0001');
-        if (translationCache.has(cacheKey)) {
+        if (!force && translationCache.has(cacheKey)) {
             return Object.assign({}, translationCache.get(cacheKey), { cached: true });
         }
 
@@ -430,7 +431,7 @@
             const preferred = PROVIDERS.find(p => p.id === providerId) || PROVIDERS[0];
             const chain = [preferred].concat(PROVIDERS.filter(p => p !== preferred))
                 .filter(p => p.supports(to));
-            let lastError = null;
+            const failures = [];
 
             for (const provider of chain) {
                 try {
@@ -446,11 +447,14 @@
                     }
                     return Object.assign({}, value, { cached: false });
                 } catch (e) {
-                    lastError = e;
+                    failures.push(provider.label + '：' + ((e && e.message) || e));
                     console.warn('[Torn Translator] ' + provider.id + ' failed:', (e && e.message) || e);
                 }
             }
-            throw lastError || new Error('没有可用翻译源');
+            if (!failures.length) throw new Error('没有可用翻译源');
+            const err = new Error(failures.join('；'));
+            err.failures = failures;
+            throw err;
         } finally {
             release();
         }
@@ -463,6 +467,65 @@
 
     function isOwn(node) {
         return !!(node && node.dataset && node.dataset[OWN_FLAG]);
+    }
+
+    const ERROR_CLASS = 'torn-translate-error';
+
+    // 重新读取消息原文：隐藏本脚本插入的节点后再取 innerText。
+    // 首次 processMessageNode 时节点可能尚未布局（虚拟列表 / 面板折叠），innerText 为空，
+    // 直接缓存空串会让这条消息永久无法翻译，重试也只是再失败一次。
+    function readSourceText(msgBody, stored) {
+        const own = msgBody.querySelectorAll('[data-torn-own], .torn-translated-text, .' + ERROR_CLASS);
+        const prev = [];
+        for (let i = 0; i < own.length; i++) {
+            prev.push(own[i].style.display);
+            own[i].style.display = 'none';
+        }
+        let text = '';
+        try {
+            text = (msgBody.innerText || '').trim();
+        } finally {
+            for (let i = 0; i < own.length; i++) {
+                if (prev[i]) own[i].style.display = prev[i];
+                else own[i].style.removeProperty('display');
+            }
+        }
+        if (text) return text;
+        return (stored || '').trim();
+    }
+
+    function clearTranslateError(msgBody) {
+        const el = msgBody.querySelector('.' + ERROR_CLASS);
+        if (el) el.remove();
+    }
+
+    function showTranslateError(msgBody, reason, onRetry) {
+        let box = msgBody.querySelector('.' + ERROR_CLASS);
+        if (!box) {
+            box = markOwn(document.createElement('div'));
+            box.className = ERROR_CLASS;
+            box.style.cssText = 'display:flex;align-items:center;flex-wrap:wrap;gap:6px;color:#ff8a8a;font-size:11px;margin-top:3px;border-top:1px dashed #6b2b2b;padding-top:2px;';
+            msgBody.appendChild(box);
+        }
+        box.textContent = '';
+
+        const full = String(reason || '未知错误');
+        const text = document.createElement('span');
+        text.textContent = '翻译失败：' + (full.length > 90 ? full.slice(0, 90) + '…' : full);
+        text.title = full;
+
+        const retry = markOwn(document.createElement('span'));
+        retry.textContent = '重试';
+        retry.title = 'Retry translation';
+        retry.style.cssText = 'cursor:pointer;color:#7fe9f5;text-decoration:underline;flex-shrink:0;';
+        retry.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            onRetry();
+        });
+
+        box.appendChild(text);
+        box.appendChild(retry);
     }
 
     function processMessageNode(node) {
@@ -485,32 +548,56 @@
         translateBtn.style.cssText = 'cursor:pointer;font-size:11px;margin-left:5px;opacity:0.7;';
         translateBtn.dataset.state = 'idle';
 
-        translateBtn.addEventListener('click', async () => {
+        const setState = (state, label, title, opacity) => {
+            translateBtn.dataset.state = state;
+            translateBtn.textContent = label;
+            translateBtn.title = title;
+            translateBtn.style.opacity = opacity;
+        };
+
+        const applyTranslation = (result) => {
+            let transElement = msgBody.querySelector('.torn-translated-text');
+            if (!transElement) {
+                transElement = markOwn(document.createElement('div'));
+                transElement.className = 'torn-translated-text';
+                transElement.style.cssText = 'color:#7fe9f5;font-style:italic;font-size:11px;margin-top:3px;border-top:1px dashed #444;padding-top:2px;white-space:pre-wrap;';
+                msgBody.appendChild(transElement);
+            }
+            transElement.textContent = result.text;
+            transElement.title = result.provider + (result.cached ? ' (cached)' : '');
+        };
+
+        const run = async (force) => {
             if (translateBtn.dataset.state === 'loading') return;
-            translateBtn.dataset.state = 'loading';
-            translateBtn.textContent = ' ⏳';
-            translateBtn.title = 'Translating...';
+
+            const source = readSourceText(msgBody, msgBody.dataset.originalText);
+            if (source) msgBody.dataset.originalText = source;
+
+            if (!source) {
+                setState('error', ' ⚠ 重试', '消息内容为空，无法翻译（点击重试）', '1');
+                showTranslateError(msgBody, '消息内容为空，无法翻译', () => run(true));
+                return;
+            }
+
+            setState('loading', ' ⏳', 'Translating...', '1');
+            clearTranslateError(msgBody);
 
             try {
-                const result = await translateText(msgBody.dataset.originalText || '', 'auto', targetLang);
-                let transElement = msgBody.querySelector('.torn-translated-text');
-                if (!transElement) {
-                    transElement = markOwn(document.createElement('div'));
-                    transElement.className = 'torn-translated-text';
-                    transElement.style.cssText = 'color:#7fe9f5;font-style:italic;font-size:11px;margin-top:3px;border-top:1px dashed #444;padding-top:2px;white-space:pre-wrap;';
-                    msgBody.appendChild(transElement);
-                }
-                transElement.textContent = result.text;
-                transElement.title = result.provider + (result.cached ? ' (cached)' : '');
-                translateBtn.textContent = ' ✔';
-                translateBtn.dataset.state = 'done';
-                translateBtn.title = 'Translated by ' + result.provider;
+                const result = await translateText(source, 'auto', targetLang, { force: !!force });
+                applyTranslation(result);
+                setState('done', ' ✔', 'Translated by ' + result.provider + (result.cached ? ' (cached)' : '') + '（点击可重新翻译）', '0.7');
             } catch (err) {
-                translateBtn.textContent = ' ⚠';
-                translateBtn.dataset.state = 'error';
-                translateBtn.title = '翻译失败：' + ((err && err.message) || err);
+                const reason = (err && err.message) || String(err);
+                setState('error', ' ⚠ 重试', '翻译失败：' + reason + '（点击重试）', '1');
+                showTranslateError(msgBody, reason, () => run(true));
                 console.warn('[Torn Translator] 翻译失败', err);
             }
+        };
+
+        translateBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            run(translateBtn.dataset.state === 'done');
         });
 
         msgBody.appendChild(translateBtn);
@@ -2118,8 +2205,15 @@
         return;
       }
 
+      const resetIdle = () => {
+        btn.dataset.state = 'idle';
+        btn.textContent = '\u8bd1';
+        btn.title = `Translate input to ${langName()}`;
+      };
+
       btn.dataset.state = 'loading';
       btn.textContent = '\u23f3';
+      btn.title = 'Translating...';
       try {
         const result = await translateText(before, 'auto', targetLang);
         if (ta.value !== before) {
@@ -2127,9 +2221,7 @@
           btn.textContent = '!';
           btn.title = '输入内容已变化，译文未写回，请重新点翻译';
           setTimeout(() => {
-            btn.dataset.state = 'idle';
-            btn.textContent = '\u8bd1';
-            btn.title = `Translate input to ${langName()}`;
+            if (btn.dataset.state === 'error') resetIdle();
           }, 1800);
           return;
         }
@@ -2141,15 +2233,21 @@
         btn.textContent = '\u8bd1';
         btn.title = `Translated by ${result.provider}${result.cached ? ' (cached)' : ''} to ${langName()}`;
       } catch (err) {
+        const reason = (err && err.message) || String(err);
         btn.dataset.state = 'error';
         btn.textContent = '!';
-        btn.title = '翻译失败：' + ((err && err.message) || err) + '（原文已保留）';
+        btn.title = '翻译失败：' + reason + '（原文已保留，点击按钮重试）';
         setTimeout(() => {
-          btn.dataset.state = 'idle';
-          btn.textContent = '\u8bd1';
-          btn.title = `Translate input to ${langName()}`;
-        }, 1800);
+          if (btn.dataset.state === 'error') resetIdle();
+        }, 4000);
       }
+    });
+
+    ta.addEventListener('input', () => {
+      if (btn.dataset.state !== 'error') return;
+      btn.dataset.state = 'idle';
+      btn.textContent = '\u8bd1';
+      btn.title = `Translate input to ${langName()}`;
     });
 
     ta.dataset.ttTranslateBound = '1';
