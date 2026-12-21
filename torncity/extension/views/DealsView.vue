@@ -14,7 +14,7 @@
         <button class="btn plan">$1 扫货（规划中）</button>
         <button class="btn plan">全市场（规划中）</button>
       </div>
-      <button class="btn" :class="{ 'btn-pause': !store.paused }" @click="store.setPaused(!store.paused)"
+      <button class="btn" :class="{ 'btn-on': !store.paused }" @click="store.setPaused(!store.paused)"
         :title="store.paused ? '启动扫货：立即扫一拍' : '暂停扫货：释放扫描权，零请求零唤醒'">
         {{ store.paused ? '▶ 启动' : '⏸ 暂停' }}
       </button>

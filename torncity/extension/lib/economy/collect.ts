@@ -119,41 +119,39 @@ export async function saveLogs(entries: RawLogEntry[]): Promise<number> {
   const uniq = new Map<string, RawLogEntry>();
   for (const e of entries) uniq.set(e.id, e);
 
-  // 先查已存在的 id（一只只读事务内一次性发出全部 count），再写
-  const existing = await new Promise<Set<string>>((resolve, reject) => {
-    const tx = db.transaction('econ_log', 'readonly');
-    const os = tx.objectStore('econ_log');
-    const hits = new Set<string>();
-    for (const id of uniq.keys()) {
-      const req = os.count(id);
-      req.onsuccess = () => { if (req.result > 0) hits.add(id); };
-    }
-    tx.oncomplete = () => resolve(hits);
-    tx.onerror = () => reject(tx.error ?? new Error('日志查重失败'));
-    tx.onabort = () => reject(tx.error ?? new Error('日志查重中止'));
-  });
-
-  await new Promise<void>((resolve, reject) => {
+  // 查重与写入合并进同一个 readwrite 事务：两次并发 saveLogs 的事务会串行执行，
+  // 后者能看到前者的写入，「新增条数」不会再被重复计算（数据本身因 upsert 幂等不变）。
+  return await new Promise<number>((resolve, reject) => {
     const tx = db.transaction('econ_log', 'readwrite');
     const os = tx.objectStore('econ_log');
-    for (const e of uniq.values()) {
-      os.put({
-        id: e.id,
-        ts: e.timestamp,
-        typeId: e.details?.id ?? 0,
-        title: e.details?.title ?? '',
-        category: e.details?.category ?? '',
-        data: e.data ?? {},
-        params: e.params ?? {},
-      });
+    const existing = new Set<string>();
+    let pending = uniq.size;
+    let added = 0;
+    for (const id of uniq.keys()) {
+      const req = os.count(id);
+      req.onsuccess = () => {
+        if (req.result > 0) existing.add(id);
+        if (--pending === 0) {
+          // 全部 count 已回、事务仍活跃：在同一事务内写入
+          added = uniq.size - existing.size;
+          for (const e of uniq.values()) {
+            os.put({
+              id: e.id,
+              ts: e.timestamp,
+              typeId: e.details?.id ?? 0,
+              title: e.details?.title ?? '',
+              category: e.details?.category ?? '',
+              data: e.data ?? {},
+              params: e.params ?? {},
+            });
+          }
+        }
+      };
     }
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error ?? new Error('日志写入失败'));
-    tx.onabort = () => reject(tx.error ?? new Error('日志写入中止'));
+    tx.oncomplete = () => resolve(added);
+    tx.onerror = () => reject(tx.error ?? new Error('日志落库失败'));
+    tx.onabort = () => reject(tx.error ?? new Error('日志落库中止'));
   });
-  let added = 0;
-  for (const id of uniq.keys()) if (!existing.has(id)) added += 1;
-  return added;
 }
 
 /** 读取本地日志（闭区间）：优先走 v6 的 ts 索引区间扫描，索引缺失时退回全表过滤 */

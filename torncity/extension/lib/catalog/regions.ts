@@ -41,26 +41,14 @@ const REGION_BY_NAME = new Map<string, TornRegion>(
   }),
 );
 
-/** 主城名（配置 A 未启用国家筛选时的默认基准来源） */
-export const HOME_COUNTRY = 'Torn';
-
 export function regionOf(name: string | null | undefined): TornRegion | null {
   if (!name) return null;
   return REGION_BY_NAME.get(name) ?? null;
 }
 
-export function isKnownCountry(name: string | null | undefined): boolean {
-  return regionOf(name) != null;
-}
-
 /** 中文名；未知国家保留原名（不静默丢弃，上游新增国家时仍可见） */
 export function regionZh(name: string | null | undefined): string {
   return regionOf(name)?.zh ?? (name || '未知');
-}
-
-/** 国旗；未知国家用白旗 */
-export function regionFlag(name: string | null | undefined): string {
-  return regionOf(name)?.flag ?? '🏳️';
 }
 
 /** 单程分钟；未知国家 null（航程折算不可算，不猜） */
