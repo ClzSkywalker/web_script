@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   capacityFor, exportRows, groupByCountry, isStale, landingAt, marginPerItem, profitPerMinute, restockState,
-  shopRows, unitSell, STALE_SHELF_MS,
+  shopRows, unitSell, w3bItemUrl, STALE_SHELF_MS,
   type ForecastBatch, type Shop, type ShopItem, type TravelConfig,
 } from '../lib/travel';
 
@@ -181,5 +181,20 @@ describe('商店表与出口排行', () => {
     ];
     expect(groupByCountry(rows, 'mex').map((g) => g.country)).toEqual(['mex', 'jap', 'can']);
     expect(groupByCountry(rows, null).map((g) => g.country)).toEqual(['jap', 'can', 'mex']);
+  });
+});
+
+describe('weav3r 核价链接', () => {
+  // 出口排行 / 商店表点物品名跳 weav3r 买盘（只跳转，不代买）
+  it('拼成 /item/<id>?mode=buy&tab=all&timeframe=7d', () => {
+    expect(w3bItemUrl(240)).toBe('https://weav3r.dev/item/240?mode=buy&tab=all&timeframe=7d');
+    expect(w3bItemUrl(1042)).toBe('https://weav3r.dev/item/1042?mode=buy&tab=all&timeframe=7d');
+  });
+
+  it('解析出来的 host 就是 weav3r.dev：合规扫描按 host 认，模板串不能把域名拼歪', () => {
+    const url = new URL(w3bItemUrl(413));
+    expect(url.host).toBe('weav3r.dev');
+    expect(url.pathname).toBe('/item/413');
+    expect(url.searchParams.get('mode')).toBe('buy');
   });
 });

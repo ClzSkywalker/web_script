@@ -1,14 +1,15 @@
 // ==UserScript==
 // @name         TornChat
 // @namespace    torn.chat.multiprovider
-// @version      3.1.1
-// @description  Translate Torn chat via Index-Translate / Bing / Google, add an input-box translate button, and add floating, dockable, resizable chat windows with input auto-grow
+// @version      3.1.4
+// @description  Translate Torn chat via Index-Translate / Caiyun / Bing / Google, add an input-box translate button, and add floating, dockable, resizable chat windows with input auto-grow
 // @author       Carol [4021053] (multi-provider fork), LuaMoRuffle [4261602] (chat layout)
 // @match        https://www.torn.com/*
 // @grant        GM_xmlhttpRequest
 // @grant        GM_setValue
 // @grant        GM_getValue
 // @connect      index-translate.bilibili.com
+// @connect      api.interpreter.caiyunai.com
 // @connect      www.bing.com
 // @connect      cn.bing.com
 // @connect      translate.googleapis.com
@@ -37,127 +38,31 @@
     const SELECTORS = {
         chatRoot: '#chatRoot',
         message: '[class*="message___"], [class*="text___"]',
-        exclude: '[class*="header___"], [class*="chat-box-head"], [class*="title___"]'
+        exclude: '[class*="header___"], [class*="chat-box-head"], [class*="title___"]',
+        // 交互外壳：页签按钮、工具条按钮等。页签标签也用 text___，
+        // 早期版本因此把「🌐」塞进底栏页签，页签里多出一个蓝色小地球。
+        uiChrome: 'button, [role="button"], [id*="chat_panel_button"], [class*="panelButton"], [class*="tab___"]',
     };
 
     const OWN_FLAG = 'tornOwn';
+    const MSG_TRANSLATE_CLASS = 'torn-msg-translate';
+    // 工具面板（People / Notes / Settings）里没有聊天正文
+    const UTILITY_PANEL_SELECTOR =
+        '#people_panel, #notes_panel, #settings_panel, ' +
+        '[id*="people_panel"], [id*="notes_panel"], [id*="settings_panel"]';
 
     let layoutModule = null;
 
-    let targetLang = GM_getValue(STORE.targetLang, 'en');
+    let targetLang = GM_getValue(STORE.targetLang, 'zh-CN');
     let providerId = GM_getValue(STORE.provider, 'indexTranslate');
     let isMinimized = GM_getValue(STORE.minimized, false);
 
     const languages = [
-        { code: 'af', name: 'Afrikaans' },
-        { code: 'sq', name: 'Shqip' },
-        { code: 'am', name: 'አማርኛ' },
-        { code: 'ar', name: 'العربية' },
-        { code: 'hy', name: 'Հայերեն' },
-        { code: 'az', name: 'Azərbaycan' },
-        { code: 'eu', name: 'Euskara' },
-        { code: 'be', name: 'Беларуская' },
-        { code: 'bn', name: 'বাংলা' },
-        { code: 'bs', name: 'Bosanski' },
-        { code: 'bg', name: 'Български' },
-        { code: 'ca', name: 'Català' },
-        { code: 'ceb', name: 'Cebuano' },
         { code: 'zh-CN', name: '简体中文' },
-        { code: 'zh-TW', name: '繁體中文' },
-        { code: 'co', name: 'Corsu' },
-        { code: 'hr', name: 'Hrvatski' },
-        { code: 'cs', name: 'Čeština' },
-        { code: 'da', name: 'Dansk' },
-        { code: 'nl', name: 'Nederlands' },
-        { code: 'en', name: 'English' },
-        { code: 'eo', name: 'Esperanto' },
-        { code: 'et', name: 'Eesti' },
-        { code: 'fi', name: 'Suomi' },
-        { code: 'fr', name: 'Français' },
-        { code: 'fy', name: 'Frysk' },
-        { code: 'gl', name: 'Galego' },
-        { code: 'ka', name: 'ქართული' },
-        { code: 'de', name: 'Deutsch' },
-        { code: 'el', name: 'Ελληνικά' },
-        { code: 'gu', name: 'ગુજરાતી' },
-        { code: 'ht', name: 'Kreyòl Ayisyen' },
-        { code: 'ha', name: 'Hausa' },
-        { code: 'haw', name: 'ʻŌlelo Hawaiʻi' },
-        { code: 'he', name: 'עברית' },
-        { code: 'hi', name: 'हिन्दी' },
-        { code: 'hmn', name: 'Hmoob' },
-        { code: 'hu', name: 'Magyar' },
-        { code: 'is', name: 'Íslenska' },
-        { code: 'ig', name: 'Asụsụ Igbo' },
-        { code: 'id', name: 'Bahasa Indonesia' },
-        { code: 'ga', name: 'Gaeilge' },
-        { code: 'it', name: 'Italiano' },
-        { code: 'ja', name: '日本語' },
-        { code: 'jv', name: 'Basa Jawa' },
-        { code: 'kn', name: 'ಕನ್ನಡ' },
-        { code: 'kk', name: 'Қазақ тілі' },
-        { code: 'km', name: 'ភាសាខ្មែរ' },
-        { code: 'rw', name: 'Kinyarwanda' },
-        { code: 'ko', name: '한국어' },
-        { code: 'ku', name: 'Kurdî' },
-        { code: 'ky', name: 'Кыргызча' },
-        { code: 'lo', name: 'ພາສາລາວ' },
-        { code: 'la', name: 'Latina' },
-        { code: 'lv', name: 'Latviešu' },
-        { code: 'lt', name: 'Lietuvių' },
-        { code: 'lb', name: 'Lëtzebuergesch' },
-        { code: 'mk', name: 'Македонски' },
-        { code: 'mg', name: 'Malagasy' },
-        { code: 'ms', name: 'Bahasa Melayu' },
-        { code: 'ml', name: 'മലയാളം' },
-        { code: 'mt', name: 'Malti' },
-        { code: 'mi', name: 'Te Reo Māori' },
-        { code: 'mr', name: 'मराठी' },
-        { code: 'mn', name: 'Монгол' },
-        { code: 'my', name: 'မြန်မာဘာသာ' },
-        { code: 'ne', name: 'नेपाली' },
-        { code: 'no', name: 'Norsk' },
-        { code: 'ny', name: 'Chichewa' },
-        { code: 'or', name: 'ଓଡ଼ିଆ' },
-        { code: 'ps', name: 'پښتو' },
-        { code: 'fa', name: 'فارسی' },
-        { code: 'pl', name: 'Polski' },
-        { code: 'pt', name: 'Português' },
-        { code: 'pa', name: 'ਪੰਜਾਬੀ' },
-        { code: 'ro', name: 'Română' },
-        { code: 'ru', name: 'Русский' },
-        { code: 'sm', name: 'Gagana Samoa' },
-        { code: 'gd', name: 'Gàidhlig' },
-        { code: 'sr', name: 'Српски' },
-        { code: 'st', name: 'Sesotho' },
-        { code: 'sn', name: 'ChiShona' },
-        { code: 'sd', name: 'سنڌي' },
-        { code: 'si', name: 'සිංහල' },
-        { code: 'sk', name: 'Slovenčina' },
-        { code: 'sl', name: 'Slovenščina' },
-        { code: 'so', name: 'Soomaali' },
-        { code: 'es', name: 'Español' },
-        { code: 'su', name: 'Basa Sunda' },
-        { code: 'sw', name: 'Kiswahili' },
-        { code: 'sv', name: 'Svenska' },
-        { code: 'tg', name: 'Тоҷикӣ' },
-        { code: 'ta', name: 'தமிழ்' },
-        { code: 'tt', name: 'Татар' },
-        { code: 'te', name: 'తెలుగు' },
-        { code: 'th', name: 'ไทย' },
-        { code: 'tr', name: 'Türkçe' },
-        { code: 'tk', name: 'Türkmen dili' },
-        { code: 'uk', name: 'Українська' },
-        { code: 'ur', name: 'اردو' },
-        { code: 'ug', name: 'ئۇيغۇرچە' },
-        { code: 'uz', name: 'Oʻzbek' },
-        { code: 'vi', name: 'Tiếng Việt' },
-        { code: 'cy', name: 'Cymraeg' },
-        { code: 'xh', name: 'isiXhosa' },
-        { code: 'yi', name: 'ייִדיש' },
-        { code: 'yo', name: 'Yorùbá' },
-        { code: 'zu', name: 'isiZulu' }
+        { code: 'en', name: 'English' }
     ];
+
+    if (!languages.some(lang => lang.code === targetLang)) targetLang = 'zh-CN';
 
     const langNameMap = new Map(languages.map(lang => [lang.code, lang.name]));
 
@@ -339,6 +244,61 @@
         }
     }
 
+    const CAIYUN_TOKEN = '3975l6lr5pcbvidl6jl2';
+
+    function toCaiyunTransType(to) {
+        if (to === 'zh-CN' || to === 'zh-TW') return 'auto2zh';
+        if (to === 'en') return 'auto2en';
+        return 'auto2' + to;
+    }
+
+    async function caiyunTranslateOnce(text, to) {
+        const body = {
+            source: [text],
+            trans_type: toCaiyunTransType(to),
+            request_id: 'tornchat_' + Date.now() + '_' + Math.random().toString(36).slice(2, 10),
+            detect: true
+        };
+        const raw = await gmRequest({
+            method: 'POST',
+            url: 'https://api.interpreter.caiyunai.com/v1/translator',
+            headers: {
+                'Content-Type': 'application/json',
+                'x-authorization': 'token ' + CAIYUN_TOKEN,
+                'Origin': 'https://fanyi.caiyunapp.com',
+                'Referer': 'https://fanyi.caiyunapp.com/'
+            },
+            data: JSON.stringify(body)
+        });
+        let json;
+        try {
+            json = JSON.parse(raw);
+        } catch (e) {
+            throw new Error('彩云小译返回非 JSON');
+        }
+        if (!json || json.rc !== 0) {
+            throw new Error('彩云小译错误 ' + ((json && (json.rc + (json.message ? ' ' + json.message : ''))) || '未知'));
+        }
+        const target = Array.isArray(json.target) ? json.target.join('') : (typeof json.target === 'string' ? json.target : '');
+        if (!target.trim()) throw new Error('彩云小译返回空译文');
+        const detected = typeof json.trans_type === 'string' && json.trans_type.includes('2')
+            ? json.trans_type.split('2')[0]
+            : null;
+        return { text: target, detectedLang: detected };
+    }
+
+    async function translateWithCaiyun(text, from, to) {
+        const chunks = splitByUnits(text, 4000);
+        const parts = [];
+        let detected = null;
+        for (const chunk of chunks) {
+            const result = await caiyunTranslateOnce(chunk, to);
+            parts.push(result.text);
+            detected = detected || result.detectedLang;
+        }
+        return { text: parts.join(''), detectedLang: detected };
+    }
+
     async function translateWithGoogle(text, from, to) {
         const sl = from === 'auto' ? 'auto' : from;
         const url = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=' +
@@ -362,6 +322,12 @@
             id: 'indexTranslate',
             label: 'Index-Translate (default)',
             translate: translateWithIndex,
+            supports: () => true
+        },
+        {
+            id: 'caiyun',
+            label: '彩云小译',
+            translate: translateWithCaiyun,
             supports: () => true
         },
         {
@@ -499,6 +465,19 @@
         if (el) el.remove();
     }
 
+    // 判定「这是聊天正文」而不是页签 / 按钮 / 工具面板。
+    // 只看 class 里的 text___ 会误伤底栏页签（页签标签也是 text___），
+    // 结果把 🌐 塞进页签，页签里多出一个蓝色小地球。
+    function isMessageBody(el) {
+        if (!el || typeof el.closest !== 'function') return false;
+        if (el.closest(SELECTORS.uiChrome)) return false;
+        if (el.closest(UTILITY_PANEL_SELECTOR)) return false;
+        // 同一条消息里 message___ 与内层 text___ 都会命中 SELECTORS.message，
+        // 只认外层 message___，否则一条消息会被插两个「🌐」。
+        if (!el.matches('[class*="message___"]') && el.closest('[class*="message___"]')) return false;
+        return true;
+    }
+
     function showTranslateError(msgBody, reason, onRetry) {
         let box = msgBody.querySelector('.' + ERROR_CLASS);
         if (!box) {
@@ -532,10 +511,12 @@
         if (!node || node.nodeType !== Node.ELEMENT_NODE || isOwn(node)) return;
         if (!node.closest(SELECTORS.chatRoot)) return;
         if (node.closest(SELECTORS.exclude)) return;
+        if (node.closest(SELECTORS.uiChrome)) return;
 
         const msgBody = node.matches(SELECTORS.message) ? node : node.querySelector(SELECTORS.message);
         if (!msgBody || msgBody.dataset.hasTranslateBtn) return;
         if (msgBody.closest(SELECTORS.exclude)) return;
+        if (!isMessageBody(msgBody)) return;
 
         msgBody.dataset.hasTranslateBtn = 'true';
         if (!msgBody.dataset.originalText) {
@@ -543,6 +524,7 @@
         }
 
         const translateBtn = markOwn(document.createElement('span'));
+        translateBtn.className = MSG_TRANSLATE_CLASS;
         translateBtn.textContent = ' 🌐';
         translateBtn.title = 'Translate message';
         translateBtn.style.cssText = 'cursor:pointer;font-size:11px;margin-left:5px;opacity:0.7;';
@@ -831,17 +813,9 @@
             minimizeBtn.title = isMinimized ? 'Expand' : 'Minimize';
         };
 
-        const tipLink = document.createElement('a');
-        tipLink.href = 'https://www.torn.com/profiles.php?XID=4021053';
-        tipLink.target = '_blank';
-        tipLink.title = 'Buy Carol a coffee / Tip';
-        tipLink.textContent = '♡';
-        tipLink.style.cssText = 'text-decoration:none;color:#7fe9f5;font-size:12px;cursor:pointer;margin-left:2px;';
-
         container.appendChild(dragHandle);
         container.appendChild(contentBox);
         container.appendChild(minimizeBtn);
-        container.appendChild(tipLink);
 
         document.body.appendChild(container);
         restorePosition(container);

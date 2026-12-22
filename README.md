@@ -16,8 +16,9 @@
 | 项目 | 类型 | 说明 |
 |---|---|---|
 | [Torn 工作台](torncity/extension/) | 浏览器扩展 | WXT + Vue 3 + TS，矿业公司「员工管理」为首个业务模块 |
-| [TornChat](torncity/scripts/local/TornChat.js) | 用户脚本 · 本地维护 | 聊天翻译 + 悬浮可停靠聊天窗（v3.1.0） |
+| [TornChat](torncity/scripts/local/TornChat.js) | 用户脚本 · 本地维护 | 聊天翻译 + 悬浮可停靠聊天窗（v3.1.4） |
 | [Torn 玩家列表私聊按钮](torncity/scripts/local/Torn%20玩家列表私聊按钮.js) | 用户脚本 · 本地维护 | 玩家列表行内「私聊」按钮，直达原生 DM 窗口（v0.3.2；2026-12-10 迁入 `scripts/local/`） |
+| [Crime Morale 本地修复版](torncity/scripts/local/Crime%20Morale%20修复版.js) | 用户脚本 · 本地维护 | 犯罪页 Morale / 诈骗提示增强，适配 2026-12 前端重编译（v1.4.15-fix.2；基于 tobytorn 的 MIT 脚本，原件在 `scripts/online/`） |
 | [通用行为探针](torncity/scripts/local/universal-probe.user.js) | 公共工具 | 开发站点脚本前的标准只读调研工具 |
 | Torn 用户脚本 | local / online | `torncity/scripts/local/` 自研或本地维护；`torncity/scripts/online/` 互联网脚本原件（只读参考） |
 

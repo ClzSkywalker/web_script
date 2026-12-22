@@ -326,10 +326,10 @@ export function exportRows(
     });
 }
 
-/** 按国家分组，nextCountry 置顶，其余按该国最好一单的每分钟利润降序 */
+/** 按国家分组，`pinned`（正在飞往的国家）置顶，其余按该国最好一单的每分钟利润降序 */
 export function groupByCountry<T extends { country: string; ppm: number | null; total: number }>(
   rows: T[],
-  nextCountry: string | null,
+  pinned: string | null,
 ): Array<{ country: string; rows: T[] }> {
   const groups = new Map<string, T[]>();
   for (const r of rows) {
@@ -344,8 +344,8 @@ export function groupByCountry<T extends { country: string; ppm: number | null; 
   return [...groups.entries()]
     .map(([country, list]) => ({ country, rows: list }))
     .sort((a, b) => {
-      const an = a.country === nextCountry ? 1 : 0;
-      const bn = b.country === nextCountry ? 1 : 0;
+      const an = a.country === pinned ? 1 : 0;
+      const bn = b.country === pinned ? 1 : 0;
       if (an !== bn) return bn - an;
       const d = score(b.rows) - score(a.rows);
       return d !== 0 ? d : b.rows[0].total - a.rows[0].total;
@@ -354,6 +354,20 @@ export function groupByCountry<T extends { country: string; ppm: number | null; 
 
 /** 数据新鲜度：读数超过 4 分钟按脚本口径视作「旧」 */
 export const STALE_SHELF_MS = 4 * 60_000;
+
+/**
+ * weav3r 物品页 · 买盘（出口排行与商店表核价用）。
+ *
+ * `mode=buy` = 买侧挂单（官方 wiki 口径：Buy mode answers "where is this cheapest"）；
+ * `tab=all` = 全来源（bazaar + item market）；`timeframe=7d` = 价格史看 7 天。
+ * 路径段就是 Torn 的 item id（2026-12-21 抽查 /item/413、/item/1042 同构）。
+ *
+ * **只做跳转，不代买**：这是 `<a target="_blank">` 的展示链接，不是请求面——
+ * weav3r.dev 早已在 host_permissions 与 compliance 白名单里（扫货 API 用），
+ * 这里不新增任何域名、权限或请求。
+ */
+export const w3bItemUrl = (itemId: number): string =>
+  `https://weav3r.dev/item/${itemId}?mode=buy&tab=all&timeframe=7d`;
 
 export function isStale(age: number): boolean {
   return age > STALE_SHELF_MS;

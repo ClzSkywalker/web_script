@@ -14,7 +14,7 @@
 .travel .o-sub { display: block; font-size: 11px; color: var(--c-faint); margin-top: 1px; font-family: var(--font); }
 
 /* 数字/时间一律等宽，列才对得齐 */
-.travel .t-kv-v, .travel .t-sum, .travel .t-leg, .travel .t-alt, .travel .t-legs-h, .travel .t-alts-h { font-variant-numeric: tabular-nums; }
+.travel .t-kv-v, .travel .t-alt, .travel .t-alts-h { font-variant-numeric: tabular-nums; }
 
 /* ── 未连接账号：整页只有一张引导卡（D3） ── */
 .t-gate { text-align: center; padding: 22px 16px; }
@@ -29,15 +29,9 @@
 .t-age { margin-left: auto; font-size: 11px; color: var(--c-faint); font-family: var(--mono); }
 .t-where .warn { color: var(--c-yellow); }
 
-/* ── 下一站：这趟值不值 ── */
-.t-next { display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
-  background: linear-gradient(180deg, #232a31, #1d2228); border: 1px solid #33404a; border-radius: 8px; padding: 9px 12px; }
-.t-flag { font-size: 22px; line-height: 1; }
-.t-next-what { min-width: 0; }
+/* ── 标题层级（站位条 → 卡片 → 这一趟） ── */
 .t-k { font-size: 11px; color: var(--c-faint); letter-spacing: .04em; }
 .t-v { font-size: 14px; color: #fff; font-weight: 600; }
-.t-sub { font-size: 12px; color: var(--c-dim); }
-.t-next-m { margin-left: auto; text-align: right; }
 
 /* ── 卡头 / 参数行 ── */
 .t-card-h { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
@@ -60,7 +54,6 @@
 .t-plan-when { font-size: 11px; margin-top: 6px; }
 .t-plan-stale { color: var(--c-yellow); margin-left: 6px; }
 .t-plan-line { font-size: 11px; margin-top: 6px; line-height: 1.6; }
-.t-lead-line { font-size: 11px; margin: -2px 0 8px; }
 
 /* ── 商店表 ── */
 .t-nm { color: var(--c-text); }
@@ -75,19 +68,17 @@
 .t-rk.is-next { border-color: #3d4a56; background: #20262d; }
 .t-rk-pos { font-family: var(--mono); color: var(--c-faint); font-size: 11px; }
 .t-rk-nm { font-size: 12px; color: var(--c-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.t-rk-nm .t-icon { width: 16px; height: 16px; vertical-align: -3px; }
+/* 物品名是外链：默认不改色，悬停才亮（避免整列看起来都是链接） */
+.t-rk-link { color: inherit; text-decoration: none; }
+.t-rk-link:hover { color: #fff; text-decoration: underline; }
+.t-rk-ext { color: var(--c-faint); font-size: 10px; margin-left: 3px; }
 .t-rk-main { min-width: 0; }
 .t-rk-mt { font-family: var(--mono); font-size: 12px; color: var(--c-green); text-align: right; }
 .t-rk-mt small { display: block; color: var(--c-faint); font-size: 10px; font-family: var(--mono); }
 .t-rank-note { font-size: 11px; margin: -4px 0 8px; }
 
 .t-foot { font-size: 11px; margin-top: 4px; }
-
-/* ── 计划国家 chips ── */
-.t-countries { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; margin: 2px 0 8px; }
-.t-cc { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px;
-  border: 1px solid var(--c-border); color: var(--c-dim); cursor: pointer; user-select: none; }
-.t-cc.on { border-color: #3a4a58; background: #20262d; color: var(--c-text); }
-.t-cc input { margin: 0; accent-color: var(--c-accent); }
 
 /* ── 小标签：现在有货 / 等补货 / 先等 12m ── */
 .t-tag { display: inline-block; font-size: 10px; line-height: 1.5; padding: 0 5px; border-radius: 4px;
@@ -125,44 +116,29 @@
 .t-hero-what { min-width: 0; }
 .t-hero-what .t-v { display: flex; align-items: baseline; flex-wrap: wrap; }
 
-/* 这一趟 / 行程共用行网格：# · 主体 · 要带 · 利润 · $/分·把握 */
-.t-alts, .t-legs { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; }
+/* 这一趟的行网格：# · 主体 · 要带 · 利润 · $/分·把握 */
+.t-alts { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; }
 .t-nums { display: contents; }
-.t-alts-h, .t-legs-h { display: grid; grid-template-columns: 22px minmax(0, 1fr) 92px 104px 156px; gap: 8px;
+.t-alts-h { display: grid; grid-template-columns: 22px minmax(0, 1fr) 92px 104px 156px; gap: 8px;
   font-size: 10px; color: var(--c-faint); padding: 0 9px 2px; letter-spacing: .04em; }
-.t-alt, .t-leg { display: grid; grid-template-columns: 22px minmax(0, 1fr) 92px 104px 156px; gap: 8px;
+.t-alt { display: grid; grid-template-columns: 22px minmax(0, 1fr) 92px 104px 156px; gap: 8px;
   align-items: center; padding: 6px 8px; border: 1px solid #262c33; border-radius: 7px; background: #1c2126;
   font-family: var(--mono); font-size: 12px; }
-.t-alt-n, .t-leg-n { color: var(--c-faint); font-size: 11px; }
-.t-alt-what, .t-leg-main { min-width: 0; font-family: var(--font); }
-.t-leg-main > .t-leg-when { font-size: 12px; color: var(--c-text); }
+.t-alt-n { color: var(--c-faint); font-size: 11px; }
+.t-alt-what { min-width: 0; font-family: var(--font); }
 .t-alt-what { font-size: 12px; color: var(--c-text); display: block; overflow: hidden; text-overflow: ellipsis; }
-.t-alts-h > .num, .t-legs-h > .num { text-align: right; }
+.t-alts-h > .num { text-align: right; }
 
 /* 排序切换：只重排手里的池子，不重新联网（D28） */
-.t-one-sort { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 11px; flex-wrap: wrap; }
-.t-one-sort-sel { font-size: 11px; padding: 2px 6px; height: auto; }
-
-/* ── 候选对照（折叠） ── */
-.t-cand { margin-top: 10px; }
-.t-cand > summary { cursor: pointer; font-size: 11px; padding: 3px 0; }
-.t-cand > summary:hover { color: var(--c-text); }
-.t-cand-row { border-style: dashed; }
-
-/* ── 行程汇总条 ── */
-.t-sum { display: flex; gap: 20px; flex-wrap: wrap; align-items: flex-end;
-  border: 1px solid #2c3540; border-radius: 8px; background: #1a1f25; padding: 8px 12px; }
-.t-sum .t-kv { text-align: left; }
-.t-plan { display: flex; flex-direction: column; gap: 0; }
+.t-trip-sort { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 11px; flex-wrap: wrap; }
+.t-trip-sort-sel { font-size: 11px; padding: 2px 6px; height: auto; }
 
 @media (max-width: 719px) {
-  .t-next-m { margin-left: 0; text-align: left; }
   .t-in { max-width: 100%; }
   .t-kvs { margin-left: 0; gap: 14px; }
-  .t-sum { gap: 12px; }
   /* 窄屏：表头收掉，# 与主体一行，三个数字并排退到第二行 */
-  .t-alts-h, .t-legs-h { display: none; }
-  .t-alt, .t-leg { grid-template-columns: 18px minmax(0, 1fr); row-gap: 3px; }
+  .t-alts-h { display: none; }
+  .t-alt { grid-template-columns: 18px minmax(0, 1fr); row-gap: 3px; }
   .t-nums { grid-column: 2 / -1; display: flex; gap: 14px; flex-wrap: wrap;
     font-size: 11px; text-align: left; }
   .t-nums .num { text-align: left; }
@@ -174,5 +150,3 @@
 @media (min-width: 1200px) {
   .t-cols { grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 10px; align-items: start; }
 }
-
-.t-money { font-family: var(--mono); font-size: 15px; font-weight: 600; }

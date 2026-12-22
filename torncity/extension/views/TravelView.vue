@@ -31,36 +31,8 @@
           <span class="chip">{{ st.countryName(st.country) }}</span>
           <span class="t-age" :class="{ warn: st.stale }">{{ ageText }}</span>
           <span class="spacer"></span>
+          <button class="btn" title="在 Torn 打开 Travel 页（只跳转，不代你操作）" @click="st.openTravelPage()">打开 Torn Travel</button>
           <button class="btn" title="飞花业务配置：国家、物品类别、容量、卖价、排程节奏、落地与药品" @click="configOpen = true">⚙ 参数</button>
-        </div>
-      </div>
-
-      <!-- 下一站：这趟值不值 -->
-      <div class="page-section">
-        <div class="t-next">
-          <span class="t-flag">{{ st.countryFlag(st.country) }}</span>
-          <div class="t-next-what">
-            <div class="t-k">下一站</div>
-            <div class="t-v">{{ st.countryName(st.country) }}</div>
-            <div class="t-sub">
-              <template v-if="best">
-                <img class="t-icon" :src="iconOf(best.item.item_id)" :alt="best.item.name" loading="lazy">
-                带 {{ best.units }} × {{ best.item.name }}
-                <template v-if="st.flightMinutes && st.landAt">
-                  · {{ clock(st.landAt - st.flightMinutes * 60000) }} 起飞 · {{ clock(st.landAt) }} 落地
-                </template>
-              </template>
-              <template v-else>这个国家按当前口径没有正利润的货——换个国家，或把卖价改成「玩家」</template>
-            </div>
-          </div>
-          <div v-if="best" class="t-next-m">
-            <div class="t-money" :class="signOf(best.total)">{{ signed(best.total) }}</div>
-            <div class="t-sub">
-              <template v-if="best.landing && best.landing.source !== 'none'">{{ fmtPct(best.landing.hit) }} 把握 · </template>
-              {{ signed(best.ppm) }}/分
-            </div>
-          </div>
-          <button class="btn btn-pri" title="在 Torn 打开 Travel 页（只跳转，不代你操作）" @click="st.openTravelPage()">打开 Torn Travel</button>
         </div>
       </div>
 
@@ -70,29 +42,29 @@
           <div class="t-card-h">
             <h3>单趟推荐 · 现在飞哪</h3>
             <span class="dim">
-              {{ st.oneResult ? (st.oneResult.waitMin > 0 ? `最多等 ${st.oneResult.waitMin} 分钟` : '立即出发')
+              {{ st.tripResult ? (st.tripResult.waitMin > 0 ? `最多等 ${st.tripResult.waitMin} 分钟` : '立即出发')
                 : `出发窗 ${st.overrides.oneWait ?? 0} 分钟（0 = 立即出发，在「⚙ 参数」里调）` }}
               · 只算一趟、不接后续
             </span>
             <span class="spacer"></span>
-            <button class="btn btn-pri t-run" :class="{ busy: st.oneRunning }" :disabled="st.oneRunning || !st.haveToken"
-              :aria-busy="st.oneRunning ? 'true' : 'false'"
-              title="只算一趟：从计划国家里挑这一趟最划算的地方，药品冷却算进去"
-              @click="st.runOneNow()">
-              <span v-if="st.oneRunning" class="t-spin" aria-hidden="true"></span>
-              {{ st.oneRunning ? `计算中 · ${st.oneElapsed}s` : (st.oneResult ? '重新算' : '算单趟') }}
+            <button class="btn btn-pri t-run" :class="{ busy: st.tripRunning }" :disabled="st.tripRunning || !st.haveToken"
+              :aria-busy="st.tripRunning ? 'true' : 'false'"
+              title="只算一趟：从勾选的国家里挑这一趟最划算的地方，药品冷却算进去"
+              @click="st.runTrip()">
+              <span v-if="st.tripRunning" class="t-spin" aria-hidden="true"></span>
+              {{ st.tripRunning ? `计算中 · ${st.tripElapsed}s` : (st.tripResult ? '重新算' : '算单趟') }}
             </button>
           </div>
-          <div v-if="st.oneRunning" class="t-runline" role="status" aria-live="polite">
+          <div v-if="st.tripRunning" class="t-runline" role="status" aria-live="polite">
             <span class="t-spin" aria-hidden="true"></span>
-            <span>{{ st.planStage || '准备中…' }}</span>
-            <span class="dim">已跑 {{ st.oneElapsed }} 秒，只有这一趟，不会像全日行程那样读满 7 国</span>
+            <span>{{ st.poolStage || '准备中…' }}</span>
+            <span class="dim">已跑 {{ st.tripElapsed }} 秒；60 秒内取过的国家直接复用</span>
           </div>
-          <div v-if="!st.oneResult && !st.oneRunning" class="t-empty dim">
-            点右上角「算单趟」：只算一趟，从计划国家里挑这一趟最划算的地方，药品冷却也算进去。
+          <div v-if="!st.tripResult && !st.tripRunning" class="t-empty dim">
+            点右上角「算单趟」：只算一趟，从勾选的国家里挑这一趟最划算的地方，药品冷却也算进去。
           </div>
-          <div v-else-if="st.oneResult?.note" class="t-empty dim">{{ st.oneResult.note }}</div>
-          <template v-else-if="st.oneResult">
+          <div v-else-if="st.tripResult?.note" class="t-empty dim">{{ st.tripResult.note }}</div>
+          <template v-else-if="st.tripResult">
             <template v-if="hero">
               <div class="t-hero">
                 <div class="t-hero-l">
@@ -128,20 +100,20 @@
                   <div class="t-kv"><span class="t-k">把握</span><span class="t-kv-v" :class="hitTone(hero.hit)">{{ fmtPct(hero.hit) }}</span></div>
                 </div>
               </div>
-              <div v-if="st.oneAlts.length > 1" class="t-alts">
-                <div class="t-one-sort dim">
+              <div v-if="st.tripAlts.length > 1" class="t-alts">
+                <div class="t-trip-sort dim">
                   <span>排序</span>
-                  <select class="in t-one-sort-sel" :value="st.oneSort" title="换排序只重排这批候选，不会重新联网"
-                    @change="onOneSort">
-                    <option v-for="s in st.oneSorts" :key="s.id" :value="s.id">{{ s.label }}</option>
+                  <select class="in t-trip-sort-sel" :value="st.tripSort" title="换排序只重排这批候选，不会重新联网"
+                    @change="onTripSort">
+                    <option v-for="s in st.tripSorts" :key="s.id" :value="s.id">{{ s.label }}</option>
                   </select>
-                  <span>前 {{ st.oneAlts.length }} · 各物品都算，钱不够就往下挑</span>
+                  <span>前 {{ st.tripAlts.length }} · 各物品都算，钱不够就往下挑</span>
                 </div>
                 <div class="t-alts-h dim">
                   <span>#</span><span>按所选口径排序</span>
                   <span class="num">要带</span><span class="num">利润</span><span class="num">起飞 · $/分 · 把握</span>
                 </div>
-                <div v-for="(c, i) in st.oneAlts" :key="c.country + '|' + c.name + '|' + c.land" class="t-alt">
+                <div v-for="(c, i) in st.tripAlts" :key="c.country + '|' + c.name + '|' + c.land" class="t-alt">
                   <span class="t-alt-n">{{ i + 1 }}</span>
                   <span class="t-alt-what">
                     <img class="t-icon" :src="iconOf(c.itemId)" :alt="c.name" loading="lazy">
@@ -158,134 +130,20 @@
                 </div>
               </div>
             </template>
-            <div v-if="st.oneResult.missing.length" class="dim t-plan-when">
-              该口径下一件都没有：{{ st.oneResult.missing.map(st.countryName).join('、') }}
+            <div v-if="st.tripResult.missing.length" class="dim t-plan-when">
+              该口径下一件都没有：{{ st.tripResult.missing.map(st.countryName).join('、') }}
+            </div>
+            <div v-if="st.tripResult.failed.length" class="dim t-plan-when t-plan-stale">
+              读取失败：{{ st.tripResult.failed.map(st.countryName).join('、') }}（点「重新算」重试）
             </div>
             <div v-if="hero" class="dim t-plan-line">
               要带 {{ fmtMoney(hero.cost) }} 现金（= {{ hero.units }} 件 × 商店买价），到那边卖掉才回款。
             </div>
             <div class="dim t-plan-when">
-              算于 {{ clock(st.oneResult.at) }}（就按那一刻的行情，不随时钟重算）
-              <span v-if="st.oneStale" class="t-plan-stale">参数已改，点「重新算」再排一次</span>
+              算于 {{ clock(st.tripResult.at) }}（就按那一刻的行情，不随时钟重算）
+              <span v-if="st.tripStale" class="t-plan-stale">参数已改，点「重新算」再排一次</span>
             </div>
           </template>
-        </div>
-      </section>
-
-      <!-- 行程（B 档）：根据当前状态排出来的今天 -->
-      <section class="page-section">
-        <div class="card">
-          <div class="t-card-h">
-            <h3>行程 · 今天接下来</h3>
-            <span class="dim">{{ st.countryName(st.country) }} · 排到 {{ clock(endAt) }}</span>
-            <span class="spacer"></span>
-            <button class="btn btn-pri t-run" :class="{ busy: st.planRunning }" :disabled="st.planRunning || !st.haveToken"
-              :aria-busy="st.planRunning ? 'true' : 'false'"
-              title="按当前参数跑一次规划，结果留在下面，不随时钟重算"
-              @click="st.runPlanNow()">
-              <span v-if="st.planRunning" class="t-spin" aria-hidden="true"></span>
-              {{ st.planRunning
-                ? `计算中 · ${st.planElapsed}s`
-                : (st.planResult ? '重新算' : '算行程') }}
-            </button>
-            <span v-if="st.planResult" class="badge" :class="st.planStale ? 'b-warn' : 'b-green'">
-              {{ st.plan.legs.length }} 趟 · 合计 {{ signed(st.plan.profit) }}
-            </span>
-          </div>
-          <div class="t-countries">
-            <span class="dim">计划国家</span>
-            <label v-for="c in st.countries" :key="c.code" class="t-cc" :class="{ on: selected(c.code) }">
-              <input type="checkbox" :checked="selected(c.code)" @change="toggleCountry(c.code)">
-              {{ c.name }}
-            </label>
-            <span v-if="st.planStage" class="dim">{{ st.planStage }}</span>
-          </div>
-          <div v-if="st.planRunning" class="t-runline" role="status" aria-live="polite">
-            <span class="t-spin" aria-hidden="true"></span>
-            <span>{{ st.planStage || '准备中…' }}</span>
-            <span class="dim">已跑 {{ st.planElapsed }} 秒，随时可以切页，结果会留着</span>
-          </div>
-          <div v-if="st.planLead" class="t-lead-line dim">{{ st.planLead }}</div>
-          <div v-if="st.planResult" class="dim t-plan-when">
-            算于 {{ clock(st.planResult.at) }}（{{ st.planHours() }} 小时窗口 · 就按那一刻的行情，不随时钟重算）
-            <span v-if="st.planStale" class="t-plan-stale">参数已改，点「重新算」再排一次</span>
-          </div>
-          <div v-if="!st.planResult" class="t-empty dim">
-            点右上角「算行程」跑一次：会先拉各国商店与预测，再按「等待模式」把今天剩下的趟排出来。结果留在页面上，不实时重算。
-          </div>
-          <div v-else-if="st.plan.note" class="t-empty dim">{{ st.plan.note }}</div>
-          <div v-else class="t-plan">
-            <div class="t-sum">
-              <div class="t-kv"><span class="t-k">趟数</span><span class="t-kv-v">{{ st.plan.legs.length }}</span></div>
-              <div class="t-kv"><span class="t-k">合计利润</span><span class="t-kv-v" :class="signOf(st.plan.profit)">{{ signed(st.plan.profit) }}</span></div>
-              <div class="t-kv"><span class="t-k">要带现金</span><span class="t-kv-v">{{ fmtMoney(planCash.upFront) }}</span></div>
-              <div class="t-kv"><span class="t-k">本金合计</span><span class="t-kv-v dim">{{ fmtMoney(planCash.total) }}</span></div>
-              <div class="t-kv"><span class="t-k">回到 Torn</span><span class="t-kv-v">{{ clock(st.plan.homeAt) }}</span></div>
-            </div>
-            <div class="t-legs">
-              <div class="t-legs-h dim">
-                <span>#</span><span>去哪 · 买什么 · 什么时候</span>
-                <span class="num">要带</span><span class="num">利润</span><span class="num">$每分 · 把握</span>
-              </div>
-              <div v-for="(l, i) in st.plan.legs" :key="i" class="t-leg">
-                <span class="t-leg-n">{{ i + 1 }}</span>
-                <div class="t-leg-main">
-                  <div class="t-leg-when">
-                    <img class="t-icon" :src="iconOf(l.itemId)" :alt="l.itemName" loading="lazy">
-                    <span class="t-flag-s">{{ st.countryFlag(l.country) }}</span>
-                    {{ st.countryName(l.country) }} · {{ l.itemName }}<span class="t-mul">× {{ l.units }}</span>
-                    <span class="t-tag">{{ l.kind === 'in-stock' ? '现在有货' : '等补货' }}</span>
-                    <span v-if="l.oneWay" class="t-tag">单程不回</span>
-                    <span class="t-alt-pp">买 {{ fmtMoney(l.buyPrice) }} · 回收 {{ l.cityPrice === null ? '不收' : fmtMoney(l.cityPrice) }} · 市价 {{ fmtMoney(l.marketPrice) }}</span>
-                  </div>
-                  <div class="t-tl">
-                    <span>{{ clock(l.depart) }} 起飞</span>
-                    <span class="t-ar">→</span>
-                    <span>{{ clock(l.land) }} 落地</span>
-                    <span class="t-ar">→</span>
-                    <span>{{ clock(l.homeAgain) }} 回城</span>
-                    <span v-if="l.idleMs >= 60_000" class="t-tag warn">先等 {{ fmtDuration(Math.round(l.idleMs / 1000)) }}</span>
-                    <span v-else-if="l.restockAt" class="t-tag">{{ clock(l.restockAt) }} 补</span>
-                  </div>
-                </div>
-                <div class="t-nums">
-                  <span class="num dim">{{ fmtMoney(l.cost) }}</span>
-                  <span class="num" :class="signOf(l.profit)">{{ signed(l.profit) }}</span>
-                  <span class="num dim">{{ signed(l.ppm) }}/分 · <span :class="hitTone(l.hit)">{{ fmtPct(l.hit) }}</span></span>
-                </div>
-              </div>
-            </div>
-            <div class="dim t-plan-line">
-              要带现金 = 每趟本金扣掉前面几趟带回来的利润（{{ fmtMoney(planCash.upFront) }} 就够跑完）；本金合计 {{ fmtMoney(planCash.total) }} 是一趟都不回款的账。
-            </div>
-          </div>
-          <details v-if="st.planCandidates.length" class="t-cand">
-            <summary class="dim">候选对照 · 每个国家此刻最好的一趟（{{ st.planCandidates.length }} 国，看它为什么没被选中）</summary>
-            <div v-for="c in st.planCandidates" :key="c.country" class="t-alt t-cand-row">
-              <span class="t-alt-n">{{ st.countryFlag(c.country) }}</span>
-              <span class="t-alt-what">
-                <img class="t-icon" :src="iconOf(c.itemId)" :alt="c.name" loading="lazy">
-                {{ st.countryName(c.country) }} · {{ c.name }}<span class="t-mul">× {{ c.units }}</span>
-                <span class="t-tag">{{ c.kind === 'in-stock' ? '现在有货' : '等补货' }}</span>
-                <template v-if="c.idleMs >= 60_000"><span class="t-tag warn">先等 {{ fmtDuration(Math.round(c.idleMs / 1000)) }}</span></template>
-                <span class="t-alt-pp">买 {{ fmtMoney(c.buyPrice) }} · 回收 {{ c.cityPrice === null ? '不收' : fmtMoney(c.cityPrice) }} · 市价 {{ fmtMoney(c.marketPrice) }}</span>
-              </span>
-              <div class="t-nums">
-                <span class="num dim">{{ fmtMoney(c.cost) }}</span>
-                <span class="num" :class="signOf(c.profit)">{{ signed(c.profit) }}</span>
-                <span class="num dim">{{ clock(c.land) }} 落地 · {{ signed(c.ppm) }}/分 · {{ fmtPct(c.hit) }}</span>
-              </div>
-            </div>
-            <div v-if="st.planMissing.length" class="t-cand-row dim">
-              该口径下一件都没有：{{ st.planMissing.map(st.countryName).join('、') }}
-            </div>
-            <div class="dim t-cand-note">
-              每国只列它自己最好的那一趟，互不占用库存；行程是拿这些候选按「每趟占用时间里的总利润」往前推的。
-            </div>
-          </details>
-          <div class="dim t-rank-note" style="margin:6px 0 0">
-            候选池 = 各计划国家商店的在售物品（每国一份 /shop + 一份 /forecasts，各约 5–56 KB）；每件利润用与看板同一个卖价口径（取高 = 商店收价 vs 玩家价 × (1−折价)），所以两边数字对得上。
-          </div>
         </div>
       </section>
 
@@ -314,6 +172,14 @@
               </select>
               <input v-if="st.landMode === 'custom'" class="in t-in" type="datetime-local" aria-label="手选落地时刻"
                 :value="customLocal" @change="onCustomAt">
+            </div>
+            <!-- 原来「下一站」卡上那行「当前国家最好一趟」压成这里的一行小字（零额外请求，数据就是这张表） -->
+            <div class="dim t-rank-note">
+              <template v-if="bestHere">
+                本页最好：{{ bestHere.item.name }} × {{ bestHere.units }} · {{ signed(bestHere.total) }}（{{ signed(bestHere.ppm) }}/分）
+                <template v-if="st.flightMinutes && st.landAt"> · {{ clock(st.landAt - st.flightMinutes * 60000) }} 起飞 · {{ clock(st.landAt) }} 落地</template>
+              </template>
+              <template v-else>这个国家按当前口径没有正利润的货——换个国家，或把卖价改成「玩家」</template>
             </div>
 
             <div class="t-params">
@@ -398,21 +264,27 @@
               <span class="spacer"></span>
               <span class="badge">按每分钟利润</span>
             </div>
-            <div class="dim t-rank-note">bazaar 买入 → 外国商店卖出</div>
+            <div class="dim t-rank-note">bazaar 买入 → 外国商店卖出 · 点物品名去 weav3r 看买盘（只跳转，不代买）</div>
             <div v-if="!st.groupedRanks.length" class="t-empty dim">没有哪个外国商店比 bazaar 收得更高。</div>
             <div v-else class="t-ranks">
               <template v-for="g in st.groupedRanks" :key="g.country">
                 <div class="t-rank-grp">
                   <span class="t-rank-grp-t">{{ st.countryName(g.country) }}</span>
                   <span class="dim">{{ g.rows.length }} 条 · 最好 {{ signed(g.rows[0].total) }}</span>
-                  <span v-if="g.country === st.nextCountry" class="badge b-blue">下一站</span>
+                  <span v-if="g.country === st.flyingTo" class="badge b-blue">在飞</span>
                 </div>
-                <div v-for="(r, i) in g.rows.slice(0, 3)" :key="r.item_id" class="t-rk" :class="{ 'is-next': g.country === st.nextCountry }">
+                <div v-for="(r, i) in g.rows.slice(0, 3)" :key="r.item_id" class="t-rk" :class="{ 'is-next': g.country === st.flyingTo }">
                   <span class="t-rk-pos">{{ String(i + 1).padStart(2, '0') }}</span>
                   <div class="t-rk-main">
-                    <div class="t-rk-nm">{{ r.name }}<span class="t-type">{{ r.type }}</span></div>
+                    <div class="t-rk-nm">
+                      <img class="t-icon" :src="iconOf(r.item_id)" :alt="r.name" loading="lazy">
+                      <a class="t-rk-link" :href="w3bItemUrl(r.item_id)" target="_blank" rel="noopener"
+                        :title="`在 weav3r.dev 看 ${r.name} 的买盘（只跳转，不代你买卖）`">{{ r.name }}<span class="t-rk-ext">↗</span></a>
+                      <span class="t-type">{{ r.type }}</span>
+                    </div>
                     <div class="o-sub">
-                      {{ r.cost_source === 'market' ? '市价买入' : 'bazaar 买入 ' + fmtMoney(r.cost) }}
+                      买 <b>{{ fmtMoney(r.cost) }}</b>（{{ r.cost_source === 'market' ? '市价' : 'bazaar' }}）
+                      · 卖 <b>{{ fmtMoney(r.pays) }}</b>
                       <template v-if="r.listed !== null"> · 挂单 {{ r.listed }}</template>
                     </div>
                   </div>
@@ -440,7 +312,9 @@
 </template>
 
 <script setup lang="ts">
-// 飞花页（docs/飞花/需求文档.md §4 A 档）：只读看板 = 站位条 + 下一站 + 商店表 + 出口排行。
+// 飞花页（docs/飞花/需求文档.md §4 A 档）：只读看板 = 站位条 + 单趟推荐 + 商店表 + 出口排行。
+// v0.20.0：删掉「下一站」卡与「行程 · 今天接下来」（同名两义、与单趟推荐重复、数据零独占），
+// 「打开 Torn Travel」搬到站位条；「当前国家最好一趟」压成商店表卡头一行小字。
 // 布局沿用 .page/.page-section/.page-footer；表格走 ShellTable（UI 规范 §1.5）。
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
@@ -451,7 +325,7 @@ import { useTravelStore, type LandMode } from '../lib/stores/travel';
 import { fmtInt, fmtMoney, fmtShort, fmtPct, fmtClock, fmtDuration } from '../lib/utils/format';
 import { localInputOf, parseLocalInput } from '../lib/utils/timezone';
 import { toast } from '../components/toast';
-import { cashFor, type ShopRow, type ShopSort } from '../lib/travel';
+import { w3bItemUrl, type ShopRow, type ShopSort, type TripSort } from '../lib/travel';
 import { itemIconUrl } from '../lib/economy';
 
 const st = useTravelStore();
@@ -475,7 +349,8 @@ const TIPS: Record<string, string> = {
 
 const shell = computed(() => tableShell(COLS, { sortKey: st.sort, sortDir: st.sort === 'name' ? 1 : 2, tips: TIPS }));
 
-const best = computed<ShopRow | null>(() => {
+/** 当前国家按 ppm 最好的一趟（原来「下一站」卡的全部内容，现在只是卡头一行小字） */
+const bestHere = computed<ShopRow | null>(() => {
   const list = st.rows.filter((r) => (r.margin || 0) > 0);
   if (!list.length) return null;
   return list.reduce((a, b) => ((b.ppm || 0) > (a.ppm || 0) ? b : a));
@@ -489,7 +364,7 @@ const whereLead = computed(() => {
 
 const whereText = computed(() => {
   const dest = st.leg?.destination;
-  if (!dest) return '可以按下一站起飞';
+  if (!dest) return '可以起飞了';
   return dest === 'Torn' ? '飞回 Torn' : `已到 ${st.countryName(dest)}`;
 });
 
@@ -499,15 +374,13 @@ const ageText = computed(() => {
   return '读数 ' + (age < 60_000 ? Math.round(age / 1000) + ' 秒前' : fmtDuration(age / 1000) + ' 前');
 });
 
-const endAt = computed(() => st.now + (st.oracleCfg?.end_hours || 8) * 3600_000);
 const overridden = computed(() => !!(st.overrides.capacity || st.overrides.travelType || st.overrides.sellTo || st.overrides.haircutPct));
 
 /** datetime-local 的值按「展示时区」写，不按浏览器本地时区——否则配置北京时区但浏览器在 UTC 时会差 8 小时 */
 const customLocal = computed(() => (st.customAt ? localInputOf(st.customAt) : ''));
 
 /** 单趟推荐的大卡片：就是下方列表的第 1 条（store 里同源，页面不再自己挑一次） */
-const hero = computed(() => st.oneHero);
-const planCash = computed(() => cashFor(st.plan.legs));
+const hero = computed(() => st.tripHero);
 
 /**
  * 时间展示统一走 format.ts（默认按设置里的 IANA 时区，北京时间），不在页面自己算偏移。
@@ -523,20 +396,18 @@ function clock(t: number | null): string {
 }
 const countdown = (ms: number): string => fmtDuration(Math.ceil(Math.max(0, ms) / 1000));
 
-/** 往返时长（D28）：单程票就没有回程那一段 */
-type TripLen = { depart: number; land: number; homeAgain: number; oneWay: boolean };
-const tripLen = (c: TripLen): string =>
-  (c.oneWay ? '单程 ' : '往返 ') + fmtDuration(Math.round(st.roundTripMs(c) / 1000));
+/** 往返时长（D28）：从起飞到回城，含落地买货/等补货 */
+type TripLen = { depart: number; land: number; homeAgain: number };
+const tripLen = (c: TripLen): string => '往返 ' + fmtDuration(Math.round(st.roundTripMs(c) / 1000));
 /** 悬停看拆解：去程 / 落地买货或等补货 / 回程（回程与去程同一段航程） */
 function tripBreak(c: TripLen): string {
   const out = Math.round((c.land - c.depart) / 60_000);
-  if (c.oneWay) return `去程 ${out} 分钟，这一趟不再回城`;
   const stay = Math.round((c.homeAgain - c.land) / 60_000);
   return `去程 ${out} 分钟 · 落地买货/等补货 ${stay} 分钟 · 回程 ${out} 分钟`;
 }
 /** 换排序：只重排手里的池子，不重新联网（下次点「算单趟」按新口径重取） */
-function onOneSort(e: Event): void {
-  st.setOneSort((e.target as HTMLSelectElement).value as typeof st.oneSort);
+function onTripSort(e: Event): void {
+  st.setTripSort((e.target as HTMLSelectElement).value as TripSort);
 }
 
 /** 物品图标：Torn 官方 id 规则直链（展示资源，不是请求接口） */
@@ -557,17 +428,6 @@ function onSortKey(key: string): void {
   const map: Record<string, ShopSort> = { name: 'name', margin: 'margin', restock: 'restock', stock: 'stock' };
   if (map[key]) st.setSort(map[key]);
 }
-function selected(code: string): boolean {
-  return st.planCountries.length ? st.planCountries.includes(code) : true;
-}
-function toggleCountry(code: string): void {
-  const all = st.countries.map((c) => c.code);
-  const base = st.planCountries.length ? st.planCountries.slice() : all.slice();
-  const next = base.includes(code) ? base.filter((c) => c !== code) : [...base, code];
-  // 全选时回落到「空 = 全部」，避免存一份和 all 完全相同的名单
-  void st.setPlanCountries(next.length === all.length ? [] : next);
-}
-
 function onLandMode(e: Event): void { st.setLandMode((e.target as HTMLSelectElement).value as LandMode); }
 function onCustomAt(e: Event): void {
   const at = parseLocalInput((e.target as HTMLInputElement).value);

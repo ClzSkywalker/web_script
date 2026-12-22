@@ -1,18 +1,16 @@
-// 飞花页状态（docs/飞花/需求文档.md §4/§5）：数据编排 + 本地覆盖参数 + 行程
+// 飞花页状态（docs/飞花/需求文档.md §4/§5）：数据编排 + 本地覆盖参数 + 单趟推荐
 //
 // 数据分工（D2）：官方 API 提供旅行状态/冷却；Torn Oracle 提供商店库存、补货窗口、落地概率、出口排行。
 // 设置分工（D13）：Oracle /settings 只读当默认值，本地只做覆盖、绝不写回。
 // 刷新节奏（§8）：商店 15 s、预测 30 s（api 层缓存）、出口排行 60 s；页面不可见时不轮询。
+// 候选池取数（逐国 /shop + /forecasts）在应用层 lib/app/travel.ts——store 只留展示态与冻结结果。
 import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
-import { fmtTimeMs } from '../utils/format';
 import {
-  Oracle, capacityFor, candidatesAt, exportRows, groupByCountry, marginPerItem, MAX_ONE_OPTIONS, MAX_ONE_POOL, ONE_SORTS,
-  oneOptions, planDay, prepareFromShops, rankCandidates, roundTripMs, shopRows, totals, unitSell,
-  STALE_SHELF_MS, friendlyOracle, OracleError,
-  type Candidate, type Country, type ExportComputed, type ExportRow, type ForecastBatch, type Leg, type OneSort, type PlanCfg,
-  type PlanPrep, type Shop, type ShopRow, type WaitMode,
-  type ShopSort, type TravelConfig,
+  Oracle, TRIP_SORTS, MAX_TRIP_OPTIONS, MAX_TRIP_POOL, rankCandidates, roundTripMs, shopRows, tripOptions,
+  exportRows, groupByCountry, STALE_SHELF_MS, friendlyOracle, OracleError,
+  type Country, type ExportComputed, type ExportRow, type ForecastBatch, type PoolItem, type PoolOpts,
+  type Shop, type ShopRow, type ShopSort, type TravelConfig, type TripCfg, type TripOption, type TripSort,
 } from '../travel';
 import { browser } from '#imports';
 import { API } from '../core/api';
@@ -21,6 +19,7 @@ import { CACHE_POLICIES } from '../core/cachePolicies';
 import { getSetting, setSetting } from '../core/db';
 import { logger } from '../core/log';
 import { mirrorCredentials } from '../app/credentialsBackup';
+import { buildPool, ensurePool, type PoolState } from '../app/travel';
 
 const log = logger('travel');
 
@@ -32,20 +31,13 @@ const SHOP_MS = 15_000;
 const EXPORTS_MS = 60_000;
 const OVERRIDE_KEY = 'travel.overrides';
 const COUNTRY_KEY = 'travel.country';
-const PLAN_MODE_KEY = 'travel.planMode';
-const ONE_SORT_KEY = 'travel.oneSort';
-const PLAN_COUNTRIES_KEY = 'travel.planCountries';
+/** 存储键沿用旧名：改名 = 用户勾选的国家丢失（功能上早已不是「排行程」） */
+const POOL_COUNTRIES_KEY = 'travel.planCountries';
+const TRIP_SORT_KEY = 'travel.oneSort';
 /** 快照最长能顶多久上屏：超过 10 分钟宁可显示"读取中"，也不拿旧库存冒充现价（§8） */
 const SHELF_PAINT_MS = 10 * 60_000;
-const PLAN_BATCH_MS = 60_000;   // 各国预测的复用窗口（服务端 max-age=30，取 60 秒免抖动）
-const PLAN_SHOP_MS = 60_000;    // 行程用的各国商店快照复用窗口（与预测同一节奏，避免库存/预测错位）
-/** 取数据的把握门槛：故意压低（25%），判决仍用 landing_target。见 D19 —— 服务器对够不上
- *  门槛的物品**整行返回 null**，用 75% 去要数据等于让服务器替我们删掉"等一会儿就够格"的货 */
-const FETCH_TARGET = 0.25;
 
 export type LandMode = 'trip' | 'now' | 'custom';
-/** 行程起点：立即出发（当成在家） / 按当前状态（在飞、在海外都算进去） */
-export type PlanMode = 'now' | 'state';
 
 export interface TravelOverrides {
   capacity?: number;
@@ -65,10 +57,6 @@ export interface TravelOverrides {
   maxDrugWait?: number;
   /** 回城比冷却结束晚多少分钟内仍算赶上吃药（分钟，默认 30） */
   doseGrace?: number;
-  /** 等待策略：立即出发 / 利润优先 / 平衡（默认利润优先） */
-  waitMode?: WaitMode;
-  /** 两次出发之间最多等多久（分钟，默认 30）；now 模式忽略 */
-  maxWait?: number;
   /** 「这一趟」的出发窗：0 = 立即出发；N = 最多等 N 分钟再飞（默认 0） */
   oneWait?: number;
 }
@@ -82,10 +70,6 @@ export interface TravelLeg {
 
 /** 落 IndexedDB 前转成普通对象：响应式代理会触发 DataCloneError（could not be cloned） */
 const plain = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
-
-const clock = (t: number | null): string => (t
-  ? fmtTimeMs(t)
-  : '—');
 
 export const useTravelStore = defineStore('travel', () => {
   // ── 账号 ──
@@ -105,13 +89,12 @@ export const useTravelStore = defineStore('travel', () => {
   const sort = ref<ShopSort>('margin');
   const landMode = ref<LandMode>('trip');
   const customAt = ref<number | null>(null);
-  const planMode = ref<PlanMode>('now');
-  /** 参与排行程的国家（空 = 全部）；用户可以把不想飞的国家剔掉 */
-  const planCountries = ref<string[]>([]);
-  const planBatches = ref<Record<string, { batch: ForecastBatch; at: number }>>({});
-  /** 行程用的各国商店快照：候选池 = 每国在售全量物品（不是 /exports 的合同表） */
-  const planShops = ref<Record<string, { shop: Shop; at: number }>>({});
-  const planStage = ref('');
+  /** 参与推荐的国家（空 = 全部）；用户可以把不想飞的国家剔掉 */
+  const poolCountries = ref<string[]>([]);
+  const poolBatches = ref<PoolState['batches']>({});
+  /** 推荐用的各国商店快照：候选池 = 每国在售全量物品（不是 /exports 的合同表） */
+  const poolShops = ref<PoolState['shops']>({});
+  const poolStage = ref('');
   const loading = ref(false);
   const refreshing = ref(false);
   const error = ref<string | null>(null);
@@ -169,193 +152,47 @@ export const useTravelStore = defineStore('travel', () => {
     return exportRows(exportsRows.value, cfg.value, byCountry);
   });
 
-  const nextCountry = computed<string | null>(() => {
-    if (leg.value?.destination && countries.value.some((c) => c.code === leg.value?.destination)) {
-      return leg.value.destination;
-    }
-    return ranks.value[0]?.country ?? country.value ?? null;
+  /** 出口排行置顶的国家：只在「真的在飞」时有意义（下一站卡已删，不再拿排行第一名冒充） */
+  const flyingTo = computed<string | null>(() => {
+    const dest = leg.value?.destination;
+    return dest && countries.value.some((c) => c.code === dest) ? dest : null;
   });
 
-  const groupedRanks = computed(() => groupByCountry(ranks.value, nextCountry.value));
+  const groupedRanks = computed(() => groupByCountry(ranks.value, flyingTo.value));
 
   const shopAge = computed(() => (shop.value?.observed_at ? now.value - Date.parse(shop.value.observed_at) : null));
   const stale = computed(() => shopAge.value !== null && shopAge.value > STALE_SHELF_MS);
 
-  /** 行程从哪一刻开始：立即出发 = 现在；按当前状态 = 先把手上的航程走完 */
-  const planStart = computed<number>(() => {
-    if (planMode.value === 'now') return now.value;
-    const dest = leg.value?.destination;
-    const arrive = leg.value?.arrivalAt;
-    if (dest === 'Torn' && arrive) return arrive;
-    if (dest && arrive) return arrive + (flightMinutes.value || 0) * 60_000;
-    return now.value;
-  });
-
-  /** 行程开始前你已经花掉的那一段（「按当前状态」时的一句交代） */
-  const planLead = computed<string | null>(() => {
-    if (planMode.value === 'now') return null;
-    const dest = leg.value?.destination;
-    const arrive = leg.value?.arrivalAt;
-    if (dest === 'Torn' && arrive) return `正在飞回 Torn：${clock(arrive)} 落地后开始排`;
-    if (dest && arrive) {
-      const home = arrive + (flightMinutes.value || 0) * 60_000;
-      return `现在在 ${countryName(dest)}：落地买货，${clock(home)} 回 Torn，之后按家里排`;
-    }
-    return '现在在 Torn，按家里排';
-  });
-
-  /** 计划国家里已拿到预测的批次 → 规划输入（看板与行程共用这一份） */
-  const planPreps = computed<PlanPrep[]>(() => {
-    const shops: Shop[] = [];
-    const batches: ForecastBatch[] = [];
-    for (const c of planCodes.value) {
-      const s = planShops.value[c]?.shop;
-      const b = planBatches.value[c]?.batch;
-      if (!s || !b) continue;                    // 商店或预测缺一份，这国不参与
-      shops.push(s);
-      batches.push(b);
-    }
-    if (!batches.length) return [];
-    return prepareFromShops(shops, batches, {
-      sellTo: overrides.value.sellTo ?? oracleCfg.value?.sell_to ?? 'best',
-      haircutPct: overrides.value.haircutPct ?? oracleCfg.value?.haircut_pct ?? 5,
-      itemTypes: overrides.value.itemTypes ?? oracleCfg.value?.item_types ?? [],
-      minMargin: overrides.value.minMargin ?? oracleCfg.value?.min_margin ?? 0,
-      maxCost: overrides.value.maxCost ?? oracleCfg.value?.max_cost ?? 0,
-    });
-  });
-
-  // ── 行程：只在用户点「算行程」时算一次，不跟着时钟实时重算（D21） ──
-  interface PlanResultStored {
-    legs: Leg[];
-    profit: number;
-    homeAt: number | null;
-    note: string | null;
-    candidates: Candidate[];
-    missing: string[];
-    /** 算于何时（ms）与当时的参数指纹：参数一动就标「已过期」，不自动重排 */
-    at: number;
-    signature: string;
-    hours: number;
-  }
-  const planResult = ref<PlanResultStored | null>(null);
-  const planRunning = ref(false);
-  /** 计算已跑了多久（秒）：按钮上显示，免得"转圈不知道在等什么" */
-  const planElapsed = ref(0);
-
-  /** 「单趟推荐」是独立的一次计算：只推荐一趟，不接后续（D22） */
-  interface OneResultStored {
-    /** 合格选项池（按算的那一刻的排序口径取前 MAX_ONE_POOL 条）：大卡片和列表都从这里出 */
-    alts: Candidate[];
-    missing: string[];
-    note: string | null;
-    at: number;
-    waitMin: number;
-    signature: string;
-  }
-  const oneResult = ref<OneResultStored | null>(null);
-  const oneRunning = ref(false);
-  const oneElapsed = ref(0);
-  /** 排序口径（D28）：默认每分钟收益；切换只在前端重排那份池子，不重新联网 */
-  const oneSort = ref<OneSort>('ppm');
-  /** 列表 = 池子按当前排序切前十：换排序真的会换出别的货，不是把同一批 10 条换个顺序 */
-  const oneAlts = computed<Candidate[]>(() => (
-    rankCandidates(oneResult.value?.alts ?? [], oneSort.value).slice(0, MAX_ONE_OPTIONS)
-  ));
-  /** 大卡片 = 列表第 1 条：同一个池子、同一个排序口径。曾经另有一条「先比利润」的推荐线，默认口径下
-   *  大卡片和列表第 1 行各说各话（D30）——推荐不再有第二种算法 */
-  const oneHero = computed<Candidate | null>(() => oneAlts.value[0] ?? null);
-  const oneStale = computed<boolean>(() => (
-    !!oneResult.value && oneResult.value.signature !== planSignature.value
+  /** 参与推荐的国家代码：空 = 全部（与界面上的 chips 一致） */
+  const poolCodes = computed<string[]>(() => (
+    poolCountries.value.length ? poolCountries.value : countries.value.map((c) => c.code)
   ));
 
-  /** 拉齐计划国家的商店 + 预测，建成规划输入；缺的国家单独点名 */
-  async function collectPlanInputs(): Promise<{ preps: PlanPrep[]; missing: string[] }> {
-    await ensurePlanBatches(true);
-    const shops: Shop[] = [];
-    const batches: ForecastBatch[] = [];
-    for (const c of planCodes.value) {
-      const snap = planShops.value[c]?.shop;
-      const b = planBatches.value[c]?.batch;
-      if (!snap || !b) continue;
-      shops.push(snap);
-      batches.push(b);
-    }
-    if (!batches.length) return { preps: [], missing: planCodes.value.slice() };
-    const preps = prepareFromShops(shops, batches, {
-      sellTo: overrides.value.sellTo ?? oracleCfg.value?.sell_to ?? 'best',
-      haircutPct: overrides.value.haircutPct ?? oracleCfg.value?.haircut_pct ?? 5,
-      itemTypes: overrides.value.itemTypes ?? oracleCfg.value?.item_types ?? [],
-      minMargin: overrides.value.minMargin ?? oracleCfg.value?.min_margin ?? 0,
-      maxCost: overrides.value.maxCost ?? oracleCfg.value?.max_cost ?? 0,
-    });
-    const have = new Set(preps.map((p) => p.country));
-    return { preps, missing: planCodes.value.filter((c) => !have.has(c)) };
-  }
-
-  /** 排程配置；`waitMin` 给了就按「这一趟」的出发窗收窄（不跟随全局等待模式） */
-  function basePlanCfg(waitMin?: number): PlanCfg {
+  /** 单趟推荐用的配置：只含真正影响「这一趟」的参数 */
+  function tripCfg(waitMin: number): TripCfg {
     return {
-      now: planStart.value,
-      cash: null,
+      now: now.value,
       capacity: cfg.value.capacity,
       extraSlots: cfg.value.extraSlots,
       extraType: cfg.value.extraType,
-      endTime: Math.max(planStart.value, now.value) + planHours() * 3600_000,
-      waitMode: waitMin === undefined ? (overrides.value.waitMode ?? 'profit') : 'profit',
-      maxWaitMs: (waitMin === undefined
-        ? Math.min(480, Math.max(0, overrides.value.maxWait ?? 30))
-        : Math.min(480, Math.max(0, waitMin))) * 60_000,
+      maxWaitMs: Math.min(480, Math.max(0, waitMin)) * 60_000,
+      deadlineMs: now.value + tripHours() * 3600_000,
       minHit: Math.min(99, Math.max(0, overrides.value.landingTarget ?? oracleCfg.value?.landing_target ?? 75)) / 100,
       doseClearAt: (overrides.value.drugPriority && drugCooldownSecs.value > 0)
         ? now.value + drugCooldownSecs.value * 1000 : null,
       maxDrugWaitMs: (overrides.value.maxDrugWait ?? 30) * 60_000,
       doseGraceMs: (overrides.value.doseGrace ?? 30) * 60_000,
+      cash: null,
     };
   }
 
-  /** 点「算单趟」：拉一次数据，算出这一趟的全部合格选项（含药品冷却）；大卡片就是排第 1 的那条，结果单独冻着 */
-  async function runOneNow(): Promise<void> {
-    if (!haveToken.value || oneRunning.value) return;
-    oneRunning.value = true;
-    oneElapsed.value = 0;
-    const startedAt = Date.now();
-    const ticker = setInterval(() => { oneElapsed.value = Math.round((Date.now() - startedAt) / 1000); }, 1000);
-    try {
-      const waitMin = Math.min(480, Math.max(0, overrides.value.oneWait ?? 0));
-      const { preps, missing } = await collectPlanInputs();
-      const alts = preps.length ? oneOptions(preps, basePlanCfg(waitMin), { sort: oneSort.value, limit: MAX_ONE_POOL }) : [];
-      oneResult.value = {
-        alts,
-        missing,
-        note: preps.length
-          ? (alts.length ? null : `出发窗 ${waitMin} 分钟内没有一趟能达到落地下限`)
-          : (planStage.value || '勾选的国家里没有正利润的货'),
-        at: Date.now(),
-        waitMin,
-        signature: planSignature.value,
-      };
-    } catch (e) {
-      log.warn('排这一趟失败', (e as Error).message);
-      oneResult.value = {
-        alts: [], missing: planCodes.value.slice(),
-        note: e instanceof OracleError ? friendlyOracle(e.code) : (e as Error).message,
-        at: Date.now(), waitMin: overrides.value.oneWait ?? 0, signature: planSignature.value,
-      };
-    } finally {
-      clearInterval(ticker);
-      oneRunning.value = false;
-    }
-  }
-
-  /** 规划跨度（小时）：参数弹窗的「排到几小时后」 */
-  function planHours(): number {
+  /** 只看多少小时内能回城：参数弹窗的「只看 N 小时内能回城的趟」 */
+  function tripHours(): number {
     return overrides.value.endHours ?? oracleCfg.value?.end_hours ?? 8;
   }
 
-  /** 参与排程的参数指纹：任何一项变了，旧结果就过期 */
-  const planSignature = computed<string>(() => JSON.stringify({
-    planMode: planMode.value,
+  /** 影响推荐结果的参数指纹：任何一项变了，旧结果就标「参数已改」 */
+  const poolSignature = computed<string>(() => JSON.stringify({
     endHours: overrides.value.endHours ?? oracleCfg.value?.end_hours ?? 8,
     capacity: cfg.value.capacity,
     extraSlots: cfg.value.extraSlots,
@@ -367,152 +204,126 @@ export const useTravelStore = defineStore('travel', () => {
     maxCost: overrides.value.maxCost ?? oracleCfg.value?.max_cost ?? 0,
     landingTarget: overrides.value.landingTarget ?? oracleCfg.value?.landing_target ?? 0.75,
     landingFloor: overrides.value.landingFloor ?? oracleCfg.value?.landing_floor ?? 0.25,
-    waitMode: overrides.value.waitMode ?? 'profit',
-    maxWait: overrides.value.maxWait ?? 30,
     oneWait: overrides.value.oneWait ?? 0,
     dose: [overrides.value.drugPriority ?? false, overrides.value.maxDrugWait ?? 30, overrides.value.doseGrace ?? 30],
     itemTypes: overrides.value.itemTypes ?? oracleCfg.value?.item_types ?? [],
-    countries: planCodes.value,
+    aim: oracleCfg.value?.landing_aim ?? '',
+    countries: poolCodes.value,
   }));
 
-  const planStale = computed<boolean>(() => (
-    !!planResult.value && planResult.value.signature !== planSignature.value
+  // ── 单趟推荐：只在用户点「算单趟」时算一次，不跟着时钟实时重算（D21/D22） ──
+  interface TripResultStored {
+    /** 合格选项池（按算的那一刻的排序口径取前 MAX_TRIP_POOL 条）：大卡片和列表都从这里出 */
+    options: TripOption[];
+    /** 该口径下一件都没有的国家（不含读取失败的） */
+    missing: string[];
+    /** 这次读取失败的国家（Oracle 报错/断网），与「没有正利润的货」分开显示 */
+    failed: string[];
+    note: string | null;
+    at: number;
+    waitMin: number;
+    signature: string;
+  }
+  const tripResult = ref<TripResultStored | null>(null);
+  const tripRunning = ref(false);
+  /** 计算已跑了多久（秒）：按钮上显示，免得"转圈不知道在等什么" */
+  const tripElapsed = ref(0);
+  /** 排序口径（D28）：默认每分钟收益；切换只在前端重排那份池子，不重新联网 */
+  const tripSort = ref<TripSort>('ppm');
+  /** 列表 = 池子按当前排序切前十：换排序真的会换出别的货，不是把同一批 10 条换个顺序 */
+  const tripAlts = computed<TripOption[]>(() => (
+    rankCandidates(tripResult.value?.options ?? [], tripSort.value).slice(0, MAX_TRIP_OPTIONS)
+  ));
+  /** 大卡片 = 列表第 1 条：同一个池子、同一个排序口径。曾经另有一条「先比利润」的推荐线，默认口径下
+   *  大卡片和列表第 1 行各说各话（D30）——推荐不再有第二种算法 */
+  const tripHero = computed<TripOption | null>(() => tripAlts.value[0] ?? null);
+  const tripStale = computed<boolean>(() => (
+    !!tripResult.value && tripResult.value.signature !== poolSignature.value
   ));
 
-  /** 展示用的行程：没有结果就是空，绝不在渲染期重算 */
-  const plan = computed<{ legs: Leg[]; profit: number; homeAt: number | null; note: string | null }>(() => (
-    planResult.value
-      ? { legs: planResult.value.legs, profit: planResult.value.profit, homeAt: planResult.value.homeAt, note: planResult.value.note }
-      : { legs: [], profit: 0, homeAt: null, note: null }
-  ));
-  const planCandidates = computed<Candidate[]>(() => planResult.value?.candidates ?? []);
-  const planMissing = computed<string[]>(() => planResult.value?.missing ?? []);
+  /** 候选池的取数参数（卖价口径与筛选一起下发给应用层） */
+  function poolOpts(): PoolOpts {
+    return {
+      sellTo: overrides.value.sellTo ?? oracleCfg.value?.sell_to ?? 'best',
+      haircutPct: overrides.value.haircutPct ?? oracleCfg.value?.haircut_pct ?? 5,
+      itemTypes: overrides.value.itemTypes ?? oracleCfg.value?.item_types ?? [],
+      minMargin: overrides.value.minMargin ?? oracleCfg.value?.min_margin ?? 0,
+      maxCost: overrides.value.maxCost ?? oracleCfg.value?.max_cost ?? 0,
+    };
+  }
 
-  /** 点「算行程」：先把商店/预测补齐，再跑一次规划器，结果冻在这里 */
-  async function runPlanNow(): Promise<void> {
-    if (!haveToken.value || planRunning.value) return;
-    planRunning.value = true;
-    planElapsed.value = 0;
+  /** 拉齐参与国家的商店 + 预测（应用层），再组装成候选池；缺的国家 / 读取失败的国家分开点名 */
+  async function loadPool(force: boolean): Promise<{
+    items: PoolItem[]; missing: string[]; failed: string[]; error: string | null;
+  }> {
+    if (!haveToken.value) return { items: [], missing: [], failed: [], error: null };
+    const floor = overrides.value.landingFloor ?? oracleCfg.value?.landing_floor ?? 0.25;
+    const target = (overrides.value.landingTarget ?? oracleCfg.value?.landing_target ?? 75) / 100;
+    const state: PoolState = { shops: poolShops.value, batches: poolBatches.value };
+    const next = await ensurePool(state, {
+      codes: poolCodes.value,
+      travelType: cfg.value.travelType,
+      floor,
+      target,
+      aim: oracleCfg.value?.landing_aim === 'restock' ? '1' : undefined,
+      force,
+      onStage: (text) => { poolStage.value = text; },
+      countryName,
+    });
+    poolShops.value = next.shops;
+    poolBatches.value = next.batches;
+    const pool = buildPool({ shops: next.shops, batches: next.batches }, poolCodes.value, poolOpts());
+    return { ...pool, failed: next.failed, error: next.error };
+  }
+
+  /** 点「算单趟」：拉一次数据，算出这一趟的全部合格选项（含药品冷却）；大卡片就是排第 1 的那条 */
+  async function runTrip(): Promise<void> {
+    if (!haveToken.value || tripRunning.value) return;
+    tripRunning.value = true;
+    tripElapsed.value = 0;
     const startedAt = Date.now();
-    const ticker = setInterval(() => { planElapsed.value = Math.round((Date.now() - startedAt) / 1000); }, 1000);
+    const ticker = setInterval(() => { tripElapsed.value = Math.round((Date.now() - startedAt) / 1000); }, 1000);
     try {
-      await ensurePlanBatches(true);
-      const shops: Shop[] = [];
-      const batches: ForecastBatch[] = [];
-      for (const c of planCodes.value) {
-        const snap = planShops.value[c]?.shop;
-        const b = planBatches.value[c]?.batch;
-        if (!snap || !b) continue;
-        shops.push(snap);
-        batches.push(b);
+      const waitMin = Math.min(480, Math.max(0, overrides.value.oneWait ?? 0));
+      // force=false：60 秒内的快照直接复用（参数变了由 poolSig 判过期），
+      // 免得每点一次都重拉 11 国 ≈ 22 次请求 / 600 KB
+      const { items, missing, failed, error } = await loadPool(false);
+      const options = items.length ? tripOptions(items, tripCfg(waitMin), { sort: tripSort.value, limit: MAX_TRIP_POOL }) : [];
+      const failedSet = new Set(failed);
+      const codes = poolCodes.value;
+      let note: string | null = null;
+      if (!items.length) {
+        if (failed.length && failed.length >= codes.length) {
+          note = `Torn Oracle 读取失败：${error || '未知错误'}`;
+        } else if (failed.length) {
+          note = `没有可推荐的货：${failed.map(countryName).join('、')} 读取失败（${error || '未知错误'}）`;
+        } else {
+          note = '勾选的国家里没有正利润的货';
+        }
+      } else if (!options.length) {
+        note = `出发窗 ${waitMin} 分钟内没有一趟符合条件（落地下限 / 回城窗口 / 药品冷却）`;
       }
-      if (!batches.length) {
-        planResult.value = {
-          legs: [], profit: 0, homeAt: null,
-          note: planStage.value || '还没有预测数据——点「算行程」会先拉一次商店与预测',
-          candidates: [], missing: planCodes.value.slice(), at: Date.now(),
-          signature: planSignature.value, hours: 8,
-        };
-        return;
-      }
-
-      const preps = prepareFromShops(shops, batches, {
-        sellTo: overrides.value.sellTo ?? oracleCfg.value?.sell_to ?? 'best',
-        haircutPct: overrides.value.haircutPct ?? oracleCfg.value?.haircut_pct ?? 5,
-        itemTypes: overrides.value.itemTypes ?? oracleCfg.value?.item_types ?? [],
-        minMargin: overrides.value.minMargin ?? oracleCfg.value?.min_margin ?? 0,
-        maxCost: overrides.value.maxCost ?? oracleCfg.value?.max_cost ?? 0,
-      });
-      const have = new Set(preps.map((p) => p.country));
-      const missing = planCodes.value.filter((c) => !have.has(c));
-
-      const cfgNow: PlanCfg = {
-        now: planStart.value,
-        cash: null,
-        capacity: cfg.value.capacity,
-        extraSlots: cfg.value.extraSlots,
-        extraType: cfg.value.extraType,
-        endTime: Math.max(planStart.value, now.value) + planHours() * 3600_000,
-        waitMode: overrides.value.waitMode ?? 'profit',
-        maxWaitMs: Math.min(480, Math.max(0, overrides.value.maxWait ?? 30)) * 60_000,
-        minHit: Math.min(99, Math.max(0, overrides.value.landingTarget ?? oracleCfg.value?.landing_target ?? 75)) / 100,
-        doseClearAt: (overrides.value.drugPriority && drugCooldownSecs.value > 0)
-          ? now.value + drugCooldownSecs.value * 1000 : null,
-        maxDrugWaitMs: (overrides.value.maxDrugWait ?? 30) * 60_000,
-        doseGraceMs: (overrides.value.doseGrace ?? 30) * 60_000,
-      };
-
-      const hours = planHours();
-      const legs = preps.length ? planDay(preps, cfgNow) : [];
-      const t = totals(legs);
-      planResult.value = {
-        legs,
-        profit: t.profit,
-        homeAt: t.homeAt,
-        note: preps.length
-          ? (legs.length ? null : `未来 ${hours} 小时内没有一趟能达到落地下限`)
-          : '勾选的国家里没有正利润的货',
-        candidates: preps.length ? candidatesAt(preps, cfgNow) : [],
-        missing,
+      tripResult.value = {
+        options,
+        missing: missing.filter((c) => !failedSet.has(c)),
+        failed,
+        note,
         at: Date.now(),
-        signature: planSignature.value,
-        hours,
+        waitMin,
+        signature: poolSignature.value,
       };
     } catch (e) {
-      log.warn('排行程失败', (e as Error).message);
-      planResult.value = {
-        legs: [], profit: 0, homeAt: null,
+      log.warn('排这一趟失败', (e as Error).message);
+      tripResult.value = {
+        options: [], missing: [], failed: poolCodes.value.slice(),
         note: e instanceof OracleError ? friendlyOracle(e.code) : (e as Error).message,
-        candidates: [], missing: planCodes.value.slice(), at: Date.now(),
-        signature: planSignature.value, hours: planHours(),
+        at: Date.now(), waitMin: Math.min(480, Math.max(0, overrides.value.oneWait ?? 0)),
+        signature: poolSignature.value,
       };
     } finally {
       clearInterval(ticker);
-      planRunning.value = false;
+      tripRunning.value = false;
     }
-  }
-
-  /** 实际参与排行程的国家：用户勾选的；一个没勾 = 全部 */
-  const planCodes = computed<string[]>(() => (planCountries.value.length
-    ? planCountries.value.filter((c) => countries.value.some((x) => x.code === c))
-    : countries.value.map((c) => c.code)));
-
-  /** 逐国拉 /forecasts（单国约 56 KB / 2.6 s）：只拉勾选的国家，命中缓存就复用 */
-  async function ensurePlanBatches(force = false): Promise<void> {
-    if (!haveToken.value) return;
-    const codes = planCodes.value;
-    const staleShop = codes.filter((c) => force
-      || !planShops.value[c] || Date.now() - planShops.value[c].at > PLAN_SHOP_MS);
-    const missing = codes.filter((c) => force
-      || !planBatches.value[c] || Date.now() - planBatches.value[c].at > PLAN_BATCH_MS);
-    if (!missing.length && !staleShop.length) return;
-    const floor = overrides.value.landingFloor ?? oracleCfg.value?.landing_floor ?? 0.25;
-    const target = overrides.value.landingTarget ?? oracleCfg.value?.landing_target ?? 0.75;
-    const fetchTarget = Math.min(target / 100, FETCH_TARGET);
-    const aim = oracleCfg.value?.landing_aim === 'restock' ? '1' : undefined;
-    // 先把缺的商店快照补齐：候选池来自 /shop，不补就算不出这批货
-    for (let i = 0; i < staleShop.length; i += 1) {
-      const code = staleShop[i];
-      planStage.value = `读取商店 ${i + 1}/${staleShop.length}（${countryName(code)}）…`;
-      try {
-        const snap = await Oracle.shop(code);
-        planShops.value = { ...planShops.value, [code]: { shop: snap, at: Date.now() } };
-      } catch (e) {
-        log.warn('商店读取失败 ' + code, (e as Error).message);
-      }
-    }
-
-    for (let i = 0; i < missing.length; i += 1) {
-      const code = missing[i];
-      planStage.value = `读取预测 ${i + 1}/${missing.length}（${countryName(code)}）…`;
-      try {
-        const batch = await Oracle.forecasts(code, { travel: cfg.value.travelType, floor, target: fetchTarget, aim });
-        planBatches.value = { ...planBatches.value, [code]: { batch, at: Date.now() } };
-      } catch (e) {
-        log.warn('预测读取失败 ' + code, (e as Error).message);
-      }
-    }
-    planStage.value = '';
   }
 
   function countryName(code: string | null): string {
@@ -572,7 +383,7 @@ export const useTravelStore = defineStore('travel', () => {
     const code = target || 'mex';
     const useLand = landMode.value === 'trip' ? (leg.value?.arrivalAt || null) : null;
     const floor = overrides.value.landingFloor ?? oracleCfg.value?.landing_floor ?? 0.25;
-    const targetPct = Math.min((overrides.value.landingTarget ?? oracleCfg.value?.landing_target ?? 75) / 100, FETCH_TARGET);
+    const targetPct = Math.min((overrides.value.landingTarget ?? oracleCfg.value?.landing_target ?? 75) / 100, 0.25);
     const aimRestock = oracleCfg.value?.landing_aim === 'restock' ? '1' : '';
     // 快照的键就是这几个参数（落地时刻变了，预测就换了，不能拿旧的顶）
     const key = [code, cfg.value.travelType, useLand ?? '', floor, targetPct, aimRestock].join('|');
@@ -627,10 +438,9 @@ export const useTravelStore = defineStore('travel', () => {
     if (!haveToken.value) return;
     loading.value = true;
     try {
-      planMode.value = ((await getSetting<string>(PLAN_MODE_KEY, 'now')) === 'state') ? 'state' : 'now';
-      const savedSort = String((await getSetting<string>(ONE_SORT_KEY, 'ppm')) || 'ppm') as OneSort;
-      oneSort.value = ONE_SORTS.some((x) => x.id === savedSort) ? savedSort : 'ppm';
-      planCountries.value = plain((await getSetting<string[]>(PLAN_COUNTRIES_KEY, [])) || []);
+      const savedSort = String((await getSetting<string>(TRIP_SORT_KEY, 'ppm')) || 'ppm') as TripSort;
+      tripSort.value = TRIP_SORTS.some((x) => x.id === savedSort) ? savedSort : 'ppm';
+      poolCountries.value = plain((await getSetting<string[]>(POOL_COUNTRIES_KEY, [])) || []);
       const saved = plain((await getSetting<TravelOverrides>(OVERRIDE_KEY, {})) || {});
       if (Object.keys(saved).length && !Object.keys(overrides.value).length) overrides.value = saved;
 
@@ -651,12 +461,11 @@ export const useTravelStore = defineStore('travel', () => {
       leg.value = lg;
       drugCooldownSecs.value = cd;
       if (!country.value) country.value = await pickCountry();
-      // 商店卡先出（有 10 分钟内的快照就先画，网络在后台补），出口排行与计划数据都往后放
+      // 商店卡先出（有 10 分钟内的快照就先画，网络在后台补），出口排行与推荐数据都往后放
       await loadShop(country.value, false, true);
       void loadExports();
-      // 计划数据（每国 3–7 KB 商店 + 56 KB 预测）只在点「算行程 / 算这一趟」时拉（D21），
-      // 否则 15 秒一轮的 tick 会一直在后台读 7 个国家的商店与预测，界面看起来像"自己一直在加载"
-
+      // 候选池（每国 3–7 KB 商店 + 56 KB 预测）只在点「算单趟」时拉（D21/D23），
+      // 否则 15 秒一轮的 tick 会一直在后台读十几个国家的商店与预测，界面看起来像"自己一直在加载"
     } catch (e) {
       error.value = e instanceof OracleError ? friendlyOracle(e.code) : (e as Error).message;
     } finally {
@@ -723,9 +532,9 @@ export const useTravelStore = defineStore('travel', () => {
   function setSort(key: ShopSort): void { sort.value = key; }
 
   /** 换「单趟推荐」的排序：只重排已有池子（不联网），大卡片跟着换成新的第 1 条；下次点按钮时按新口径重新取 */
-  function setOneSort(key: OneSort): void {
-    oneSort.value = key;
-    void setSetting(ONE_SORT_KEY, key);
+  function setTripSort(key: TripSort): void {
+    tripSort.value = key;
+    void setSetting(TRIP_SORT_KEY, key);
   }
 
   function setLandMode(mode: LandMode): void {
@@ -735,15 +544,10 @@ export const useTravelStore = defineStore('travel', () => {
 
   function setCustomAt(at: number | null): void { customAt.value = at; }
 
-  function setPlanMode(mode: PlanMode): void {
-    planMode.value = mode;
-    void setSetting(PLAN_MODE_KEY, mode);
-  }
-
-  /** 勾选/取消一个国家：只存本地；数据在下次点「算行程」时补拉（不在这里发请求） */
-  async function setPlanCountries(codes: string[]): Promise<void> {
-    planCountries.value = plain([...new Set(codes)]);
-    await setSetting(PLAN_COUNTRIES_KEY, plain(planCountries.value));
+  /** 勾选/取消一个参与推荐的国家：只存本地；数据在下次点「算单趟」时补拉（不在这里发请求） */
+  async function setPoolCountries(codes: string[]): Promise<void> {
+    poolCountries.value = plain([...new Set(codes)]);
+    await setSetting(POOL_COUNTRIES_KEY, plain(poolCountries.value));
   }
 
   /** 本地覆盖参数（容量/旅行方式/卖价）：只写本地，不碰 Oracle /settings（D13） */
@@ -751,7 +555,7 @@ export const useTravelStore = defineStore('travel', () => {
     // 只写本地：参数存盘必须秒回，绝不能吊在网络请求后面（外网一慢，保存按钮就一直转）
     overrides.value = plain({ ...overrides.value, ...patch });
     await setSetting(OVERRIDE_KEY, plain(overrides.value));
-    // 只刷新「当前在看那一国」的看板数据；计划国家那一套等点按钮再拉
+    // 只刷新「当前在看那一国」的看板数据；候选池等点按钮再拉
     void (async () => {
       if (patch.travelType) {
         try { countries.value = await Oracle.countries(patch.travelType); } catch { /* keep */ }
@@ -787,21 +591,17 @@ export const useTravelStore = defineStore('travel', () => {
     if (typeof window !== 'undefined') window.open(url, '_blank', 'noopener');
   }
 
-  function explainSell(item: Shop['items'][number]): { sell: number | null; margin: number | null; units: number } {
-    return { sell: unitSell(cfg.value, item), margin: marginPerItem(cfg.value, item), units: capacityFor(cfg.value, item) };
-  }
-
   return {
     haveToken, account, countries, shop, batch, exportsRows, leg,
-    country, sort, landMode, customAt, planMode, planCountries, planCodes, planBatches, planShops, planStage,
-    drugCooldownSecs, planStart, planLead,
+    country, sort, landMode, customAt, poolCountries, poolCodes, poolBatches, poolShops, poolStage,
+    drugCooldownSecs,
     loading, refreshing, error, stage, now, updatedAt, forecastsAt,
     oracleCfg, overrides, cfg, countryMeta, flightMinutes, landAt, rows, ranks, groupedRanks,
-    nextCountry, shopAge, stale, plan, planResult, planRunning, planElapsed, planStale, planPreps, roundTripMs,
-    planCandidates, planMissing, planHours, runPlanNow,
-    oneResult, oneRunning, oneElapsed, oneStale, oneSort, oneAlts, oneHero, oneSorts: ONE_SORTS, runOneNow, setOneSort,
-    countryName, countryFlag, init, refresh, setCountry, setSort, setLandMode, setCustomAt, setPlanMode,
-    setPlanCountries, ensurePlanBatches,
-    patchOverrides, signInToken, signOut, openTravelPage, explainSell, startLoops, stopLoops,
+    flyingTo, shopAge, stale, roundTripMs, tripHours,
+    tripResult, tripRunning, tripElapsed, tripStale, tripSort, tripAlts, tripHero, tripSorts: TRIP_SORTS,
+    runTrip, setTripSort,
+    countryName, countryFlag, init, refresh, setCountry, setSort, setLandMode, setCustomAt,
+    setPoolCountries,
+    patchOverrides, signInToken, signOut, openTravelPage, startLoops, stopLoops,
   };
 });

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Universal Probe · 通用 Web 行为探针
 // @namespace    web_script.universal.probe
-// @version      1.0.0
+// @version      1.1.0
 // @description  站点无关的只读行为探针：网络(fetch/XHR/beacon/WS/ES + 响应体捕获)、事件/存储/历史、DOM 监视、webpack chunk 信标扫描、点选元素探查(候选选择器+React handler)、区域 HTML 快照，输出 L1/L2/L3 分层报告供 AI 辅助脚本开发。全程只读旁路：不拦截改写、不模拟点击、不自行发起请求。
 // @author       web_script
 // @match        *://*/*
@@ -30,6 +30,8 @@
  *    将该脚本切换为页面注入模式。
  * 5. 新站点调研：在下方 PRESETS 数组最前部插入新预设（match + beacons + domWatch 等），
  *    或由 AI 直接下发预设片段粘贴进来；工具本体不需要改动。
+ * 6. 1.1.0 新增：犯罪页预设 torn-crimes-scamming + 面板「诊断」按钮（__probe.diag()）——
+ *    一次性核对 Crime Morale 失效原因：注入痕迹 / 旧哈希 vs 前缀通配 / crimesData 请求形态与响应 schema。
  * =====================================================================================
  */
 
@@ -52,6 +54,32 @@
     //   snapshot      区域 HTML 快照 [{selector, label, limit}]
     //   beacons       webpack chunk 信标正则（null = 跳过代码层扫描）
     const PRESETS = [
+        {
+            // —— Torn 犯罪页 · Crime Morale 脚本 PC 端失效诊断（2026-12-21） ——
+            // 目的：确认 PC 上 v1.4.15 失效到底是「脚本没注入 / jQuery(@require unpkg) 没加载 /
+            //      crimesData 没走 fetch 钩子 / 响应 schema 变了 / 写死的哈希类名过期」中的哪一种。
+            // 用法：打开 https://www.torn.com/page.php?sid=crimes#/scamming，等目标卡片渲染出来（没有就先点一次
+            //      Scrape/Phish 或 Spam 让卡片出现）→ 面板点「诊断」→ 粘贴剪贴板 JSON。需要完整 HTML 再点「快照」。
+            // 诊断内容（__probe.diag()）：crimeMorale（#CRIME-MORALE-STYLE / #crime-morale-value / cm-* 痕迹 /
+            //      localStorage / 页面 jQuery）、dom（旧哈希命中数 vs 前缀通配命中数+真实类名样本）、
+            //      network（crimesData 请求是 fetch 还是 xhr、input 形态、body 形态、响应 schema 摘要）。
+            // 本预设必须排在 'torn' 之前。
+            name: 'torn-crimes-scamming',
+            match: /https?:\/\/(www\.)?torn\.com\/(?:page\.php\?sid=crimes|loader\.php\?sid=crimes|crimes\.php)/i,
+            autoShowPanel: true,
+            eventFilter: /crime|scam|morale|crimesData/i,
+            storageFilter: null,
+            respRules: null,
+            domWatch: [
+                { selector: '.scamming-root', label: 'scamming 根容器' },
+                { selector: '.crimes-app-header', label: '犯罪页头' },
+            ],
+            snapshot: [
+                { selector: '.crimes-app-header', label: '犯罪页头', limit: 1500 },
+                { selector: '.crime-option', label: 'scamming 目标卡片', limit: 14000 },
+            ],
+            beacons: null,
+        },
         {
             // —— Torn 健身房页 · Gym EXP 进度调研（2026-12-15） ——
             // 目的：训练规划模块想把「需 Gym EXP 106.3k」改成「还需锻炼多少次」。API 拿不到当前 EXP
@@ -244,6 +272,129 @@
     }
     envCheck.pageWorldWrite = checkPageWorldWrite();
 
+    // ---------- 3.5 犯罪页诊断采集（Crime Morale 失效排查专用；全程只读） ----------
+    const DIAG = { fetchAtInstall: null, reqs: [], resps: [] };
+    const DIAG_MAX = 6;
+
+    function describeBody(body) {
+        try {
+            if (body == null) return { kind: 'none' };
+            if (typeof body === 'string') {
+                return { kind: 'string', hasTypeID: /(?:^|&)typeID=/.test(body), snippet: body.slice(0, 240) };
+            }
+            if (PAGE.URLSearchParams && body instanceof PAGE.URLSearchParams) {
+                return {
+                    kind: 'URLSearchParams',
+                    hasTypeID: typeof body.has === 'function' ? body.has('typeID') : undefined,
+                    hasGet: typeof body.get === 'function',
+                    snippet: String(body).slice(0, 240),
+                };
+            }
+            if (PAGE.FormData && body instanceof PAGE.FormData) {
+                let has = false;
+                try { has = !!body.get('typeID'); } catch (e) {}
+                return { kind: 'FormData', hasTypeID: has };
+            }
+            if (PAGE.Blob && body instanceof PAGE.Blob) return { kind: 'Blob', size: body.size };
+            if (typeof ArrayBuffer !== 'undefined' && (body instanceof ArrayBuffer || ArrayBuffer.isView(body))) {
+                return { kind: 'binary' };
+            }
+            return { kind: (body.constructor && body.constructor.name) || typeof body };
+        } catch (e) { return { kind: '?', err: String(e && e.message) }; }
+    }
+
+    function summarizeCrimesData(txt) {
+        const out = {};
+        try {
+            const j = JSON.parse(txt);
+            out.topKeys = j && typeof j === 'object' ? Object.keys(j).slice(0, 15) : [];
+            out.hasError = !!(j && j.error);
+            const DB = j && j.DB;
+            if (!DB) { out.hasDB = false; out.sample = String(txt).slice(0, 200); return out; }
+            out.hasDB = true;
+            out.demMod = typeof DB.demMod === 'number' ? DB.demMod : '(' + typeof DB.demMod + ')';
+            out.DBKeys = Object.keys(DB).slice(0, 40);
+            out.userMoney = DB.user && typeof DB.user.money !== 'undefined' ? DB.user.money : null;
+            const cbt = DB.crimesByType;
+            if (cbt && typeof cbt === 'object') {
+                out.crimesByTypeKeys = Object.keys(cbt).slice(0, 20);
+                const tg = cbt.targets;
+                if (Array.isArray(tg)) {
+                    out.targets = { type: 'array', len: tg.length };
+                    const t0 = tg[0];
+                    if (t0 && typeof t0 === 'object') {
+                        out.targets.keys = Object.keys(t0).slice(0, 40);
+                        out.targets.sample = {
+                            subID: t0.subID,
+                            target: t0.target,
+                            email: t0.email,
+                            pip: t0.pip,
+                            level: t0.level,
+                            expire: t0.expire,
+                            isNew: t0.new,
+                            barLen: Array.isArray(t0.bar) ? t0.bar.length : '(' + typeof t0.bar + ')',
+                            barHead: Array.isArray(t0.bar) ? t0.bar.slice(0, 12) : null,
+                            methodsType: typeof t0.methods,
+                        };
+                    }
+                } else if (tg && typeof tg === 'object') {
+                    out.targets = { type: 'object', keys: Object.keys(tg).slice(0, 10) };
+                } else {
+                    out.targets = { type: typeof tg };
+                }
+                if (cbt.methods && typeof cbt.methods === 'object') {
+                    out.methods = {
+                        type: Array.isArray(cbt.methods) ? 'array(len=' + cbt.methods.length + ')' : 'object',
+                        keys: Object.keys(cbt.methods).slice(0, 16),
+                    };
+                    const m0 = Array.isArray(cbt.methods) ? cbt.methods[0] : cbt.methods[Object.keys(cbt.methods)[0]];
+                    if (m0 && typeof m0 === 'object') out.methods.sampleKeys = Object.keys(m0).slice(0, 25);
+                }
+                if (cbt.properties) {
+                    out.properties = Array.isArray(cbt.properties) ? 'array(len=' + cbt.properties.length + ')' : 'object';
+                }
+            } else {
+                out.crimesByTypeKeys = null;
+            }
+            if (DB.additionalInfo && typeof DB.additionalInfo === 'object') {
+                out.additionalInfoKeys = Object.keys(DB.additionalInfo).slice(0, 15);
+                const co = DB.additionalInfo.currentOngoing;
+                out.currentOngoing = Array.isArray(co) ? 'array(len=' + co.length + ')' : typeof co;
+            }
+            if (DB.currentUserStats && typeof DB.currentUserStats === 'object') {
+                out.currentUserStatsKeys = Object.keys(DB.currentUserStats).slice(0, 25);
+                const att = DB.currentUserStats.crimesByIDAttempts;
+                out.crimesByIDAttempts = Array.isArray(att) ? 'array(len=' + att.length + ')' : typeof att;
+            }
+        } catch (e) {
+            out.parseError = String(e && e.message);
+            out.sample = String(txt).slice(0, 200);
+        }
+        return out;
+    }
+
+    function recordCrimesReq(rec) {
+        try {
+            if (DIAG.reqs.length >= DIAG_MAX) return;
+            rec.ms = Date.now() - T0;
+            DIAG.reqs.push(rec);
+        } catch (e) {}
+    }
+
+    function recordCrimesResp(via, url, status, txt) {
+        try {
+            if (DIAG.resps.length >= DIAG_MAX) return;
+            DIAG.resps.push({
+                ms: Date.now() - T0,
+                via: via,
+                url: shortUrl(url),
+                status: status,
+                len: txt ? txt.length : 0,
+                summary: summarizeCrimesData(txt || ''),
+            });
+        } catch (e) {}
+    }
+
     // ---------- 4. 网络观测钩子（只记录，不改写请求内容） ----------
     function installNetworkHooks() {
         const out = envCheck.hooks;
@@ -252,23 +403,56 @@
         try {
             const origFetch = PAGE.fetch;
             if (typeof origFetch === 'function') {
+                try {
+                    const src0 = Function.prototype.toString.call(origFetch);
+                    DIAG.fetchAtInstall = {
+                        isNative: /\[native code\]/.test(src0),
+                        mentionsCrimesData: /crimesData/.test(src0),
+                    };
+                } catch (e) {}
                 PAGE.fetch = function (input, init) {
-                    let url = '', method = 'GET', body;
+                    let url = '', method = 'GET', body, inputKind = typeof input;
                     try {
-                        url = typeof input === 'string' ? input : (input && input.url) || '';
+                        if (typeof input === 'string') {
+                            url = input;
+                        } else if (input && typeof input === 'object') {
+                            url = input.url || String(input);
+                            inputKind = (input.constructor && input.constructor.name) || 'object';
+                        } else {
+                            url = String(input);
+                        }
                         method = (init && init.method) || (input && input.method) || 'GET';
                         body = init && init.body ? safe(init.body, 400) : undefined;
                     } catch (e) {}
                     log('fetch', { url: shortUrl(url), method: method, body: body });
+                    const isCrimes = /crimesData/i.test(url);
+                    if (isCrimes) {
+                        const rec = {
+                            via: 'fetch', inputKind: inputKind, url: shortUrl(url), method: method,
+                            initBody: describeBody(init && init.body),
+                        };
+                        // input 是 Request 对象时，只 clone 读 body 片段，不影响原请求
+                        try {
+                            if (input && typeof input === 'object' && typeof input.clone === 'function' && typeof input.text === 'function') {
+                                input.clone().text().then(function (t) { rec.requestBodySnippet = String(t).slice(0, 240); }).catch(function () {});
+                            }
+                        } catch (e) {}
+                        recordCrimesReq(rec);
+                    }
                     const p = origFetch.apply(this, arguments);
                     try {
                         const lim = matchResp(url);
-                        if (lim && p && typeof p.then === 'function') {
+                        if ((lim || isCrimes) && p && typeof p.then === 'function') {
                             p.then(function (r) {
                                 try {
-                                    r.clone().text().then(function (txt) {
-                                        log('fetch.resp', { url: shortUrl(url), status: r.status, body: safe(txt, lim) });
-                                    }).catch(function () {});
+                                    if (isCrimes) {
+                                        r.clone().text().then(function (txt) { recordCrimesResp('fetch', url, r.status, txt); }).catch(function () {});
+                                    }
+                                    if (lim) {
+                                        r.clone().text().then(function (txt) {
+                                            log('fetch.resp', { url: shortUrl(url), status: r.status, body: safe(txt, lim) });
+                                        }).catch(function () {});
+                                    }
                                 } catch (e) {}
                             }).catch(function () {});
                         }
@@ -295,13 +479,23 @@
                     });
                 } catch (e) {}
                 try {
-                    const lim = this.__up ? matchResp(this.__up.url) : 0;
-                    if (lim) {
+                    const xurl = this.__up ? this.__up.url : '';
+                    const isCrimes = /crimesData/i.test(xurl);
+                    if (isCrimes) {
+                        recordCrimesReq({
+                            via: 'xhr', inputKind: 'XMLHttpRequest', url: shortUrl(xurl),
+                            method: this.__up ? this.__up.method : '?',
+                            initBody: describeBody(body),
+                        });
+                    }
+                    const lim = this.__up ? matchResp(xurl) : 0;
+                    if (lim || isCrimes) {
                         this.addEventListener('load', function () {
                             try {
                                 const isText = !this.responseType || this.responseType === 'text';
                                 const txt = isText ? this.responseText : '(非文本响应:' + this.responseType + ')';
-                                log('xhr.resp', { url: this.__up ? this.__up.url : '?', status: this.status, body: safe(txt, lim) });
+                                if (lim) log('xhr.resp', { url: this.__up ? this.__up.url : '?', status: this.status, body: safe(txt, lim) });
+                                if (isCrimes) recordCrimesResp('xhr', xurl, this.status, txt);
                             } catch (e) {}
                         });
                     }
@@ -805,6 +999,138 @@
         return out;
     }
 
+    // ---------- 10.5 犯罪页专项诊断（Crime Morale 失效排查；纯只读 DOM/存储/已捕获数据汇总） ----------
+    function countSel(sel) {
+        try { return document.querySelectorAll(sel).length; } catch (e) { return -1; }
+    }
+
+    function samplePrefix(prefix) {
+        try {
+            const els = document.querySelectorAll('[class*="' + prefix + '"]');
+            const names = [];
+            for (let i = 0; i < els.length && names.length < 3; i++) {
+                const c = typeof els[i].className === 'string' ? els[i].className.trim() : '';
+                const hit = c.split(/\s+/).filter(function (x) { return x.indexOf(prefix) !== -1; })[0];
+                if (hit && names.indexOf(hit) === -1) names.push(hit);
+            }
+            return { count: els.length, names: names };
+        } catch (e) { return { error: String(e && e.message) }; }
+    }
+
+    function readLocalKeys(prefix) {
+        const out = {};
+        try {
+            for (let i = 0; i < localStorage.length; i++) {
+                const k = localStorage.key(i);
+                if (k && k.indexOf(prefix) === 0) out[k] = safe(localStorage.getItem(k), 120);
+            }
+        } catch (e) {}
+        return out;
+    }
+
+    function buildDiagnose() {
+        const d = {
+            time: new Date().toISOString(),
+            url: shortUrl(location.href),
+            preset: cfg.name,
+            readyState: document.readyState,
+            env: { sandbox: envCheck.sandbox, pageWorldWrite: envCheck.pageWorldWrite },
+        };
+
+        // 1) Crime Morale 脚本留下的可观测痕迹
+        const styleEl = document.getElementById('CRIME-MORALE-STYLE');
+        const moraleEl = document.getElementById('crime-morale-value');
+        d.crimeMorale = {
+            pageWindowFlag: (function () { try { return !!PAGE.CRIME_MORALE_INJECTED; } catch (e) { return '?'; } })(),
+            styleTag: !!styleEl,
+            styleLen: styleEl ? (styleEl.textContent || '').length : 0,
+            moraleEl: !!moraleEl,
+            moraleText: moraleEl ? safe(moraleEl.textContent, 40) : null,
+            appHeader: countSel('.crimes-app-header'),
+            pageJQuery: (function () { try { return typeof PAGE.jQuery + '/' + typeof PAGE.$; } catch (e) { return '?'; } })(),
+            cmMarks: {
+                'cm-sc-seen': countSel('.cm-sc-seen'),
+                'cm-bg-seen': countSel('.cm-bg-seen'),
+                'cm-sc-info': countSel('.cm-sc-info'),
+                'cm-sc-hint': countSel('.cm-sc-hint'),
+                'cm-sc-scale': countSel('.cm-sc-scale'),
+                '[data-cm-action]': countSel('[data-cm-action]'),
+                '[data-cm-id]': countSel('[data-cm-id]'),
+            },
+            localStorage: readLocalKeys('CRIME_MORALE_'),
+        };
+
+        // 2) DOM：根容器 + 原脚本写死的旧哈希 vs 前缀通配 + 当前真实类名
+        d.dom = {
+            roots: {
+                '.scamming-root': countSel('.scamming-root'),
+                '.burglary-root': countSel('.burglary-root'),
+                '.pickpocketing-root': countSel('.pickpocketing-root'),
+                '.crime-option': countSel('.crime-option'),
+                '.response-type-button': countSel('.response-type-button'),
+            },
+            oldExact: {
+                'span.email___ga8BY': countSel('span.email___ga8BY'),
+                '.cell___ZwSaW': countSel('.cell___ZwSaW'),
+                '.scraperPhisher___lS7va': countSel('.scraperPhisher___lS7va'),
+                '.optionWithLevelRequirement___CojuV': countSel('.optionWithLevelRequirement___CojuV'),
+                '.virtualList___noLef': countSel('.virtualList___noLef'),
+                '.emailAddresses___ky_qG': countSel('.emailAddresses___ky_qG'),
+                '.commitButtonSection___wJfnI': countSel('.commitButtonSection___wJfnI'),
+                '.title___kOWyb': countSel('.title___kOWyb'),
+                '.crimeOptionSection___hslpu': countSel('.crimeOptionSection___hslpu'),
+                '.lastOfGroup___YNUeQ': countSel('.lastOfGroup___YNUeQ'),
+            },
+            prefixWildcard: {},
+        };
+        ['email___', 'cell___', 'scraperPhisher___', 'optionWithLevelRequirement___', 'virtualList___',
+            'emailAddresses___', 'commitButtonSection___', 'title___', 'crimeOptionSection___',
+            'lastOfGroup___', 'levelLabel___', 'separator___'].forEach(function (p) {
+            d.dom.prefixWildcard[p] = samplePrefix(p);
+        });
+
+        // 3) 网络：crimesData 请求形态与响应 schema 摘要
+        d.network = {
+            fetchAtProbeInstall: DIAG.fetchAtInstall,
+            crimesRequests: DIAG.reqs,
+            crimesResponses: DIAG.resps,
+        };
+
+        // 4) 自动判读（只给方向，最终以事实字段为准）
+        const cm = d.crimeMorale, oldE = d.dom.oldExact, pw = d.dom.prefixWildcard;
+        const v = [];
+        if (!cm.styleTag) {
+            v.push('NO_STYLE_TAG: 没有 #CRIME-MORALE-STYLE —— 脚本未注入，或注入后很早抛错（先查管理器是否启用/开发者模式）');
+        } else {
+            if (cm.appHeader > 0 && !cm.moraleEl) {
+                v.push('STYLE_OK_NO_MORALE: 样式已注入且页头存在，但没有 #crime-morale-value —— 优先怀疑 $ / jQuery 未加载（@require unpkg 失败）');
+            }
+            if (cm.moraleEl && cm.moraleText === '-') {
+                v.push('MORALE_PLACEHOLDER: Morale 节点在但值是 "-" —— 没收到含 DB.demMod 的响应，或 GM 存储里还没值');
+            }
+            if (pw['email___'].count > 0 && oldE['span.email___ga8BY'] === 0) {
+                v.push('EMAIL_HASH_STALE: 页面上有 email___ 元素，但旧选择器 span.email___ga8BY 命中 0 —— _refreshTarget 必然拿不到 email');
+            }
+            if (pw['cell___'].count > 0 && oldE['.cell___ZwSaW'] === 0) {
+                v.push('CELL_HASH_STALE: 页面上有 cell___ 元素，但 .cell___ZwSaW 命中 0');
+            }
+            if (pw['email___'].count > 0 && cm.cmMarks['cm-sc-seen'] === 0) {
+                v.push('OBSERVER_NOT_RAN: 目标卡片已渲染但没有任何 .cm-sc-seen —— start() 抛错（$ 缺失 / .scamming-root 不存在）或 crimeType 没按 12 进 onCrimeData');
+            }
+            if (cm.cmMarks['cm-sc-hint'] > 0) {
+                v.push('HINTS_RENDERED: 已有 cm-sc-hint，脚本提示功能生效（对照是否只是个别目标未匹配）');
+            }
+        }
+        if (!Object.keys(cm.localStorage).length) {
+            v.push('NO_LOCAL_KEYS: 没有 CRIME_MORALE_* 本地键（PC 走 GM 存储时属正常，不代表没运行）');
+        }
+        if (!d.network.crimesRequests.length) {
+            v.push('NO_CRIMESDATA_SEEN: 探针未捕获到 crimesData 请求 —— 请先产生一次犯罪页请求（切页签/发垃圾邮件/等轮询）再点诊断');
+        }
+        d.verdict = v;
+        return d;
+    }
+
     // ---------- 11. 分层报告 ----------
     function collectEvents(q) {
         const matched = [];
@@ -876,9 +1202,10 @@
         const pattern = cfg.beacons || null;
         const r = collectEvents(null);
         return {
-            meta: { tool: 'Universal Probe', version: '1.0.0', time: new Date().toISOString(), url: location.href, preset: cfg.name },
+            meta: { tool: 'Universal Probe', version: '1.1.0', time: new Date().toISOString(), url: location.href, preset: cfg.name },
             env: { sandbox: envCheck.sandbox, pageWorldWrite: envCheck.pageWorldWrite, hooks: envCheck.hooks, trafficSeen: envCheck.trafficSeen },
             l1: buildL1(),
+            diagnose: buildDiagnose(),
             events: r.events,
             elsScan: scanBeaconElements(),
             chunkScan: scanAllChunks(pattern),
@@ -971,7 +1298,7 @@
             + 'color:#1a1a1a;background:#fafafa;resize:vertical;outline:none;border-radius:0 0 10px 10px;}'
             + '</style>'
             + '<div class="up-head">'
-            + '  <span class="up-title">通用探针 v1.0</span>'
+            + '  <span class="up-title">通用探针 v1.1</span>'
             + '  <span class="up-state">初始化…</span>'
             + '  <button class="up-btn" data-act="min">—</button>'
             + '  <button class="up-btn" data-act="close">关闭</button>'
@@ -985,6 +1312,7 @@
             + '  <button class="up-btn" data-act="rescan">重新生成</button>'
             + '  <button class="up-btn" data-act="inspect">探查元素</button>'
             + '  <button class="up-btn" data-act="snap">快照</button>'
+            + '  <button class="up-btn" data-act="diag">诊断</button>'
             + '</div>'
             + '<div class="up-status"></div>'
             + '<textarea spellcheck="false"></textarea>';
@@ -1027,6 +1355,11 @@
                     const s = JSON.stringify(takeSnapshots(), null, 2);
                     previewText(s);
                     copyText(s);
+                    flash(btn, '已复制');
+                } else if (act === 'diag') {
+                    const d = JSON.stringify(buildDiagnose(), null, 2);
+                    previewText(d);
+                    copyText(d);
                     flash(btn, '已复制');
                 } else if (act === 'min') {
                     const ta = panel.querySelector('textarea');
@@ -1079,7 +1412,7 @@
 
     // ---------- 13. 控制台 API ----------
     const probeAPI = {
-        version: '1.0.0',
+        version: '1.1.0',
         preset: function () { return cfg.name; },
         usePreset: function (name) {
             const p = PRESETS.find(function (x) { return x.name === name; });
@@ -1110,6 +1443,8 @@
             } catch (e) { return String(e && e.message); }
         },
         snap: function () { return takeSnapshots(); },
+        diag: function () { const r = buildDiagnose(); console.log('[Probe Diag]', r); return r; },
+        copyDiag: function () { const r = JSON.stringify(buildDiagnose(), null, 2); copyText(r); return '已复制诊断报告，长度 ' + r.length; },
         inspect: function () { setInspect(true); return '探查模式已开启：点击目标元素（该点击不会传给页面）'; },
         clear: function () { LOG.length = 0; T0 = Date.now(); refreshStatusLine(); return '已清零'; },
         copy: function (text) { return copyText(typeof text === 'string' ? text : JSON.stringify(text, null, 2)); },

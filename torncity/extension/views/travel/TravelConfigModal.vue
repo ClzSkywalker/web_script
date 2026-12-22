@@ -6,7 +6,7 @@
     </div>
 
     <div class="tc-grp">
-      <div class="tc-t">计划国家 <span class="dim">（取消勾选就不进计划；一个都不勾 = 全部）</span></div>
+      <div class="tc-t">参与推荐的国家 <span class="dim">（取消勾选就不参与「单趟推荐」；一个都不勾 = 全部）</span></div>
       <div class="tc-chips">
         <label v-for="c in st.countries" :key="c.code" class="tc-chip" :class="{ on: countryOn(c.code) }">
           <input type="checkbox" :checked="countryOn(c.code)" @change="toggleCountry(c.code)"> {{ c.name }}
@@ -42,9 +42,9 @@
             <option value="business">Business class</option>
           </select>
         </label>
-        <label>排到几小时后<input v-model.number="form.endHours" class="in tc-num" type="number" min="0.5" max="16" step="0.5"></label>
+        <label>只看<input v-model.number="form.endHours" class="in tc-num" type="number" min="0.5" max="16" step="0.5">小时内能回城的趟</label>
       </div>
-      <div class="dim tc-hint">容量 = 一趟能带几件；额外格只给「额外格放」那一类加包位；排到几小时后 = 只排从现在起这么多小时内能往返的趟。</div>
+      <div class="dim tc-hint">容量 = 一趟能带几件；额外格只给「额外格放」那一类加包位；回城窗口 = 只推荐从现在起这么多小时内能飞回 Torn 的趟（含落地买货与等补货的时间）。</div>
     </div>
 
     <div class="tc-grp">
@@ -61,30 +61,17 @@
         <label>最低每件利润<input v-model.number="form.minMargin" class="in tc-num" type="number" min="0"></label>
         <label>最高单价<input v-model.number="form.maxCost" class="in tc-num" type="number" min="0"></label>
       </div>
-      <div class="dim tc-hint">卖价口径同时作用于看板与行程（同一套 margin）：取高 = 商店收价 vs 玩家价 × (1−折价)；低于市价只影响「玩家」这一边。</div>
+      <div class="dim tc-hint">卖价口径同时作用于看板与单趟推荐（同一套 margin）：取高 = 商店收价 vs 玩家价 × (1−折价)；低于市价只影响「玩家」这一边。</div>
     </div>
 
     <div class="tc-grp">
-      <div class="tc-t">排程节奏</div>
+      <div class="tc-t">出发窗</div>
       <div class="tc-row">
-        <label>行程起点
-          <select v-model="form.planMode" class="in tc-in">
-            <option value="now">立即出发（当成在家）</option>
-            <option value="state">按当前状态（在飞/在海外接着排）</option>
-          </select>
-        </label>
-        <label>等待模式
-          <select v-model="form.waitMode" class="in tc-in">
-            <option value="now">立即出发（不等）</option>
-            <option value="profit">利润优先</option>
-            <option value="balanced">平衡</option>
-          </select>
-        </label>
-        <label>最多等<input v-model.number="form.maxWait" class="in tc-num" type="number" min="0" max="480" :disabled="form.waitMode === 'now'">分钟</label>
-        <label>「单趟推荐」出发窗<input v-model.number="form.oneWait" class="in tc-num" type="number" min="0" max="480">分钟（0 = 立即出发）</label>
+        <label>最多等<input v-model.number="form.oneWait" class="in tc-num" type="number" min="0" max="480">分钟再飞（0 = 立即出发）</label>
       </div>
       <div class="dim tc-hint">
-        行程是「在时间轴上挑总利润最高的一串」，等待本身也是一个选项：<b>立即出发</b> = 回来马上再走、绝不刻意等；<b>利润优先</b> = 只要等完更赚就等，等的上限就是右边这个分钟数；<b>平衡</b> = 同样受上限约束，但等 1 分钟要能挣回约 30% 的「当前最好每分钟收益」才值得等。
+        「单趟推荐」只算这一趟：从勾选的国家里挑一处，从现在起最多等这么多分钟再起飞，等太久就不等。
+        落地时货还在的概率要达到下面「置信度目标」才算数，药品冷却也会一起算进去。
       </div>
     </div>
 
@@ -137,7 +124,7 @@ interface Form {
   capacity: number; extraSlots: number; extraType: string; travelType: string; endHours: number;
   sellTo: 'players' | 'city' | 'best'; haircutPct: number; minMargin: number; maxCost: number;
   landingTarget: number; landingFloor: number; drugPriority: boolean; maxDrugWait: number; doseGrace: number;
-  waitMode: 'now' | 'profit' | 'balanced'; maxWait: number; planMode: 'now' | 'state'; oneWait: number;
+  oneWait: number;
   itemTypes: string[]; countries: string[];
 }
 
@@ -145,7 +132,7 @@ const form = reactive<Form>({
   capacity: 28, extraSlots: 0, extraType: 'Flower', travelType: 'airstrip', endHours: 8,
   sellTo: 'best', haircutPct: 5, minMargin: 0, maxCost: 0,
   landingTarget: 75, landingFloor: 25, drugPriority: false, maxDrugWait: 30, doseGrace: 30,
-  waitMode: 'profit', maxWait: 30, planMode: 'now', oneWait: 0,
+  oneWait: 0,
   itemTypes: [], countries: [],
 });
 
@@ -166,8 +153,10 @@ function fill(): void {
   form.landingFloor = Math.round((v.landingFloor ?? o?.landing_floor ?? 0.25) * 100);
   form.drugPriority = v.drugPriority ?? false;
   form.maxDrugWait = v.maxDrugWait ?? 30;
+  form.doseGrace = v.doseGrace ?? 30;
+  form.oneWait = v.oneWait ?? 0;
   form.itemTypes = (v.itemTypes ?? o?.item_types ?? []).slice();
-  form.countries = st.planCountries.slice();
+  form.countries = st.poolCountries.slice();
 }
 
 watch(() => props.open, (v) => { if (v) fill(); }, { immediate: true });
@@ -209,13 +198,10 @@ async function save(): Promise<void> {
       drugPriority: !!form.drugPriority,
       maxDrugWait: Math.min(240, Math.max(1, Number(form.maxDrugWait) || 30)),
       doseGrace: Math.min(240, Math.max(0, Number(form.doseGrace) || 0)),
-      waitMode: form.waitMode,
-      maxWait: Math.min(480, Math.max(0, Number(form.maxWait) || 0)),
       oneWait: Math.min(480, Math.max(0, Number(form.oneWait) || 0)),
       itemTypes: form.itemTypes.slice(),
     });
-    st.setPlanMode(form.planMode);
-    await st.setPlanCountries(form.countries.slice());
+    await st.setPoolCountries(form.countries.slice());
     toast('参数已保存', 'success');
     close();
   } catch (e) {
@@ -233,10 +219,10 @@ async function resetLocal(): Promise<void> {
     endHours: st.oracleCfg?.end_hours ?? 8, minMargin: st.oracleCfg?.min_margin ?? 0,
     maxCost: st.oracleCfg?.max_cost ?? 0, landingTarget: st.oracleCfg?.landing_target ?? 0.75,
     landingFloor: st.oracleCfg?.landing_floor ?? 0.25, drugPriority: false, maxDrugWait: 30, doseGrace: 30,
-    waitMode: 'profit', maxWait: 30, oneWait: 0,
+    oneWait: 0,
     itemTypes: (st.oracleCfg?.item_types ?? []).slice(),
   });
-  await st.setPlanCountries([]);
+  await st.setPoolCountries([]);
   fill();
   toast('已恢复默认值', 'info');
 }
