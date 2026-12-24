@@ -10,9 +10,11 @@
 // 数据来源：白名单只用「国家 → 该国最高回收价」的矩阵（由 app 层从价格池 sellShops 或 catalog 派生），
 // 本模块不碰价格池 / catalog，纯算——守住 docs/weavr/价格体系-分层规范.md 的「回收价只认官方 shops」铁律。
 
-/** 某物品在某一国的最高回收价（该国分店收购价的最大值） */
+/** 某物品在某一国的最高回收价（该国分店收购价的最大值）及其出处店名 */
 export interface CountrySell {
   country: string;
+  /** 该国最高回收价所在店名（同国多店取最高；数据源没给店名时为 null） */
+  shop?: string | null;
   sell: number;
 }
 
@@ -41,23 +43,28 @@ export function effectiveCountries(whitelist: readonly string[] | undefined | nu
 /** 供 buildBasis 消费的分店行最简形态（catalog RawItemShop / 价格池 PoolSellShop 都满足） */
 export interface ShopSellLike {
   country: string | null;
+  /** 店名（catalog RawItemShop / 价格池 PoolSellShop 都有）；缺省时地点只显示国家 */
+  shop?: string | null;
   sell: number | null;
 }
 
 /**
- * 由「物品 ID 列表 + 取分店函数」构建基准矩阵：每物品按国家取最高收购价（只看 sell > 0）。
+ * 由「物品 ID 列表 + 取分店函数」构建基准矩阵：每物品按国家取最高收购价（只看 sell > 0），
+ * 同时记下该国最高价那家店名（「在哪个地方卖最高」字段的数据源）。
  * 同一个聚合给两侧共用（catalog 兜底 / 价格池新鲜源），避免两处实现口径漂移。
  */
 export function buildBasis(ids: readonly number[], getShops: (id: number) => readonly ShopSellLike[]): SellBasis {
   const out = new Map<number, CountrySell[]>();
   for (const id of ids) {
-    const byCountry: Record<string, number> = {};
+    const byCountry: Record<string, { sell: number; shop: string | null }> = {};
     for (const s of getShops(id)) {
       if (!s.country || s.sell == null || !(s.sell > 0)) continue;
-      const cur = byCountry[s.country] ?? 0;
-      if (s.sell > cur) byCountry[s.country] = s.sell;
+      const cur = byCountry[s.country];
+      const shop = typeof s.shop === 'string' && s.shop ? s.shop : null;
+      if (!cur || s.sell > cur.sell) byCountry[s.country] = { sell: s.sell, shop };
+      else if (s.sell === cur.sell && !cur.shop && shop) cur.shop = shop;
     }
-    out.set(id, Object.entries(byCountry).map(([country, sell]) => ({ country, sell })));
+    out.set(id, Object.entries(byCountry).map(([country, v]) => ({ country, shop: v.shop, sell: v.sell })));
   }
   return out;
 }
@@ -65,12 +72,13 @@ export function buildBasis(ids: readonly number[], getShops: (id: number) => rea
 /**
  * 基准：白名单内最高回收价，同价优先 Torn。白名单为空按 ['Torn']。
  * 返回 null = 白名单内没有任何一国回收该物品（= 配置 A 准入不通过，基准待补）。
+ * shop = 胜出国家里给最高价的那家店（地点展示用；未知为 null）。
  */
 export function basisIn(
   basis: SellBasis | null | undefined,
   itemId: number,
   whitelist: readonly string[] | undefined,
-): { value: number; country: string } | null {
+): { value: number; country: string; shop: string | null } | null {
   if (!basis) return null;
   const rows = basis.get(itemId);
   if (!rows || !rows.length) return null;
@@ -82,7 +90,7 @@ export function basisIn(
       || (r.sell === best.sell && r.country === 'Torn' && best.country !== 'Torn');
     if (better) best = r;
   }
-  return best ? { value: best.sell, country: best.country } : null;
+  return best ? { value: best.sell, country: best.country, shop: best.shop ?? null } : null;
 }
 
 /** 准入：该物品在白名单内是否至少一国可回收 */

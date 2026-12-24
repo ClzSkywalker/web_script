@@ -208,6 +208,42 @@ describe('evaluateBazaarRows（侧栏判定）', () => {
     expect(poolBase(500, effectiveThresholds(item(), S()), item())).toEqual({ value: 500, source: 'sellPrice' });
     expect(poolBase(null, effectiveThresholds(item(), S()), item())).toBeNull();
   });
+
+  it('最高价卖点：注入 bestRecycle 后基准与地点（国家/店名）取白名单最高价', () => {
+    const pool = new Map([[1084, item()]]);
+    const r = row({ sell: 75, price: 1, qty: 10, bestRecycle: { value: 120, country: 'Japan', shop: 'General Store' } });
+    const deals = evaluateBazaarRows([r], pool, S());
+    expect(deals).toHaveLength(1);
+    expect(deals[0]).toMatchObject({ base: 120, baseSource: 'sellPrice', baseCountry: 'Japan', baseShop: 'General Store' });
+  });
+
+  it('池外 NPC：同样用 bestRecycle 的最高价与地点', () => {
+    const r = row({
+      itemId: 1485, name: 'Shark Fin', sell: 66_000, catalogSell: 66_000, price: 60_000, qty: 1,
+      bestRecycle: { value: 70_000, country: 'Hawaii', shop: 'Arms Dealer' },
+    });
+    const deals = evaluateBazaarRows([r], new Map(), S());
+    expect(deals).toHaveLength(1);
+    expect(deals[0]).toMatchObject({ reason: 'npc', base: 70_000, baseCountry: 'Hawaii', baseShop: 'Arms Dealer' });
+  });
+
+  it('配置 B（市场价）无地点字段；未注入 bestRecycle 时回落 catalogSell → Torn 无店名', () => {
+    const b = item({ profileId: 'B', lastKnownBase: { value: 1_000_000, source: 'market_price', at: 0 } });
+    const dealsB = evaluateBazaarRows([row({ itemId: 206, sell: 100, price: 990_000, qty: 1 })], new Map([[206, b]]), S());
+    expect(dealsB[0]).toMatchObject({ baseSource: 'market_price', baseCountry: null, baseShop: null });
+
+    const dealsA = evaluateBazaarRows([row({ sell: 100, price: 1, qty: 10 })], new Map([[1084, item()]]), S());
+    expect(dealsA[0]).toMatchObject({ baseCountry: 'Torn', baseShop: null });
+  });
+
+  it('groupBazaarRows：组内取首个非空 bestRecycle', () => {
+    const g = groupBazaarRows([
+      row({ bazaarId: 1, bestRecycle: null }),
+      row({ bazaarId: 2, bestRecycle: { value: 120, country: 'Japan', shop: 'General Store' } }),
+      row({ bazaarId: 3, bestRecycle: { value: 130, country: 'Mexico', shop: 'Arms Dealer' } }),
+    ]);
+    expect(g[0].bestRecycle).toEqual({ value: 120, country: 'Japan', shop: 'General Store' });
+  });
 });
 
 describe('锁定商品（$1 抽奖）：isBlockedForBuying 直接排除', () => {

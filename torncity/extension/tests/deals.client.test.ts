@@ -1,7 +1,10 @@
 // 扫货域 · weav3r 响应解析 + 桶闸门单测
 // 响应形状取自 2026-12-08 OpenAPI spec 与真实探针（docs/weav3r/技术文档-扫货.md §3.3）
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BucketGate, fillerCapFor, fillerGapFor, fullCapFor, fullGapFor, parseFiller, parseFull, parseRetryAfterMs, pacer } from '../lib/deals';
+import {
+  BucketGate, _resetW3bKeySuspend, fillerCapFor, fillerGapFor, fullCapFor, fullGapFor,
+  markW3bKeyUnauthorized, parseFiller, parseFull, parseRetryAfterMs, pacer, w3bKeySuspendDeps, w3bKeySuspendedUntil,
+} from '../lib/deals';
 
 describe('parseFiller（实测形状：≤10 条最便宜，仅 price/quantity）', () => {
   it('标准响应', () => {
@@ -206,5 +209,29 @@ describe('Retry-After 解析', () => {
     expect(parseRetryAfterMs('not-a-date', now)).toBeNull();
     expect(parseRetryAfterMs('99999', now)).toBe(300_000);   // 5 分钟上限
     expect(parseRetryAfterMs('Wed, 08 Dec 2026 09:00:00 GMT', now)).toBe(0);
+  });
+});
+
+describe('401 运行时回落（key 本体保留，2026-12-24 用户决定：key 的增删只能在设置页）', () => {
+  afterEach(() => {
+    _resetW3bKeySuspend();
+    w3bKeySuspendDeps.now = () => Date.now();
+  });
+
+  it('markW3bKeyUnauthorized：停发终点 = 当前时刻 + 10 分钟', async () => {
+    _resetW3bKeySuspend();
+    w3bKeySuspendDeps.now = () => 1_000_000;
+    expect(await w3bKeySuspendedUntil()).toBe(0);
+    await markW3bKeyUnauthorized();
+    expect(await w3bKeySuspendedUntil()).toBe(1_600_000);
+  });
+
+  it('重复 401 取最晚终点（并发 401 不互相推后/提前）', async () => {
+    _resetW3bKeySuspend();
+    w3bKeySuspendDeps.now = () => 1_000_000;
+    await markW3bKeyUnauthorized();                          // until = 1_600_000
+    w3bKeySuspendDeps.now = () => 1_200_000;
+    await markW3bKeyUnauthorized();                          // until = 1_800_000
+    expect(await w3bKeySuspendedUntil()).toBe(1_800_000);
   });
 });

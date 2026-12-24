@@ -33,6 +33,7 @@
 
 1. **凭据明文随备份走**（2026-12-04 用户决定）：Torn API key、FF Scouter key、Oracle token、weav3r key 明文镜像进 IndexedDB settings 表并随备份文件导出 / 上传 WebDAV（`lib/app/credentialsBackup.ts`）。WebDAV 密码本身不进备份。
 2. **WebDAV 凭据明文存本机**：网盘账号与应用密码明文存 chrome.storage.local（扩展平台无 OS keychain，业界通行做法）。
+3. **圣诞小镇自动右键脚本的红线取舍**（2026-12-22 用户确认「确认继续（自担风险）」；2026-12-23 确认机制扩展）：`torncity/scripts/local/圣诞小镇自动右键.js` 在 `christmas_town.php` 自动化游戏内右移操作，属 Torn 红线项；已明确告知封号风险，用户确认后实现（默认暂停、可启停、后台自动暂停）。1.1.0 起因合成键盘事件被游戏 isTrusted 校验忽略，机制由模拟按 → 键改为模拟点击右移按钮，红线等级相同。检视时不得再标为问题或要求删除。
 
 ## 通用行为探针（AI 辅助脚本开发的标准调研工具）
 

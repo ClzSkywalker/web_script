@@ -5,8 +5,33 @@
 
 import type { RecycleRow } from './model';
 import type { InvItem } from './inventory';
+import type { SellHintIndex } from './sellHint';
 
 export const MSG_RECYCLE_DATA = 'recycle:data';
+
+/** 卖货页「海外更贵」提示：SW 回每物品海外/本地回收价索引（同源价格池，不新增请求面） */
+export const MSG_SELL_HINT_DATA = 'recycle:sellHint';
+
+export interface SellHintRequest {
+  type: typeof MSG_SELL_HINT_DATA;
+  /** 手动刷新：忽略 6h 缓存重拉 1 次官方 /v2/torn/items */
+  force?: boolean;
+}
+
+export interface SellHintPayload {
+  /** itemId → 海外/本地各店回收价（只收录存在海外回收价的物品） */
+  index: SellHintIndex;
+  /** 数据时点（ms） */
+  asOf: number;
+  source: 'pool' | 'catalog';
+  fresh: boolean;
+}
+
+export interface SellHintResponse {
+  ok: boolean;
+  data?: SellHintPayload;
+  error?: string;
+}
 
 export interface RecycleRequest {
   type: typeof MSG_RECYCLE_DATA;

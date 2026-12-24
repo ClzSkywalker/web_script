@@ -23,6 +23,12 @@ export interface BazaarRow {
   sell: number | null;
   /** 官方 NPC 回收价权威值：后台从 catalog（官方 shops 派生）注入；null = 不可回收，不产机会 */
   catalogSell: number | null;
+  /**
+   * 官方回收价最优卖点（后台按回收国家白名单注入，与扫货配置 A 同口径）：
+   * value = 白名单内最高回收价，country / shop = 胜出国家与给最高价的店。
+   * null / 缺省 = 无数据（回落到 catalogSell，地点显示 Torn 且无店名）。
+   */
+  bestRecycle?: { value: number; country: string; shop: string | null } | null;
   /** 上架 Unix 秒 */
   timestamp: number;
   /** Torn 字段 isBlockedForBuying：true = 带锁的 $1 抽奖商品，当前无法直接购买，不算机会 */
@@ -143,6 +149,8 @@ export interface BazaarGroup {
   metrics: GroupMetrics;
   /** 官方回收价权威值（后台从 catalog 注入；不是挂单行的 sell 字段） */
   catalogSell: number | null;
+  /** 组内首个非空的官方回收最优卖点（后台注入；null = 无） */
+  bestRecycle: { value: number; country: string; shop: string | null } | null;
   /** 组内最新上架时刻 */
   timestamp: number;
 }
@@ -158,14 +166,16 @@ export function groupBazaarRows(rows: readonly BazaarRow[]): BazaarGroup[] {
   const out: BazaarGroup[] = [];
   for (const [itemId, list] of byItem) {
     let catalogSell: number | null = null;
+    let bestRecycle: BazaarGroup['bestRecycle'] = null;
     let timestamp = 0;
     for (const r of list) {
       if (catalogSell == null && r.catalogSell != null) catalogSell = r.catalogSell;
+      if (bestRecycle == null && r.bestRecycle != null) bestRecycle = r.bestRecycle;
       if (r.timestamp > timestamp) timestamp = r.timestamp;
     }
     out.push({
       itemId, name: list[0].name, rows: list,
-      metrics: aggregateRows(list), catalogSell, timestamp,
+      metrics: aggregateRows(list), catalogSell, bestRecycle, timestamp,
     });
   }
   return out;
@@ -183,6 +193,9 @@ export interface BazaarDeal {
   /** 卖出基准价 */
   base: number;
   baseSource: SubBase;
+  /** 官方回收口径的卖点：胜出国家与店名（配置 B 市场价 / 未知 → null） */
+  baseCountry: string | null;
+  baseShop: string | null;
   /** 全买总利润 = base × 合计数量 − Σ(挂单价 × 数量) */
   profit: number;
   pct: number;
@@ -203,13 +216,13 @@ export function countBlocked(rows: readonly BazaarRow[]): number {
  * ⚠️ 绝不能用挂单行的 sell 字段：它不是 NPC 回收价（Box of Medical Supplies 实测给 300000 但详情 Sell:N/A）。
  */
 export function poolBase(
-  catalogSell: number | null,
+  recycleValue: number | null,
   t: ResolvedThresholds,
   item: DealsItem,
 ): { value: number; source: SubBase } | null {
   const cached = item.priceBook ?? legacyBaseToBook(item.lastKnownBase);
   const book: PriceBook = {
-    recycle: recycleQuote(catalogSell, 'catalog', 0),
+    recycle: recycleQuote(recycleValue, 'catalog', 0),
     market: cached.market,
   };
   return pickBase(t.subBase, book);
@@ -235,26 +248,35 @@ export function evaluateBazaarRows(
   // 锁定商品（isBlockedForBuying）花 $1 买的是抽奖资格而非实货，利润虚高——先剔除再合计
   for (const g of groupBazaarRows(rows.filter((r) => !r.blocked))) {
     const m = g.metrics;
+    // 官方回收口径的基准与卖点：优先用后台注入的白名单最高价（含国家/店名）；
+    // 没注入时退回 catalogSell（Torn 主城价，地点只能标 Torn 无店名）。
+    const recycleVal = g.bestRecycle?.value ?? g.catalogSell;
+    const place: { country: string; shop: string | null } | null = g.bestRecycle
+      ? { country: g.bestRecycle.country, shop: g.bestRecycle.shop }
+      : (g.catalogSell != null ? { country: 'Torn', shop: null } : null);
     const item = pool.get(g.itemId);
     if (item && !item.invalid) {
       const t = effectiveThresholds(item, settings);
-      const base = poolBase(g.catalogSell, t, item);
+      const base = poolBase(recycleVal, t, item);
       if (base) {
         const r = evaluateGroup(m, base.value, t);
         if (r.shown) {
+          const official = base.source === 'sellPrice' && place;
           out.push({
             itemId: g.itemId, name: g.name,
             price: m.minPrice, qty: m.qty, rows: m.rows,
             base: base.value, baseSource: base.source,
+            baseCountry: official ? place.country : null,
+            baseShop: official ? place.shop : null,
             profit: r.profit, pct: r.pct, reason: 'pool', inPool: true, profileId: t.profileId,
           });
         }
       }
       continue; // 池内物品只走配置口径，不再叠加 NPC 判定（避免同一物品出现两次）
     }
-    // 池外：只走 catalog 回收价体系（不碰市场价、不认挂单行 sell）。
-    // 合计利润 = catalog 回收价 × 合计数量 − Σ(挂单价 × 数量)
-    const recycle = officialRecycleValue(g.catalogSell);
+    // 池外：只走官方回收价体系（不碰市场价、不认挂单行 sell）。
+    // 合计利润 = 官方回收价（白名单最高价） × 合计数量 − Σ(挂单价 × 数量)
+    const recycle = g.bestRecycle?.value ?? officialRecycleValue(g.catalogSell);
     if (recycle == null) continue;
     const profit = recycle * m.qty - m.cost;
     if (profit < minNpcProfit) continue;
@@ -263,6 +285,8 @@ export function evaluateBazaarRows(
       itemId: g.itemId, name: g.name,
       price: m.minPrice, qty: m.qty, rows: m.rows,
       base: recycle, baseSource: 'sellPrice',
+      baseCountry: place?.country ?? null,
+      baseShop: place?.shop ?? null,
       profit, pct: (profit / revenue) * 100,
       reason: 'npc', inPool: false, profileId: 'A',
     });

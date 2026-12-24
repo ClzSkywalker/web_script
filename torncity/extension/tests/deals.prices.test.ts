@@ -84,12 +84,13 @@ describe('架构护栏：业务层源码不得再用跨体系兜底', () => {
     expect(src).toContain('catalogSell');
   });
 
-  it('判定层只从 catalogSell 取回收价，不读挂单行 sell', () => {
+  it('判定层只从 catalogSell / bestRecycle（官方 shops 派生）取回收价，不读挂单行 sell', () => {
     const src = readFileSync(new URL('../lib/deals/bazaarAssist.ts', import.meta.url), 'utf8');
-    // poolBase / officialRecycleValue 的入参必须是 catalogSell，不是 sell
-    expect(src).toContain('poolBase(g.catalogSell');
-    expect(src).toContain('officialRecycleValue(g.catalogSell)');
+    // 回收价入参 = 后台注入的 bestRecycle（白名单最高价）或 catalogSell，绝不是挂单行 sell
+    expect(src).toContain('const recycleVal = g.bestRecycle?.value ?? g.catalogSell');
+    expect(src).toContain('g.bestRecycle?.value ?? officialRecycleValue(g.catalogSell)');
     expect(src).not.toContain('poolBase(g.sell');
+    expect(src).not.toContain('g.sell');
     expect(src).not.toContain('pageRecycleValue');
   });
 });

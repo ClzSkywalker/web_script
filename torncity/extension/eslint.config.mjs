@@ -34,7 +34,7 @@ const PURE_LAYER_FILES = [
   'lib/catalog/{types,build,store}.ts',
   'lib/catalog/regions.ts',                 // 固定信息 · Torn 12 国表（单一真相源，纯常量，docs/weav3r/需求文档-扫货.md D23）
   'lib/itemprices/model.ts',               // 物品价格池 · 官方响应解析与三级回收价派生（纯函数，Node 可测；docs/物品价格/需求文档.md §4）
-  'lib/recycle/{model,protocol,inventory}.ts', // 海外回收域 · 国家×物品矩阵 / 利润与排序 / 消息契约 / 我的库存带货（纯函数，docs/海外回收/需求文档.md、docs/飞花/技术文档.md §9）
+  'lib/recycle/{model,protocol,inventory,sellHint}.ts', // 海外回收域 · 国家×物品矩阵 / 利润与排序 / 消息契约 / 我的库存带货 / 卖货页海外更贵提示（纯函数，docs/海外回收/需求文档.md、卖货页提示.md）
   'lib/locked/{protocol,parse,detailCache,render}.ts', // 锁定物品域 · 消息守卫 / HTML 载荷解析 / 详情 LRU / 详情卡视图模型（纯函数，Node 可测）
   'lib/utils/date.ts',
   'lib/utils/regions.ts',           // 目的地（地区）表与地区解析（纯函数，Node 可测；帮派战/悬赏看板共用）

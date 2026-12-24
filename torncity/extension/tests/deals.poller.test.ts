@@ -4,7 +4,9 @@
 import 'fake-indexeddb/auto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DB } from '../lib/core/db';
-import { EMPTY_META, fillerGate, fullGate, loadMeta, resetSeenForItem, runDealsTick } from '../lib/deals';
+import {
+  EMPTY_META, _resetW3bKeySuspend, fillerGate, fullGate, loadMeta, resetSeenForItem, runDealsTick, w3bKeyStore,
+} from '../lib/deals';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -167,6 +169,40 @@ describe('runDealsTick · 到期时刻只在探针成功后推进', () => {
     await resetSeenForItem(206, 1);
     const left = await DB.getAllByIndex<{ sellerId: number }>('deals_seen', 'by_item', 206);
     expect(left.map((s) => s.sellerId)).toEqual([2]);
+  });
+});
+
+describe('runDealsTick · 401 不清 key（2026-12-24 用户决定：key 的增删只能在设置页）', () => {
+  afterEach(() => {
+    _resetW3bKeySuspend();
+  });
+
+  it('key 本体一字不动；首请求带 trim 后的 key，停发期内后续请求不再带 X-API-Key', async () => {
+    await DB.init();
+    await DB.clearAll();
+    _resetW3bKeySuspend();
+    const mem = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => mem.get(k) ?? null,
+      setItem: (k: string, v: string) => void mem.set(k, v),
+      removeItem: (k: string) => void mem.delete(k),
+    });
+    await w3bKeyStore.set('  test-key  ');
+    const old = Date.now() - 60_000;
+    await DB.put('deals_items', { itemId: 206, profileId: 'A', notify: 'inherit', ovOn: false, ignoredSellers: [], addedAt: old });
+    await DB.put('deals_items', { itemId: 207, profileId: 'A', notify: 'inherit', ovOn: false, ignoredSellers: [], addedAt: old });
+    await DB.put('deals_meta', { ...EMPTY_META, lastScannedAt: { 206: old, 207: old } });
+    const keys: (string | null)[] = [];
+    vi.stubGlobal('fetch', vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      keys.push((init?.headers as Record<string, string> | undefined)?.['X-API-Key'] ?? null);
+      return Promise.resolve(new Response(JSON.stringify({ error: 'Invalid API key' }), { status: 401 }));
+    }));
+
+    const r = await runDealsTick({ fromPage: true, targets: [206, 207] });
+    expect(r.scanned).toBe(0);                                    // 401 不推进扫描
+    expect(await w3bKeyStore.get()).toBe('  test-key  ');         // key 本体一字不动
+    expect(keys[0]).toBe('test-key');                             // 首请求仍带 key（发送前 trim 兜底）
+    expect(keys.slice(1).every((k) => k === null)).toBe(true);    // 停发期内改走匿名，key 不再随请求发送
   });
 });
 

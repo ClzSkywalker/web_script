@@ -11,10 +11,10 @@ import { DB, getSetting, setSetting, cloneable } from '../core/db';
 import { chromeApi } from '../core/chrome';
 import { webLocks } from '../core/locks';
 import { logger } from '../core/log';
-import { catalogItem, catalogItemName, catalogItemSellPrice, isCatalogReady, loadCatalog } from '../catalog';
+import { catalogItem, catalogItemName, catalogItemSellPrice, isCatalogReady, loadCatalog, regionZh } from '../catalog';
 import { QUOTA_SAFE_RATIO, planFillerRate, type FillerRatePlan } from './budget';
 import {
-  DealsApiError, bucketUsage, fetchFiller, fetchFull, suspendBuckets, w3bKeyStore,
+  DealsApiError, bucketUsage, fetchFiller, fetchFull, suspendBuckets,
 } from './client';
 import { runDedup, type DedupRow } from './dedup';
 import { stampFirstSeen } from './firstSeen';
@@ -23,7 +23,7 @@ import { marketQuote, recycleQuote, type PriceBook } from './prices';
 import { basisHasData, basisIn, buildBasis, sellableIn, type SellBasis } from './countryFilter';
 import { effectiveThresholds, estimateBase, estimateBaseWithBasis, evaluate, evaluateGroup, aggregateRows, groupBySeller, fmtMoney, pickBase } from './threshold';
 import {
-  DEFAULT_SETTINGS, EMPTY_META, type DealsEvent, type DealsItem, type DealsMeta, type DealsSeen,
+  DEFAULT_SETTINGS, DEALS_UI_SYNC, EMPTY_META, type DealsEvent, type DealsItem, type DealsMeta, type DealsSeen,
   type DealsSettings, type LampState, type ListingsSnapshot, type QueueEntry,
 } from './types';
 
@@ -474,7 +474,8 @@ export async function runDealsTick(opts: { fromPage?: boolean; manual?: boolean;
       at: now,
       base: base?.value ?? null,
       baseSource: base?.source ?? null,
-      baseCountry: rb?.country ?? null,
+      baseCountry: base?.source === 'sellPrice' ? (rb?.country ?? null) : null,
+      baseShop: base?.source === 'sellPrice' ? (rb?.shop ?? null) : null,
       marketPrice: full.marketPrice,
       bazaarAverage: full.bazaarAverage,
       totalCount: full.totalCount,
@@ -517,7 +518,10 @@ export async function runDealsTick(opts: { fromPage?: boolean; manual?: boolean;
     // 通知链（§6）：单物品三态 → DND → 聚合 → 保险丝 → 系统通知；标记写回后统一落库
     const alerts = eventRows.filter((e) => e.type === 'alert.new' || e.type === 'alert.drop') as DealsEvent[];
     if (alerts.length) {
-      const baseText = base ? `${srcLabel(base.source)} ${fmtMoney(base.value)}` : '基准待补';
+      const basePlace = rb ? `${regionZh(rb.country)}${rb.shop ? ` · ${rb.shop}` : ''}` : '';
+      const baseText = base
+        ? `${srcLabel(base.source)} ${fmtMoney(base.value)}${base.source === 'sellPrice' && basePlace ? `（${basePlace}）` : ''}`
+        : '基准待补';
       const { marked, sent } = await deliverAlerts(alerts, (e) => ({
         settings,
         itemNotifyOn: item.notify === 'on' || (item.notify === 'inherit' && settings.notify),
@@ -533,6 +537,12 @@ export async function runDealsTick(opts: { fromPage?: boolean; manual?: boolean;
       alerted += sent;                                     // 实际系统通知数（摘要算 1，不是 N 条事件）
     }
     await appendEvents(eventRows);
+    // 快照即时落库 + 广播 UI 同步（通知先于列表的修复，2026-12-23）：
+    // 原实现 meta.listings 要等整轮收尾才 saveMeta，页面也要等 runDealsTick 返回才 reload，
+    // 通知弹出后列表要再等「剩余 filler + 队列精查」全部结束（池子大时十几秒）才更新。
+    // 现在每次完整查询落库后立刻广播，各页面收到消息即 reload，列表与通知基本同拍。
+    await saveMeta(meta);
+    broadcastUiSync();
   };
 
   // 4 并发抢游标：池子放大后串行一轮跑不完一个周期。闸门临界区有 Web Lock，并发下窗口计数仍准确。
@@ -554,10 +564,11 @@ export async function runDealsTick(opts: { fromPage?: boolean; manual?: boolean;
         const err = e as DealsApiError;
         if (err.kind === 'not-found') { await markInvalid(item, now); continue; }
         if (err.kind === 'unauthorized') {
-          await w3bKeyStore.set(null);                      // key 失效回落匿名（§5 边界表），通知一次（节流）
+          // 2026-12-24 用户决定：401 不清 key——key 的增删只能在设置页。client 已把「停发」
+          // 状态写入 session 存储（10 分钟 TTL 后自动重试 key），这里只做节流提醒。
           if (now - meta.lastKeyErrorAt > KEY_ERROR_NOTIFY_THROTTLE_MS) {
             meta.lastKeyErrorAt = now;
-            notifyInfo('weav3r key 无效（401），已自动回落匿名额度，监控继续');
+            notifyInfo('weav3r key 校验失败（401），已暂改匿名额度；key 已保留，可到设置页校验或更换');
           }
           continue;
         }
@@ -665,6 +676,11 @@ export async function runDealsTick(opts: { fromPage?: boolean; manual?: boolean;
 /** 手动「立即刷新」：60s 内有完整结果复用缓存（F2 #5），否则跑一轮 */
 export async function refreshNow(): Promise<TickResult> {
   return runDealsTick({ fromPage: true, manual: true });
+}
+
+/** 快照落库后通知各扩展页立即重拉（无接收方 / SW 里静默忽略） */
+function broadcastUiSync(): void {
+  try { void chromeApi()?.runtime?.sendMessage({ type: DEALS_UI_SYNC })?.catch?.(() => { /* 无接收方 */ }); } catch { /* ignore */ }
 }
 
 /* ── 轮内辅助 ──────────────────────────────────────────────────────────────── */

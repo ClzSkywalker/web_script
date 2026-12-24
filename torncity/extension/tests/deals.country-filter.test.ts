@@ -27,18 +27,20 @@ describe('effectiveCountries（空 = 只认主城）', () => {
 });
 
 describe('buildBasis（按国取最高，忽略空国家 / 非正价）', () => {
-  it('同国多店取最高，忽略 null 国家与 0 / 负价', () => {
+  it('同国多店取最高，忽略 null 国家与 0 / 负价；保留最高价店名', () => {
     const basis = buildBasis([1], () => [
-      { country: 'Torn', sell: 100 },
-      { country: 'Torn', sell: 150 },
-      { country: 'Hawaii', sell: 200 },
-      { country: 'Hawaii', sell: 0 },
+      { country: 'Torn', shop: 'Recycling Center', sell: 100 },
+      { country: 'Torn', shop: 'Big Al\'s Gun Shop', sell: 150 },
+      { country: 'Hawaii', shop: 'General Store', sell: 200 },
+      { country: 'Hawaii', shop: 'Black Market', sell: 0 },
       { country: null, sell: 999 },
       { country: 'Mexico', sell: -5 },
     ]);
     const rows = basis.get(1) ?? [];
-    const by = Object.fromEntries(rows.map((r) => [r.country, r.sell]));
-    expect(by).toEqual({ Torn: 150, Hawaii: 200 });
+    const by = Object.fromEntries(rows.map((r) => [r.country, r]));
+    expect(by.Torn).toEqual({ country: 'Torn', shop: "Big Al's Gun Shop", sell: 150 });
+    expect(by.Hawaii).toEqual({ country: 'Hawaii', shop: 'General Store', sell: 200 });
+    expect(by.Mexico).toBeUndefined();
   });
 });
 
@@ -46,17 +48,25 @@ describe('basisIn / sellableIn（多国择优 · 同价优先主城）', () => {
   const basis = basisOf({ 240: [['Torn', 17_000_000], ['Hawaii', 18_750_000]] });
 
   it('白名单内取最高：Torn+夏威夷 → 夏威夷价', () => {
-    expect(basisIn(basis, 240, ['Torn', 'Hawaii'])).toEqual({ value: 18_750_000, country: 'Hawaii' });
+    expect(basisIn(basis, 240, ['Torn', 'Hawaii'])).toEqual({ value: 18_750_000, country: 'Hawaii', shop: null });
   });
   it('只选主城 → 主城价', () => {
-    expect(basisIn(basis, 240, ['Torn'])).toEqual({ value: 17_000_000, country: 'Torn' });
+    expect(basisIn(basis, 240, ['Torn'])).toEqual({ value: 17_000_000, country: 'Torn', shop: null });
   });
   it('白名单为空按 [Torn] 处理', () => {
-    expect(basisIn(basis, 240, [])).toEqual({ value: 17_000_000, country: 'Torn' });
+    expect(basisIn(basis, 240, [])).toEqual({ value: 17_000_000, country: 'Torn', shop: null });
   });
   it('同价优先 Torn（省一趟飞行）', () => {
     const tie = basisOf({ 1: [['Hawaii', 500], ['Torn', 500]] });
-    expect(basisIn(tie, 1, ['Hawaii', 'Torn'])).toEqual({ value: 500, country: 'Torn' });
+    expect(basisIn(tie, 1, ['Hawaii', 'Torn'])).toEqual({ value: 500, country: 'Torn', shop: null });
+  });
+  it('胜出国家带上该店店名（最高价卖点）', () => {
+    const withShop = buildBasis([240], () => [
+      { country: 'Torn', shop: "Big Al's Gun Shop", sell: 17_000_000 },
+      { country: 'Hawaii', shop: 'Arms Dealer', sell: 18_750_000 },
+    ]);
+    expect(basisIn(withShop, 240, ['Torn', 'Hawaii'])).toEqual({ value: 18_750_000, country: 'Hawaii', shop: 'Arms Dealer' });
+    expect(basisIn(withShop, 240, ['Torn'])).toEqual({ value: 17_000_000, country: 'Torn', shop: "Big Al's Gun Shop" });
   });
   it('白名单不含该物品的回收国 → null（准入不通过）', () => {
     const mex = basisOf({ 7: [['Mexico', 100]] });

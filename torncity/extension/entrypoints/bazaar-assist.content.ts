@@ -18,6 +18,7 @@ import {
   type BazaarRow,
 } from '../lib/deals';
 import { escapeAttr, escapeHtml, FloatPanel } from '../lib/ui/floatPanel';
+import { regionZh } from '../lib/catalog/regions';
 import { logger } from '../lib/core/log';
 
 const log = logger('bazaar');
@@ -25,14 +26,15 @@ const log = logger('bazaar');
 /** 业务自有样式：列表行 / 徽章 / foot 文案（窗口壳样式来自 FloatPanel 基础样式） */
 const BIZ_CSS = `
 .tci-list { padding: 4px 0; }
-.tci-row { display:flex; align-items:center; gap:7px; padding:6px 11px; border-bottom:1px solid #242935; }
+.tci-row { display:flex; align-items:center; gap:7px; flex-wrap:wrap; padding:6px 11px; border-bottom:1px solid #242935; }
 .tci-row:hover { background:#1d212a; }
 .tci-name { flex:1; text-align:left; background:none; border:none; padding:0; color:#7dd3fc; cursor:pointer; font:inherit; font-weight:600; }
 .tci-name:hover { text-decoration:underline; color:#bae6fd; }
 .tci-price { color:#c3c9d4; white-space:nowrap; }
-.tci-profit { color:#4ade80; font-weight:600; white-space:nowrap; min-width:76px; text-align:right; }
+.tci-profit { color:#4ade80; font-weight:600; white-space:nowrap; min-width:104px; text-align:right; }
 .tci-badge { font-size:10px; padding:1px 5px; border-radius:8px; background:#26303f; color:#93c5fd; white-space:nowrap; }
 .tci-badge.npc { background:#3a2f22; color:#fcd34d; }
+.tci-sub { flex:0 0 100%; margin-top:-1px; font-size:10px; color:#c9a227; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .tci-foot { padding:7px 11px; color:#798294; font-size:10px; }
 .tci-empty { padding:16px 11px; color:#9aa3b2; text-align:center; }
 .tci-warn { color:#fbbf24; }
@@ -99,11 +101,18 @@ class BazaarPanel {
     this.fp.setBody(deals.map((d) => {
       const label = d.reason === 'pool' ? (d.profileId === 'A' ? '配置A' : '配置B') : 'NPC回收';
       const src = d.baseSource === 'sellPrice' ? '官方回收价' : '市场价';
+      // 「最高价在哪卖」：官方回收口径显示 中文国名 · 店名 + 基准价；市场价（配置 B）无地点，只标基准
+      const place = d.baseCountry ? `${regionZh(d.baseCountry)}${d.baseShop ? ` · ${d.baseShop}` : ''}` : '';
+      const bestLine = d.baseSource === 'sellPrice'
+        ? (place ? `最高价：${place} ${fmtMoney(d.base)}` : `最高价：${fmtMoney(d.base)}（${src}）`)
+        : `基准：${src} ${fmtMoney(d.base)}`;
+      const tip = `基准 ${fmtMoney(d.base)}（${src}${place ? ` · ${place}` : ''}）· 点位 ${d.pct.toFixed(1)}%`;
       return `<div class="tci-row">
         <button class="tci-name" data-name="${escapeAttr(d.name)}" title="点击复制：${escapeAttr(d.name)}">${escapeHtml(d.name)}</button>
         <span class="tci-price" title="最低单价 × 合计数量 · ${d.rows} 条挂单">${fmtMoney(d.price)} ×${d.qty}${d.rows > 1 ? ` · ${d.rows}条` : ''}</span>
-        <span class="tci-profit">+${fmtMoney(d.profit)}</span>
-        <span class="tci-badge ${d.reason === 'npc' ? 'npc' : ''}" title="基准 ${fmtMoney(d.base)}（${src}）· 点位 ${d.pct.toFixed(1)}%">${label}</span>
+        <span class="tci-profit" title="全买利润与利润率 · ${escapeAttr(tip)}">+${fmtMoney(d.profit)} · ${d.pct.toFixed(1)}%</span>
+        <span class="tci-badge ${d.reason === 'npc' ? 'npc' : ''}" title="${escapeAttr(tip)}">${label}</span>
+        <span class="tci-sub" title="${escapeAttr(tip)}">${escapeHtml(bestLine)}</span>
       </div>`;
     }).join(''));
   }

@@ -14,7 +14,7 @@ import { toast } from '../../components/toast';
 import { catalogItemImage, catalogItemName, catalogItemSellPrice, getCatalog, loadCatalog } from '../catalog';
 import { loadFreshSellBasis } from '../app/dealsBasis';
 import {
-  addItems, basisHasData, bucketUsage, buildCatalogBasis, DEFAULT_SETTINGS, DEALS_ALIVE_LOCK, DEALS_SCAN_ALARM, DEALS_SCAN_KICK,
+  addItems, basisHasData, bucketUsage, buildCatalogBasis, DEFAULT_SETTINGS, DEALS_ALIVE_LOCK, DEALS_SCAN_ALARM, DEALS_SCAN_KICK, DEALS_UI_SYNC,
   dueItemIds, effectiveThresholds, evaluateGroup, groupBySeller, listEvents, listItems, loadMeta, loadSettings,
   liveStats, markSuppressedSeen, nextKickWaitMs, nextResumeWaitMs, planFillerRate, profileLabel, publishStats,
   removeItem, resetSeenForItem,
@@ -75,6 +75,8 @@ export interface DealCard {
   baseLabel: string;
   /** 配置 A 基准出处国家（白名单取高胜出地），UI 标国家 + 飞行分钟 */
   baseCountry: string | null;
+  /** 配置 A 基准出处店名（胜出国家里给最高价的那家店）；配置 B / 未知 → null */
+  baseShop: string | null;
   marketPrice: number | null;
   bazaarAverage: number | null;
   totalCount: number | null;
@@ -118,6 +120,7 @@ export const useDealsStore = defineStore('deals', () => {
   let watchTimer: ReturnType<typeof setInterval> | undefined;
   let kickTimer: ReturnType<typeof setTimeout> | undefined;
   let nowTimer: ReturnType<typeof setInterval> | undefined;   // 1s 心跳：now 走动 + 状态行用量
+  let syncTimer: ReturnType<typeof setTimeout> | undefined;   // UI 同步消息防抖
   let liveBusy = false;
   let aliveWanted = false;            // 排队等锁期间 dispose 的话，拿到手立刻放手
   let releaseAlive: (() => void) | null = null;
@@ -127,6 +130,13 @@ export const useDealsStore = defineStore('deals', () => {
 
   const onKick = (msg: unknown) => {
     if ((msg as { type?: string } | null)?.type === DEALS_SCAN_KICK && isLeader.value) void scanNow();
+  };
+
+  /** 快照落库后的即时同步（通知先于列表的修复）：收到即 reload，300ms 防抖合并一轮多物品的连发 */
+  const onUiSync = (msg: unknown) => {
+    if ((msg as { type?: string } | null)?.type !== DEALS_UI_SYNC) return;
+    if (syncTimer) return;
+    syncTimer = setTimeout(() => { syncTimer = undefined; void reload(); }, 300);
   };
 
   /** 隐藏 → 可见：补一拍（scheduleKick 会按新的可见状态选 setTimeout 精确节拍） */
@@ -169,6 +179,7 @@ export const useDealsStore = defineStore('deals', () => {
     // 「N秒前」要实时走动：now 与状态行用量共用一个 1s 心跳（原 now 10s 一跳，时点显示会冻结在旧值）
     nowTimer = setInterval(() => { now.value = Date.now(); void refreshLiveStats(); }, 1_000);
     chromeApi()?.runtime?.onMessage?.addListener(onKick);
+    chromeApi()?.runtime?.onMessage?.addListener(onUiSync);
     watchTimer = setInterval(() => { void maybeReload(); }, UI_WATCH_MS);
     // 从隐藏切回可见：隐藏期间走的闹钟有 30s 粒度下限，切回瞬间补一拍并恢复 setTimeout 精确节拍
     const doc = (globalThis as { document?: Document }).document;
@@ -183,8 +194,10 @@ export const useDealsStore = defineStore('deals', () => {
     if (watchTimer) clearInterval(watchTimer);
     if (kickTimer) clearTimeout(kickTimer);
     if (nowTimer) clearInterval(nowTimer);
-    watchTimer = kickTimer = nowTimer = undefined;
+    if (syncTimer) clearTimeout(syncTimer);
+    watchTimer = kickTimer = nowTimer = syncTimer = undefined;
     chromeApi()?.runtime?.onMessage?.removeListener?.(onKick);
+    chromeApi()?.runtime?.onMessage?.removeListener?.(onUiSync);
     void chromeApi()?.alarms?.clear(DEALS_SCAN_ALARM);
     aliveWanted = false;
     isLeader.value = false;
@@ -400,6 +413,7 @@ export const useDealsStore = defineStore('deals', () => {
         base: snap?.base ?? null,
         baseLabel: baseLabelOf(item.profileId, snap?.baseSource ?? null),
         baseCountry: snap?.baseCountry ?? null,
+        baseShop: snap?.baseShop ?? null,
         marketPrice: snap?.marketPrice ?? null,
         bazaarAverage: snap?.bazaarAverage ?? null,
         totalCount: snap?.totalCount ?? null,

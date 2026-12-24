@@ -11,8 +11,8 @@ import { bindNotificationClick, pruneEvents, runTick as runWatchTick } from '../
 import { bindDealsNotificationClick, dealsPageAlive, DEALS_SCAN_ALARM, DEALS_SCAN_KICK, evaluateBazaar, MSG_BAZAAR_EVAL, pruneEvents as pruneDealsEvents, type BazaarRow } from '../lib/deals';
 import { canSync, ensureDay } from '../lib/loghub';
 import { LOGHUB_POLICY } from '../lib/loghub/policy';
-import { MSG_RECYCLE_DATA } from '../lib/recycle';
-import { getRecyclePayload } from '../lib/app/recycle';
+import { MSG_RECYCLE_DATA, MSG_SELL_HINT_DATA } from '../lib/recycle';
+import { getRecyclePayload, getSellHintPayload } from '../lib/app/recycle';
 import {
   MSG_LOCKED_CHANGED, MSG_LOCKED_CLEAR, MSG_LOCKED_GET, MSG_LOCKED_IMPORT_LEGACY, MSG_LOCKED_NOTE,
   MSG_LOCKED_OPEN, MSG_LOCKED_REMOVE, MSG_LOCKED_RESTORE, MSG_LOCKED_SEEN, MSG_LOCKED_SYNC_STATUS,
@@ -308,6 +308,17 @@ export default defineBackground(() => {
         (data) => sendResponse({ ok: true, data }),
         (e: unknown) => {
           log.warn('海外回收数据读取失败', e);
+          sendResponse({ ok: false, error: (e as Error)?.message ?? String(e) });
+        },
+      );
+      return true;
+    }
+    // 卖货页「海外更贵」提示：与海外回收浮窗同一份价格池，回每物品海外/本地回收价索引（不新增请求面）。
+    if (m?.type === MSG_SELL_HINT_DATA) {
+      void getSellHintPayload({ force: m.force === true }).then(
+        (data) => sendResponse({ ok: true, data }),
+        (e: unknown) => {
+          log.warn('卖货页海外提示数据读取失败', e);
           sendResponse({ ok: false, error: (e as Error)?.message ?? String(e) });
         },
       );

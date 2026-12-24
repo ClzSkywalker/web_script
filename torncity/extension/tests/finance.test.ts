@@ -170,6 +170,11 @@ describe('filterRows', () => {
     expect(filterRows(rows, '30').map((r) => r.date)).toEqual(['2026-10-30', '2026-11-20', '2026-11-24', '2026-11-27', '2026-11-28']);
   });
 
+  it('当月 = 今天所在 UTC 自然月 1 号至今（now=11-29 → 只留 11 月记录）', () => {
+    const now = new Date(Date.UTC(2026, 10, 29)); // 2026-11-29
+    expect(filterRows(rows, 'this_month', now).map((r) => r.date)).toEqual(['2026-11-20', '2026-11-24', '2026-11-27', '2026-11-28']);
+  });
+
   it('上个月 = 上个 UTC 自然月（now=11 月 → 10 月）', () => {
     const now = new Date(Date.UTC(2026, 10, 29)); // 2026-11-29
     expect(filterRows(rows, 'month', now).map((r) => r.date)).toEqual(['2026-10-30']);

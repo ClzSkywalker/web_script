@@ -89,6 +89,8 @@ export const INTERVAL_OPTIONS = [15, 30, 60, 120, 300, 600] as const;
 export const DEALS_SCAN_ALARM = 'deals-scan-kick';
 /** 闹钟唤醒页面的消息类型 */
 export const DEALS_SCAN_KICK = 'deals:scan-kick';
+/** 快照/流水落库后的 UI 同步消息：页面收到立即 reload，不等整轮 tick 结束（通知先于列表的修复） */
+export const DEALS_UI_SYNC = 'deals:ui-sync';
 
 /** 单件物品的池内配置 */
 export interface DealsItem {
@@ -177,6 +179,8 @@ export interface ListingsSnapshot {
   baseSource: SubBase | null;
   /** 配置 A 基准的出处国家（回收国家白名单取高后的胜出地）；配置 B / 无基准 → null */
   baseCountry?: string | null;
+  /** 配置 A 基准的出处店名（胜出国家里给最高价的那家店，如 General Store / Recycling Center）；未知 / 配置 B → null */
+  baseShop?: string | null;
   marketPrice?: number | null;
   bazaarAverage?: number | null;
   totalCount?: number | null;

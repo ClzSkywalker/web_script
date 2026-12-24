@@ -20,15 +20,66 @@ import { fillerGapFor, fullGapFor, W3B_BASE } from './types';
 const WINDOW_MS = 60_000;
 const FETCH_TIMEOUT_MS = 15_000;
 
-/** weav3r 注册 key（独立于 Torn key；A4）。备份凭据域经 lib/app/credentialsBackup.ts 的 cred.w3bKey 镜像同步 */
+/** weav3r 注册 key（独立于 Torn key；A4）。备份凭据域经 lib/app/credentialsBackup.ts 的 cred.w3bKey 镜像同步。
+ *  2026-12-24 用户决定：key 的增删只能走设置页（lib/stores/settings.ts saveW3bKey），轮询/请求层一律不得写本 store。 */
 export const w3bKeyStore: LocalStore = createLocalStore('w3bKey', 'tcm.w3bKey');
+
+// ── 401 运行时回落（2026-12-24 用户决定：401 不清 key，key 本体保留）─────────────
+// 收到 401 只记录一个带 TTL 的「停发」状态：TTL 内后续请求不带 X-API-Key，改走匿名额度
+// 与匿名节拍；TTL 到点自动重试 key——真失效会再次 401 再次停发（提醒由 poller 节流），
+// 上游误报 / 临时故障则自动恢复注册额度。停发时刻存 chrome.storage.session（跨上下文一致，
+// 浏览器会话结束天然复位重试）；拿不到 session 存储的环境（单测 / 老浏览器）回退本模块变量。
+const KEY_SUSPEND_SHARED = 'deals:keySuspendedUntil';
+const KEY_SUSPEND_TTL_MS = 10 * 60_000;
+export const w3bKeySuspendDeps = { now: (): number => Date.now() };
+let keySuspendLocal = 0;
+
+/** 重置停发状态（单测用；生产不需要——TTL 自会到期） */
+export function _resetW3bKeySuspend(): void {
+  keySuspendLocal = 0;
+}
+
+async function readKeySuspendedUntil(): Promise<number> {
+  const st = sessionStore();
+  if (!st) return keySuspendLocal;
+  return st.get(KEY_SUSPEND_SHARED).then((v) => {
+    const shared = (v[KEY_SUSPEND_SHARED] as number) || 0;
+    return Math.max(keySuspendLocal, shared);
+  }).catch(() => keySuspendLocal);
+}
+
+/** 401 后停发 key（key 本体不动）：TTL 内请求改走匿名额度，到期自动重试 */
+export async function markW3bKeyUnauthorized(): Promise<void> {
+  const until = Math.max(keySuspendLocal, w3bKeySuspendDeps.now() + KEY_SUSPEND_TTL_MS);
+  keySuspendLocal = until;
+  const st = sessionStore();
+  if (!st) return;
+  try {
+    const cur = await st.get(KEY_SUSPEND_SHARED);
+    const prev = (cur[KEY_SUSPEND_SHARED] as number) || 0;
+    if (until > prev) await st.set({ [KEY_SUSPEND_SHARED]: until });
+  } catch { /* 写不进共享状态：仅本上下文停发，TTL 后自会重试 */ }
+}
+
+/** 当前是否处于 401 停发期（UI 展示与测试用） */
+export async function w3bKeySuspendedUntil(): Promise<number> {
+  return readKeySuspendedUntil();
+}
+
+/** 实际随请求发送的 key：停发期内返回 null（走匿名额度），key 本体不动。
+ *  trim 兜底——configSync / 备份恢复路径原样写入不裁空白，残留空白会被服务端判 Invalid API key。 */
+async function effectiveKey(): Promise<string | null> {
+  if ((await readKeySuspendedUntil()) > w3bKeySuspendDeps.now()) return null;
+  const key = await w3bKeyStore.get();
+  return key ? key.trim() || null : null;
+}
 
 // ── 错误分类（技术文档 §3.2） ──────────────────────────────────────────────
 export type DealsErrorKind =
   | 'cf-challenge'   // 403 + 挑战页：暂停所有桶，弹 weav3r.dev 验证（技术文档 §8）
   | 'rate-limited'   // 429：固定 1 秒挂桶（2026-12-10，不再按 Retry-After）
   | 'not-found'      // 404：物品 ID 无效（实测 {"error":"Item not found"}）→ 标记失效
-  | 'unauthorized'   // 401：key 无效 → 回落匿名，通知一次
+  | 'unauthorized'   // 401：key 校验失败 → 停发 key（本体保留，10 分钟后自动重试），通知一次
   | 'server'         // 5xx / 其它 HTTP
   | 'network';       // fetch 失败 / 超时
 
@@ -291,7 +342,7 @@ interface RawResponse { status: number; json: unknown; retryAfterMs: number | nu
 
 async function w3bFetch(path: string, query: string): Promise<RawResponse> {
   const ab = linkedAbortSignal(FETCH_TIMEOUT_MS);
-  const key = await w3bKeyStore.get();
+  const key = await effectiveKey();
   const url = `${W3B_BASE}${path}${query}`;
   try {
     const resp = await fetch(url, {
@@ -303,7 +354,10 @@ async function w3bFetch(path: string, query: string): Promise<RawResponse> {
     const ctype = resp.headers.get('content-type') ?? '';
     const cf = resp.headers.get('cf-mitigated') === 'challenge' || (ctype.includes('text/html'));
     if (resp.status === 429) throw new DealsApiError('rate-limited', 'weav3r 限速（429），挂起 1 秒后重试', { retryAfterMs, status: 429 });
-    if (resp.status === 401) throw new DealsApiError('unauthorized', 'weav3r key 无效（401），回落匿名额度', { status: 401 });
+    if (resp.status === 401) {
+      await markW3bKeyUnauthorized();       // 2026-12-24：不清 key，停发 10 分钟后自动重试
+      throw new DealsApiError('unauthorized', 'weav3r key 校验失败（401），暂改匿名额度', { status: 401 });
+    }
     if (resp.status === 404) throw new DealsApiError('not-found', '物品不存在（404 Item not found）', { status: 404 });
     if (resp.status === 403) {
       throw new DealsApiError(cf ? 'cf-challenge' : 'server', cf ? 'Cloudflare 挑战（403）' : `HTTP 403`, { status: 403 });
@@ -334,7 +388,7 @@ async function admitOrThrow(gate: BucketGate, cap: number): Promise<void> {
 
 /** 监控层探针（filler 桶）。404 = 物品无效；429/挂起抛 DealsApiError。 */
 export async function fetchFiller(itemId: number): Promise<W3BFiller> {
-  const key = await w3bKeyStore.get();
+  const key = await effectiveKey();
   await paceThenAdmit('filler', fillerGate, fillerCapFor(!!key), fillerGapFor(!!key));
   const r = await w3bFetch(`/marketplace/${itemId}`, '?filler=1');
   return parseFiller(r.json);
@@ -342,7 +396,7 @@ export async function fetchFiller(itemId: number): Promise<W3BFiller> {
 
 /** 触发层完整查询（full 桶，limit=10 小页档 60/分）。恒取最便宜 10 条。 */
 export async function fetchFull(itemId: number): Promise<W3BFull> {
-  const key = await w3bKeyStore.get();
+  const key = await effectiveKey();
   await paceThenAdmit('full', fullGate, fullCapFor(!!key), fullGapFor(!!key));
   const r = await w3bFetch(`/marketplace/${itemId}`, '?limit=10&sortField=price&sortDirection=asc');
   return parseFull(r.json);
@@ -352,7 +406,7 @@ export async function fetchFull(itemId: number): Promise<W3BFull> {
  *  suspendedUntil（v0.19 起为「blockedUntil」口径）= 真的能恢复请求的时刻：
  *  挂起结束点与窗口排空点取大——挂起结束后窗口仍满时，倒计时如实继续走，不再显示假恢复。 */
 export async function bucketUsage(): Promise<{ filler: number; full: number; fillerCap: number; fullCap: number; hasKey: boolean; suspendedUntil: number }> {
-  const key = await w3bKeyStore.get();
+  const key = await effectiveKey();
   const [filler, full, sus, fullSus, fillerBlocked, fullBlocked] = await Promise.all([
     fillerGate.usage(), fullGate.usage(), fillerGate.suspendedUntil(), fullGate.suspendedUntil(),
     fillerGate.blockedUntil(fillerCapFor(!!key)), fullGate.blockedUntil(fullCapFor(!!key)),
@@ -367,7 +421,7 @@ export async function bucketUsage(): Promise<{ filler: number; full: number; fil
 /** 距离「真的能发下一个请求」还有多少毫秒：两桶的挂起结束点与窗口排空点取最大，未阻塞返回 0。
  *  页面调度（scanNow 下一拍对齐）与状态行倒计时共用这个口径。 */
 export async function nextResumeWaitMs(now = Date.now()): Promise<number> {
-  const key = await w3bKeyStore.get();
+  const key = await effectiveKey();
   const [fillerBlocked, fullBlocked] = await Promise.all([
     fillerGate.blockedUntil(fillerCapFor(!!key)),
     fullGate.blockedUntil(fullCapFor(!!key)),

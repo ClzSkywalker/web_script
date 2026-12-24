@@ -145,7 +145,7 @@ export class FloatPanel {
     this.host.setAttribute('data-tci-float', '');
     this.root = this.host.attachShadow({ mode: 'open' });
     this.root.innerHTML = `<style>${BASE_CSS}${opts.css ?? ''}</style><div class="tci-fp">
-      <div class="tci-fp-head"><b></b>${(opts.actions ?? [])
+      <div class="tci-fp-head"><b>${escapeHtml(opts.title)}</b>${(opts.actions ?? [])
         .map((a) => `<button data-act="${escapeAttr(a.act)}" title="${escapeAttr(a.title)}">${escapeHtml(a.icon)}</button>`)
         .join('')}<button data-act="fold" title="折叠/展开">−</button>${opts.closable ? '<button data-act="close" title="关闭">×</button>' : ''}</div>
       <div class="tci-fp-meta"></div>

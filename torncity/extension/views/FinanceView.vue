@@ -51,7 +51,7 @@
         </div>
       </template>
 
-      <!-- 范围内无数据（如「上个月」早于启用时间） -->
+      <!-- 范围内无数据（如「当月/上个月」早于启用时间） -->
       <div v-else class="page-section card dim" style="text-align:center;padding:2rem 1rem">
         该时间范围内没有记录（数据自 {{ allRows[0].date }} 起）——切换到「全部」查看已有数据。
       </div>
@@ -63,7 +63,7 @@
 
 <script setup lang="ts">
 // 经营数据页（#/finance，需求 docs/经营数据/需求文档.md §6）：
-// 范围条（7/30/上月/全部）→ 汇总区 → 收益曲线 → 11 列明细表；打开页面自动补采（store 节流）。
+// 范围条（7/30/当月/上月/全部）→ 汇总区 → 收益曲线 → 11 列明细表；打开页面自动补采（store 节流）。
 import { computed, onMounted, ref, watch } from 'vue';
 import Pager from '../components/Pager.vue';
 import FinanceSummary from './finance/FinanceSummary.vue';
@@ -87,6 +87,7 @@ const descRows = computed<FinanceRow[]>(() => [...rangeRows.value].reverse()); /
 const RANGE_OPTS: { key: RangeKey; label: string; tip: string }[] = [
   { key: '7', label: '最近7天', tip: '以最新记录日为终点向前 7 个自然日' },
   { key: '30', label: '最近30天', tip: '以最新记录日为终点向前 30 个自然日' },
+  { key: 'this_month', label: '当月', tip: '本月 1 号 00:00（UTC）至今，与 Torn 日对齐' },
   { key: 'month', label: '上个月', tip: '上个 UTC 自然月（与 Torn 日对齐）' },
   { key: 'all', label: '全部', tip: '本地全部记录' },
 ];

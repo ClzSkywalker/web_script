@@ -10,7 +10,7 @@
 // 保持「配置 A 基准待补」，与既有行为一致（详见技术文档已知限制）。
 import { getPricePool } from '../itemprices/pool';
 import { isPoolCurrent } from '../itemprices/model';
-import { buildBasis, type SellBasis } from '../deals';
+import { buildBasis, type SellBasis } from '../deals/countryFilter';
 
 /**
  * 从价格池构建「物品 → 各国最高回收价」矩阵；价格池不可用（无 key / 拉取失败 / 旧格式）返回 null，

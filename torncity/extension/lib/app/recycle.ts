@@ -6,11 +6,12 @@
 //   · 库存：官方 /v2/user/inventory（分页；1–N 次 / 5min，force 才重拉）——浮窗据此只列「我持有的货」
 // 红线：只读官方 API 与扩展包内静态资源，零 Torn 页请求、零游戏操作。
 import { getPricePool } from '../itemprices/pool';
-import { isPoolCurrent } from '../itemprices/model';
+import { isPoolCurrent, type PricePool } from '../itemprices/model';
 import { loadRawCatalogItems } from '../catalog/loader';
 import { buildRecycleRows, poolFromCatalogItems } from '../recycle/model';
+import { buildSellHintIndex } from '../recycle/sellHint';
 import { parseInventory } from '../recycle/inventory';
-import type { RecycleInventory, RecyclePayload } from '../recycle/protocol';
+import type { RecycleInventory, RecyclePayload, SellHintPayload } from '../recycle/protocol';
 import { API, ApiError } from '../core/api';
 import { defineCache } from '../core/cache';
 import { CACHE_POLICIES } from '../core/cachePolicies';
@@ -134,16 +135,24 @@ export async function getRecyclePayload(opts: { force?: boolean } = {}): Promise
 }
 
 async function loadMatrix(force: boolean): Promise<Omit<RecyclePayload, 'inventory'>> {
+  const { pool, asOf, source, fresh } = await loadPool(force);
+  return { rows: buildRecycleRows(pool), asOf, source, fresh };
+}
+
+interface LoadedPool {
+  pool: PricePool;
+  asOf: number;
+  source: 'pool' | 'catalog';
+  fresh: boolean;
+}
+
+/** 取价格池：官方价格池优先（6h 缓存，force 才重拉）；不可用 / 旧结构 → 包内静态快照兜底 */
+async function loadPool(force: boolean): Promise<LoadedPool> {
   let poolErr: unknown = null;
   try {
     const snap = await getPricePool({ force });
     if (isPoolCurrent(snap.pool)) {
-      return {
-        rows: buildRecycleRows(snap.pool),
-        asOf: snap.pool.asOf,
-        source: 'pool',
-        fresh: snap.fresh,
-      };
+      return { pool: snap.pool, asOf: snap.pool.asOf, source: 'pool', fresh: snap.fresh };
     }
   } catch (e) {
     poolErr = e;
@@ -154,8 +163,13 @@ async function loadMatrix(force: boolean): Promise<Omit<RecyclePayload, 'invento
   if (raw && raw.items) {
     const generated = Date.parse(String(raw.generatedAt ?? ''));
     const asOf = Number.isFinite(generated) ? generated : Date.now();
-    const pool = poolFromCatalogItems(raw.items, asOf);
-    return { rows: buildRecycleRows(pool), asOf, source: 'catalog', fresh: false };
+    return { pool: poolFromCatalogItems(raw.items, asOf), asOf, source: 'catalog', fresh: false };
   }
   throw poolErr instanceof Error ? poolErr : new Error('海外回收数据不可用：价格池与静态快照都读取失败');
+}
+
+/** 卖货页「海外更贵」提示索引：与海外回收矩阵同一份价格池（不新增请求面） */
+export async function getSellHintPayload(opts: { force?: boolean } = {}): Promise<SellHintPayload> {
+  const { pool, asOf, source, fresh } = await loadPool(opts.force === true);
+  return { index: buildSellHintIndex(pool), asOf, source, fresh };
 }

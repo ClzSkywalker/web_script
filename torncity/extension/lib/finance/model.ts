@@ -178,17 +178,24 @@ export function buildRows(records: FinanceRecord[]): FinanceRow[] {
   return rows;
 }
 
-export type RangeKey = '7' | '30' | 'month' | 'all';
+export type RangeKey = '7' | '30' | 'this_month' | 'month' | 'all';
 
 /**
  * 范围过滤（需求 §6.1；输入须为 buildRows 的升序输出）：
  * - 7/30：以最新记录日为终点向前 N 个自然日（窗口不浪费无数据空日）
+ * - this_month：本月（今天所在 UTC 自然月）1 号 00:00 至今
  * - month：上个 UTC 自然月（今天所在月的前一月）
  * - all：全部
  */
 export function filterRows(rows: FinanceRow[], range: RangeKey, now: Date = new Date()): FinanceRow[] {
   if (!rows || !rows.length) return [];
   if (range === 'all') return rows;
+  if (range === 'this_month') {
+    const y = now.getUTCFullYear(), m = now.getUTCMonth(); // 0-based
+    const from = new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 10);
+    const to = now.toISOString().slice(0, 10); // 上限=今天，避免展示未来日期的脏行
+    return rows.filter((r) => r.date >= from && r.date <= to);
+  }
   if (range === 'month') {
     const y = now.getUTCFullYear(), m = now.getUTCMonth(); // 0-based
     const from = new Date(Date.UTC(y, m - 1, 1)).toISOString().slice(0, 10);

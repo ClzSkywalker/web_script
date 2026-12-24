@@ -87,7 +87,7 @@
           <template v-else-if="c.rows.length">
             <div class="d-card-top"><b>TOP {{ Math.min(3, c.rows.length) }}</b> 符合过滤
               <span v-if="c.rows.length > 3">（共 {{ c.rows.length }} 个卖家）</span>
-              <span class="n">基准 {{ c.baseLabel }} {{ c.base != null ? money(c.base) : '待补' }}<template v-if="c.baseCountry"> · {{ regionZh(c.baseCountry) }}<span v-if="flightMin(c.baseCountry)" class="mini" :title="`需飞往${regionZh(c.baseCountry)}卖（单程 ${flightMin(c.baseCountry)} 分钟）`"> ✈{{ flightMin(c.baseCountry) }}分</span></template></span>
+              <span class="n">基准 {{ c.baseLabel }} {{ c.base != null ? money(c.base) : '待补' }}<template v-if="c.baseCountry"> · {{ regionZh(c.baseCountry) }}<template v-if="c.baseShop"> · {{ c.baseShop }}</template><span v-if="flightMin(c.baseCountry)" class="mini" :title="`最高价在${regionZh(c.baseCountry)}${c.baseShop ? ' · ' + c.baseShop : ''}（单程 ${flightMin(c.baseCountry)} 分钟）`"> ✈{{ flightMin(c.baseCountry) }}分</span></template></span>
             </div>
             <div v-for="(r, i) in c.rows.slice(0, 3)" :key="`${r.sellerId ?? 'x'}-${r.price}-${i}`" class="d-row" :class="{ dim: r.stale || r.sold }">
               <span class="rank">{{ i + 1 }}</span>
@@ -140,7 +140,7 @@
               <td><span class="badge" :class="r.card.profileId === 'A' ? 'cfgA' : 'cfgB'">配置 {{ r.card.profileId }}</span></td>
               <td class="num" :title="`该卖家 ${r.rowCount} 条挂单里的最低单价`">{{ money(r.price) }}</td>
               <td class="num" :title="`买下该卖家全部 ${r.qty} 件 / ${r.rowCount} 条挂单的总成本 Σ(挂单价 × 数量)`">{{ money(r.cost) }}</td>
-              <td>{{ r.card.base != null ? money(r.card.base) : '待补' }} <span class="mini">{{ r.card.baseLabel }}</span></td>
+              <td>{{ r.card.base != null ? money(r.card.base) : '待补' }} <span class="mini">{{ r.card.baseLabel }}<template v-if="r.card.baseCountry"> · {{ basePlace(r.card.baseCountry, r.card.baseShop) }}</template></span></td>
               <td class="num c-green" title="全买该卖家该物品的总利润">+{{ r.pct.toFixed(1) }}% / +{{ money(r.profit) }}</td>
               <td><a class="seller-link" :href="bazaarUrl(r)" target="_blank" rel="noopener"
                 :title="`打开 ${r.sellerName} 的 bazaar，同时复制物品名「${r.card.itemName}」`"
@@ -327,7 +327,7 @@
         <div class="d-drawer-h">
           <b>{{ drawerCard.itemName }}</b>
           <span class="badge" :class="drawerCard.profileId === 'A' ? 'cfgA' : 'cfgB'">配置 {{ drawerCard.profileId }}</span>
-          <span class="mini">基准 {{ drawerCard.baseLabel }} {{ drawerCard.base != null ? money(drawerCard.base) : '待补' }}</span>
+          <span class="mini">基准 {{ drawerCard.baseLabel }} {{ drawerCard.base != null ? money(drawerCard.base) : '待补' }}<template v-if="drawerCard.baseCountry"> · {{ basePlace(drawerCard.baseCountry, drawerCard.baseShop) }}</template></span>
           <span class="mini" v-if="drawerCard.totalCount != null">全站 {{ drawerCard.totalCount }} 条挂单 · 当前窗口 {{ drawerCard.listings.length }} 条</span>
           <button class="btn" style="margin-left:auto" @click="store.drawerItemId = null">关闭</button>
         </div>
@@ -451,6 +451,11 @@ onBeforeUnmount(() => store.dispose());
 /* ── 展示辅助 ── */
 const money = (n: number): string => fmtMoney(n);
 const flightMin = (country: string): number | null => regionFlightMinutes(country);
+/** 最高价卖点：中文国名 · 店名（配置 A 基准出处；无店名只显示国名） */
+const basePlace = (country: string | null | undefined, shop: string | null | undefined): string => {
+  if (!country) return '';
+  return `${regionZh(country)}${shop ? ` · ${shop}` : ''}`;
+};
 const hhmm = (unixSec: number): string => fmtTimeSecMs(unixSec * 1000);   // 扫货时点带秒：15s 节拍下分钟级没有区分度
 const hhmmMs = (ms: number): string => fmtTimeSecMs(ms);
 function agoText(unixSec: number): string {

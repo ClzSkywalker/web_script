@@ -35,6 +35,10 @@ const CSS = `
 .rx-icon { width:26px; height:26px; object-fit:contain; flex:0 0 auto; }
 .rx-main { flex:1; min-width:0; }
 .rx-name { color:#e7e9ee; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+/* 物品名可点复制：继承行颜色（负利润灰显跟着走），悬停下划线提示可点 */
+.rx-copy { background:none; border:none; padding:0; color:inherit; font:inherit; font-weight:600;
+  cursor:pointer; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; vertical-align:bottom; }
+.rx-copy:hover { text-decoration:underline; color:#bae6fd; }
 .rx-sub { color:#8b94a5; font-size:10px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .rx-num { text-align:right; flex:0 0 auto; max-width:150px; }
 .rx-profit { font-weight:700; font-size:12px; white-space:nowrap; }
@@ -76,6 +80,23 @@ function iconUrl(itemId: number): string {
   return `https://www.torn.com/images/items/${itemId}/medium.png`;
 }
 
+/** 页内复制（与 bazaar 侧栏同款）：clipboard API 失败时退 execCommand */
+async function copyText(text: string): Promise<boolean> {
+  if (!text) return false;
+  try { await navigator.clipboard.writeText(text); return true; } catch { /* 回退 */ }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  } catch { return false; }
+}
+
 function rowHtml(r: OwnedRecycleRow, showCountry: boolean, showOwned: boolean): string {
   const cls = r.profit == null ? 'muted' : r.profit > 0 ? 'up' : r.profit < 0 ? 'down' : 'flat';
   // 库存模式：右侧大数字改成「这 N 件的合计增益」，没有估值时退回单件利润
@@ -105,7 +126,7 @@ function rowHtml(r: OwnedRecycleRow, showCountry: boolean, showOwned: boolean): 
   return `<div class="rx-row ${cls === 'down' ? 'down' : ''}">
     <img class="rx-icon" src="${escapeAttr(iconUrl(r.itemId))}" alt="" loading="lazy">
     <div class="rx-main" title="${escapeAttr(tip)}">
-      <div class="rx-name">${escapeHtml(r.name)}${ownTag}</div>
+      <div class="rx-name"><button class="rx-copy" data-rx="copy" data-name="${escapeAttr(r.name)}" title="点击复制：${escapeAttr(r.name)}">${escapeHtml(r.name)}</button>${ownTag}</div>
       <div class="rx-sub">${where}</div>
     </div>
     <div class="rx-num" title="${escapeAttr(tip)}">
@@ -178,6 +199,15 @@ class RecyclePanel {
         this.country = '';
       }
       this.render();
+      return;
+    }
+    if (act === 'copy') {
+      // 点物品名复制，方便去 bazaar / 市场搜索（交互与 bazaar 捡漏侧栏一致）
+      const name = el.dataset.name ?? '';
+      void copyText(name).then((ok) => {
+        el.textContent = ok ? '✓ 已复制' : '复制失败';
+        window.setTimeout(() => { el.textContent = name; }, 1200);
+      });
       return;
     }
     if (act === 'onlymine') {
@@ -259,7 +289,7 @@ class RecyclePanel {
 
   private footHtml(): string {
     return `<button data-rx="refresh" ${this.loading ? 'disabled' : ''}>${this.loading ? '读取中…' : '⟳ 刷新（重拉官方物品数据 + 我的库存）'}</button>
-      <div class="rx-note">回收价 = 当地商店收购价；单件利润 = 回收价 − 官方市场估值（两者独立，无估值显示 —）；满箱 / 每分钟按 ${RECYCLE_CAPACITY} 件标准行李箱与标准航班航程折算。<b>只看我的库存</b>只列我持有、且该城收购的货，右侧显示这 N 件的合计增益。只读展示，买卖与飞行由你操作。</div>`;
+      <div class="rx-note">回收价 = 当地商店收购价；单件利润 = 回收价 − 官方市场估值（两者独立，无估值显示 —）；满箱 / 每分钟按 ${RECYCLE_CAPACITY} 件标准行李箱与标准航班航程折算。<b>只看我的库存</b>只列我持有、且该城收购的货，右侧显示这 N 件的合计增益。<b>点物品名复制</b>，方便去 bazaar / 市场搜索。只读展示，买卖与飞行由你操作。</div>`;
   }
 }
 
