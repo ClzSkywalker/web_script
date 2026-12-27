@@ -30,6 +30,8 @@ const ICON_PATHS: Record<NavIconName, string> = {
   locked: '<rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/><circle cx="12" cy="15" r="1.3"/>',
   awards: '<circle cx="12" cy="9" r="5"/><path d="M8.5 13.5 6 21l6-3 6 3-2.5-7.5"/>',
   travel: '<path d="M3.5 13.5l17-7.5-4.5 9-4 1-1.5 4-2-3.5-5-3z"/>',
+  giveaway: '<rect x="3" y="8" width="18" height="5" rx="1"/><path d="M5 13v7a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-7"/>'
+    + '<path d="M12 8v13"/><path d="M12 8c-2 0-4.5-.4-4.5-2.5A2.5 2.5 0 0 1 12 4a2.5 2.5 0 0 1 4.5 1.5C16.5 7.6 14 8 12 8z"/>',
   settings: '<path d="M21 4h-7"/><path d="M10 4H3"/><path d="M21 12h-9"/><path d="M8 12H3"/>'
     + '<path d="M21 20h-5"/><path d="M12 20H3"/><path d="M14 2v4"/><path d="M8 10v4"/><path d="M16 18v4"/>',
 };

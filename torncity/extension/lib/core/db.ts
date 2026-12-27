@@ -1,4 +1,5 @@
 // IndexedDB 封装（库名 torn-company-helper）—— 与旧 js/core/db.js 等价
+// v15：新增 giveaway_task / giveaway_entry（普照助手；不进备份域 / 配置同步，docs/普照助手/技术文档.md §3）
 // v14：新增 locked_items（锁定物品；key = 'u:<armoryid>' | 't:<itemId>'，需求 docs/锁定物品/方案.md §1）
 // v1 表：settings / snapshots / xan_cache / positions_cache / employee_notes
 // v2 表：finance_daily（经营数据模块，每日一条，keyPath date；需求 docs/经营数据/需求文档.md §3）
@@ -28,12 +29,13 @@ export type StoreName = 'settings' | 'snapshots' | 'xan_cache' | 'positions_cach
   | 'headhunt_player' | 'headhunt_run'
   | 'watch_target' | 'watch_event'
   | 'deals_items' | 'deals_seen' | 'deals_events' | 'deals_meta'
-  | 'locked_items';
+  | 'locked_items'
+  | 'giveaway_task' | 'giveaway_entry';
 
 export const DB = {
   db: null as IDBDatabase | null,
   NAME: 'torn-company-helper',
-  VERSION: 14,
+  VERSION: 15,
 
   init(): Promise<IDBDatabase> {
     if (this.db) return Promise.resolve(this.db);
@@ -146,6 +148,15 @@ export const DB = {
         // 单文件备份域 locked-items；行内含锁定快照（§4.3），物品消失后仍能展示锁的是什么。
         if (!db.objectStoreNames.contains('locked_items')) {
           db.createObjectStore('locked_items', { keyPath: 'key' });
+        }
+        // v15：普照助手（docs/普照助手/技术文档.md §3）——任务行 + 目标条目行（按 taskId 建索引）。
+        // 刻意不注册备份域 / 配置同步（用户 2026-12-26 决定：数据不云同步）。
+        if (!db.objectStoreNames.contains('giveaway_task')) {
+          db.createObjectStore('giveaway_task', { keyPath: 'id' });
+        }
+        if (!db.objectStoreNames.contains('giveaway_entry')) {
+          const ge = db.createObjectStore('giveaway_entry', { keyPath: 'id' });
+          ge.createIndex('by_task', 'taskId');
         }
         // v7 迁移：旧版把缓存写在 settings（prices:cache / econ:items / econ:quotes），还进过备份域；
         // 缓存可再生，直接删掉不迁移，避免陈旧报价残留

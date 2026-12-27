@@ -36,6 +36,7 @@ const PURE_LAYER_FILES = [
   'lib/itemprices/model.ts',               // 物品价格池 · 官方响应解析与三级回收价派生（纯函数，Node 可测；docs/物品价格/需求文档.md §4）
   'lib/recycle/{model,protocol,inventory,sellHint}.ts', // 海外回收域 · 国家×物品矩阵 / 利润与排序 / 消息契约 / 我的库存带货 / 卖货页海外更贵提示（纯函数，docs/海外回收/需求文档.md、卖货页提示.md）
   'lib/locked/{protocol,parse,detailCache,render}.ts', // 锁定物品域 · 消息守卫 / HTML 载荷解析 / 详情 LRU / 详情卡视图模型（纯函数，Node 可测）
+  'lib/giveaway/{types,parse,single,merge,model,events,panelState,protocol}.ts', // 普照助手域 · 类型 / 粘贴解析 / 单个 ID / 合并规则 / 汇总与状态迁移 / 条目事件 / 面板状态机 / 消息常量（纯函数，docs/普照助手/技术文档.md §4）
   'lib/utils/date.ts',
   'lib/utils/regions.ts',           // 目的地（地区）表与地区解析（纯函数，Node 可测；帮派战/悬赏看板共用）
   'lib/utils/ffstats.ts',           // ffscouter 契约解析（纯函数，Node 可测；帮派战/悬赏看板共用）
@@ -50,7 +51,7 @@ const PURE_LAYER_FILES = [
 // ISOLATED_DOMAINS 只开后两条：这几个域的 store 与测试长期按深路径取内部函数、barrel 只导出了一部分，
 // 强推「只走 barrel」得为测试大量补导出，收益低；真正要防的是「域互相 import」与「公共层反向依赖域」。
 // torn-site 按技术设计文档 §14.2.1 是例外（内容脚本侧 + 扩展页侧，依赖 #imports），不参与域隔离。
-const DOMAINS = ['employees', 'finance', 'training', 'faction-war', 'industry', 'travel'];
+const DOMAINS = ['employees', 'finance', 'training', 'faction-war', 'industry', 'travel', 'giveaway'];
 const ISOLATED_DOMAINS = ['economy', 'watch', 'headhunt', 'awards'];
 const ALL_DOMAINS = [...DOMAINS, ...ISOLATED_DOMAINS];
 

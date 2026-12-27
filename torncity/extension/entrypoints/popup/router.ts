@@ -17,6 +17,8 @@ export const router = createRouter({
     { path: '/deals', name: 'deals', component: () => import('../../views/DealsView.vue') },
     { path: '/training', name: 'training', component: () => import('../../views/TrainingView.vue') },
     { path: '/travel', name: 'travel', component: () => import('../../views/TravelView.vue') },
+    // 普照助手（docs/普照助手/需求文档.md §4）：/giveaway 列表；/giveaway/:id 任务详情
+    { path: '/giveaway/:id?', name: 'giveaway', component: () => import('../../views/GiveawayView.vue') },
     { path: '/economy', name: 'economy', component: () => import('../../views/EconomyView.vue') },
     { path: '/items', name: 'itemPrices', component: () => import('../../views/ItemPricesView.vue') },
     { path: '/locked', name: 'locked', component: () => import('../../views/LockedItemsView.vue') },

@@ -14,6 +14,11 @@ import { LOGHUB_POLICY } from '../lib/loghub/policy';
 import { MSG_RECYCLE_DATA, MSG_SELL_HINT_DATA } from '../lib/recycle';
 import { getRecyclePayload, getSellHintPayload } from '../lib/app/recycle';
 import {
+  MSG_GW_CHANGED, MSG_GW_EVENT, MSG_GW_OPEN_DETAIL, MSG_GW_PROFILE_NAME, MSG_GW_SNAPSHOT_GET,
+  applyEntryEvent, applyProfileNameHint, getGiveawayTask, listGiveawayTasks, normalizeProfileName, saveGiveawayTask,
+  type EntryEvent, type GiveawayTask, type GwEventResponse, type GwProfileNameResponse,
+} from '../lib/giveaway';
+import {
   MSG_LOCKED_CHANGED, MSG_LOCKED_CLEAR, MSG_LOCKED_GET, MSG_LOCKED_IMPORT_LEGACY, MSG_LOCKED_NOTE,
   MSG_LOCKED_OPEN, MSG_LOCKED_REMOVE, MSG_LOCKED_RESTORE, MSG_LOCKED_SEEN, MSG_LOCKED_SYNC_STATUS,
   MSG_LOCKED_TOGGLE, MSG_LOCKED_TRASH, MSG_LOCKED_VERIFY, clearLocked, clearTrash as clearTrashSetting, getLastScanAt, importLegacy, isStringArray,
@@ -298,10 +303,125 @@ export default defineBackground(() => {
     return { ok: false, error: `未知锁定消息：${String(m.type)}` };
   }
 
+  /* ---------- 普照助手（giveaway）：快照 / 事件写入 / 广播 / 打开明细 ---------- */
+
+  const GIVEAWAY_TAB_PATTERNS = ['https://www.torn.com/profiles.php*', 'https://www.torn.com/item.php*'];
+
+  async function loadActiveGiveaway(): Promise<GiveawayTask | null> {
+    const tasks = await listGiveawayTasks();
+    return tasks.find((t) => t.status === 'active') ?? null;
+  }
+
+  /** 配置页写库 / 内容脚本报事件后：通知所有打开着档案页 / 物品页的标签页重拉快照（tabs.query 由 host_permissions 覆盖） */
+  async function notifyGiveawayTabs(taskId: string): Promise<void> {
+    let tabs: Array<{ id?: number }>;
+    try { tabs = await browser.tabs.query({ url: GIVEAWAY_TAB_PATTERNS }); } catch (e) {
+      log.warn('普照助手查询标签页失败', e);
+      return;
+    }
+    await Promise.all(tabs.map(async (tab) => {
+      if (typeof tab.id !== 'number') return;
+      try { await browser.tabs.sendMessage(tab.id, { type: MSG_GW_CHANGED, taskId }); } catch { /* 页面未注入内容脚本 */ }
+    }));
+  }
+
+  /** 配置页 / 内容脚本写库后广播：向扩展页（详情标签页 / 其它配置页）发 MSG_GW_CHANGED 重拉，再转发给 Torn 页签 */
+  async function broadcastGiveawayChanged(taskId: string): Promise<void> {
+    try {
+      await browser.runtime.sendMessage({ type: MSG_GW_CHANGED, taskId });
+    } catch { /* 没有打开的扩展页 / 无监听时不阻塞 Torn 页签转发 */ }
+    await notifyGiveawayTabs(taskId);
+  }
+
+  /** 内容脚本的条目事件（confirm / success / skip / markSent / notSent）：二次核对任务状态 → 写入 → 广播 → 回最新快照 */
+  async function routeGiveawayEvent(m: { taskId?: string; event?: unknown }): Promise<GwEventResponse> {
+    const taskId = typeof m.taskId === 'string' ? m.taskId : '';
+    const ev = m.event as EntryEvent | null | undefined;
+    if (!taskId || !ev || typeof ev !== 'object') return { ok: false, reason: '事件不完整' };
+    const task = await getGiveawayTask(taskId);
+    if (!task) return { ok: false, reason: '任务不存在' };
+    if (task.status !== 'active') return { ok: false, reason: '任务不在进行中', active: await loadActiveGiveaway() };
+    const r = applyEntryEvent(task, ev, { now: Date.now() });
+    if (!r.ok) return { ok: false, reason: r.reason };
+    await saveGiveawayTask(r.task);
+    await broadcastGiveawayChanged(r.task.id);
+    return { ok: true, active: await loadActiveGiveaway() };
+  }
+
+  /** 内容脚本只读档案页昵称后的回填（D11）：二次核对任务 active + UID 在名单 + 名字合法，只补空 name、不 bump updatedAt */
+  async function routeGiveawayProfileName(m: { taskId?: string; uid?: string; name?: string }): Promise<GwProfileNameResponse> {
+    const taskId = typeof m.taskId === 'string' ? m.taskId : '';
+    const uid = typeof m.uid === 'string' && /^\d+$/.test(m.uid) ? m.uid : '';
+    const name = normalizeProfileName(m.name);
+    if (!taskId || !uid || !name) return { ok: false, reason: '昵称回填参数不完整' };
+    const task = await getGiveawayTask(taskId);
+    if (!task) return { ok: false, reason: '任务不存在' };
+    if (task.status !== 'active') return { ok: false, reason: '任务不在进行中', active: await loadActiveGiveaway() };
+    if (!task.entries.some((e) => e.uid === uid)) return { ok: false, reason: 'UID 不在名单中' };
+    const r = applyProfileNameHint(task, uid, name);
+    if (!r.changed) return { ok: true, active: await loadActiveGiveaway() };
+    await saveGiveawayTask(r.task);
+    await broadcastGiveawayChanged(r.task.id);
+    return { ok: true, active: await loadActiveGiveaway() };
+  }
+
   // 回应一律走 sendResponse + 同步 return true：Chrome 148 之前的 onMessage 不认「监听器返回 Promise」，
   // 那时页面侧收到的是 undefined，备份按钮会误报「失败」、私聊桥会误判「桥未就绪」。
   browser.runtime.onMessage.addListener((msg: unknown, _sender, sendResponse) => {
-    const m = msg as { type?: string; kind?: string; channel?: string; rows?: BazaarRow[]; force?: unknown };
+    const m = msg as { type?: string; kind?: string; channel?: string; rows?: BazaarRow[]; force?: unknown; taskId?: string; event?: unknown };
+    // 普照助手：快照 / 事件 / 变更转发 / 打开配置页明细。
+    if (m?.type === MSG_GW_SNAPSHOT_GET) {
+      void loadActiveGiveaway().then(
+        (active) => sendResponse({ active }),
+        (e: unknown) => {
+          log.warn('普照助手快照读取失败', e);
+          sendResponse({ active: null });
+        },
+      );
+      return true;
+    }
+    if (m?.type === MSG_GW_EVENT) {
+      void routeGiveawayEvent(m).then(
+        (r) => sendResponse(r),
+        (e: unknown) => {
+          log.warn('普照助手事件处理失败', e);
+          sendResponse({ ok: false, reason: (e as Error)?.message ?? String(e) });
+        },
+      );
+      return true;
+    }
+    if (m?.type === MSG_GW_CHANGED) {
+      const taskId = typeof m.taskId === 'string' ? m.taskId : '';
+      // 配置页写库后：先转发给打开的扩展页（其它详情标签页），再转发给 Torn 页签
+      void broadcastGiveawayChanged(taskId).then(
+        () => sendResponse({ ok: true }),
+        () => sendResponse({ ok: false }),
+      );
+      return true;
+    }
+    if (m?.type === MSG_GW_OPEN_DETAIL) {
+      const taskId = typeof m.taskId === 'string' ? m.taskId : '';
+      if (!taskId) { sendResponse({ ok: false }); return true; }
+      const url = `${browser.runtime.getURL('/popup.html')}#/giveaway/${encodeURIComponent(taskId)}`;
+      void browser.tabs.create({ url }).then(
+        () => sendResponse({ ok: true }),
+        (e: unknown) => {
+          log.warn('普照助手打开明细失败', e);
+          sendResponse({ ok: false });
+        },
+      );
+      return true;
+    }
+    if (m?.type === MSG_GW_PROFILE_NAME) {
+      void routeGiveawayProfileName(m as { taskId?: string; uid?: string; name?: string }).then(
+        (r) => sendResponse(r),
+        (e: unknown) => {
+          log.warn('普照助手昵称回填失败', e);
+          sendResponse({ ok: false, reason: (e as Error)?.message ?? String(e) });
+        },
+      );
+      return true;
+    }
     // 飞行页海外回收浮窗：SW 读价格池（6h 缓存）→ 返回国家 × 物品矩阵；force 才重拉 1 次官方 API。
     if (m?.type === MSG_RECYCLE_DATA) {
       void getRecyclePayload({ force: m.force === true }).then(

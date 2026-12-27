@@ -244,6 +244,48 @@ export interface CountrySummary {
   bestItem: string;
 }
 
+// ── 他区更高价提示（2026-12-24，用户「假如我选了 a 地区，但 a1 物品在 a 地区并不是回收的最高价，
+//    你可以提示用户什么地方卖价格更高」）──
+//
+// 口径：比「回收价 sell」。同一物品的官方市场估值 market_price 全网一致，回收价更高 ⇔ 单件利润更高，
+// 比回收价与比利润等价；sell 是始终可算的字段（静态快照兜底也有），不依赖市场估值。
+// 索引必须用**全量矩阵行**构建（与国家筛选无关），否则筛掉的国家参与不了比较。
+
+export interface BetterSellHint {
+  country: string;
+  countryZh: string;
+  flag: string;
+  shop: string;
+  /** 那边的回收价（更高那档） */
+  sell: number;
+  /** 比当前行多赚 = 更高回收价 − 当前回收价 */
+  gain: number;
+}
+
+/** itemId → 全球最高回收价所在行（矩阵行已按「同国多店取最高」去重，这里再跨国家取最高） */
+export function bestSellIndex(rows: readonly RecycleRow[]): Map<number, RecycleRow> {
+  const idx = new Map<number, RecycleRow>();
+  for (const r of rows) {
+    const prev = idx.get(r.itemId);
+    if (!prev || r.sell > prev.sell) idx.set(r.itemId, r);
+  }
+  return idx;
+}
+
+/** 当前行的「他区更高价」提示：他国回收价**严格**更高才给（同国不算——同国已取最高店；并列不提示） */
+export function betterSellHint(row: RecycleRow, idx: ReadonlyMap<number, RecycleRow>): BetterSellHint | null {
+  const best = idx.get(row.itemId);
+  if (!best || best.country === row.country || best.sell <= row.sell) return null;
+  return {
+    country: best.country,
+    countryZh: best.countryZh,
+    flag: best.flag,
+    shop: best.shop,
+    sell: best.sell,
+    gain: best.sell - row.sell,
+  };
+}
+
 /** 按国家汇总（国家筛选条）：按该国最佳利润降序，其次物品数降序、中文名 */
 export function summarizeCountries(rows: readonly RecycleRow[]): CountrySummary[] {
   const map = new Map<string, CountrySummary>();

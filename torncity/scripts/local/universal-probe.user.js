@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Universal Probe · 通用 Web 行为探针
 // @namespace    web_script.universal.probe
-// @version      1.1.0
-// @description  站点无关的只读行为探针：网络(fetch/XHR/beacon/WS/ES + 响应体捕获)、事件/存储/历史、DOM 监视、webpack chunk 信标扫描、点选元素探查(候选选择器+React handler)、区域 HTML 快照，输出 L1/L2/L3 分层报告供 AI 辅助脚本开发。全程只读旁路：不拦截改写、不模拟点击、不自行发起请求。
+// @version      1.2.0
+// @description  站点无关的只读行为探针：网络(fetch/XHR/beacon/WS/ES + 响应体捕获)、事件/存储/历史、DOM 监视、webpack chunk 信标扫描、点选元素探查(候选选择器+React handler)、区域 HTML 快照，输出 L1/L2/L3 分层报告供 AI 辅助脚本开发。全程只读旁路：不拦截改写、不模拟点击、不自行发起请求。1.2.0 新增普照助手调研预设 torn-giveaway 与「普照抓取」。
 // @author       web_script
 // @match        *://*/*
 // @run-at       document-start
@@ -32,6 +32,10 @@
  *    或由 AI 直接下发预设片段粘贴进来；工具本体不需要改动。
  * 6. 1.1.0 新增：犯罪页预设 torn-crimes-scamming + 面板「诊断」按钮（__probe.diag()）——
  *    一次性核对 Crime Morale 失效原因：注入痕迹 / 旧哈希 vs 前缀通配 / crimesData 请求形态与响应 schema。
+ * 7. 1.2.0 新增：普照助手调研预设 torn-giveaway（档案页 / 物品页）+ 面板「普照抓取」按钮（__probe.gw() / gwCopy()）——
+ *    只读抓取 Send Money 弹窗(.send-cash)、档案页按钮弹窗成功文案(.profile-buttons-dialog)、
+ *    物品行 li[data-item]、物品 Send 面板(.send-act / input.user-id / amount / message / h5) 与 You sent 成功提示，
+ *    并记录弹窗出现 / class 变化的时间线（GW.logs）。用法见下方预设注释。
  * =====================================================================================
  */
 
@@ -54,6 +58,36 @@
     //   snapshot      区域 HTML 快照 [{selector, label, limit}]
     //   beacons       webpack chunk 信标正则（null = 跳过代码层扫描）
     const PRESETS = [
+        {
+            // —— Torn 普照助手 · 现金 / 物品发送弹窗 DOM 调研（2026-12-26，1.2.0） ——
+            // 目的：给扩展 M3（内容脚本浮窗 + B 档预填）取真实 DOM 证据（对照参考脚本 giveaway-helper.js 的线索）：
+            //   档案页：Send Money 弹窗（.send-cash / 金额输入 / 留言输入 / 按钮）、确认后成功提示（.profile-buttons-dialog .text）。
+            //   物品页：物品行 li[data-item]、Send 面板（.send-act / h5 / input.user-id / amount / message / msg-active）、
+            //          You sent 成功文本。
+            // 用法：
+            //   1) 打开 https://www.torn.com/profiles.php?XID=...（或 item.php），面板自动出现；
+            //   2) 点开 Send Money 弹窗（物品页点某物品的 Send 面板）——只打开，不要点确认；
+            //   3) 点面板「普照抓取」（或控制台 __probe.gwCopy()）→ 剪贴板得到 JSON，粘贴给 AI；
+            //   4) 手动发一笔（现金 / 物品）→ 成功提示出现时（或消失前）再点一次「普照抓取」。
+            // 控制台：__probe.gw() 打印报告；__probe.gwLogs() 看弹窗 / 成功提示出现时间线。
+            // 只读旁路：只观察 DOM，不写输入框、不点按钮、不发请求。
+            // 必须排最前：item.php 会被后面的 torn-items / torn 预设先匹配走。
+            name: 'torn-giveaway',
+            match: /https?:\/\/(www\.)?torn\.com\/(profiles\.php\?XID=|item\.php)/i,
+            autoShowPanel: true,
+            eventFilter: /send|money|item|giveaway|profile|success/i,
+            storageFilter: null,
+            respRules: null,
+            domWatch: [],
+            snapshot: [
+                { selector: '.send-cash', label: '现金发送弹窗', limit: 8000, max: 1 },
+                { selector: '.profile-buttons-dialog', label: '档案页按钮弹窗 / 成功提示', limit: 4000, max: 2 },
+                { selector: '.send-act', label: '物品发送面板', limit: 8000, max: 1 },
+                { selector: '.items-wrap li[data-item]', label: '物品行', limit: 3000, max: 1 },
+                { selector: 'p', label: 'You sent 成功提示 p', limit: 1500, max: 2, filterText: /You sent/i },
+            ],
+            beacons: null,
+        },
         {
             // —— Torn 犯罪页 · Crime Morale 脚本 PC 端失效诊断（2026-12-21） ——
             // 目的：确认 PC 上 v1.4.15 失效到底是「脚本没注入 / jQuery(@require unpkg) 没加载 /
@@ -687,8 +721,12 @@
             try {
                 const els = document.querySelectorAll(s.selector);
                 if (!els.length) { arr.push({ label: s.label, selector: s.selector, error: '未找到元素' }); return; }
+                let taken = 0;
                 els.forEach(function (el, i) {
                     if (arr.length >= 10) return;
+                    if (s.max && taken >= s.max) return;
+                    if (s.filterText && !s.filterText.test(el.textContent || '')) return;
+                    taken++;
                     arr.push({
                         label: s.label + (i ? '#' + (i + 1) : ''),
                         selector: s.selector,
@@ -1131,6 +1169,383 @@
         return d;
     }
 
+    // ---------- 10.6 普照助手调研采集（档案页 Send Money / 物品页 Send 面板 / 成功提示；全程只读） ----------
+    // 只观察 DOM 变化并采样：不写输入框、不点按钮、不自行发请求。结论只给 AI 用于 M3 DOM 适配层。
+    const GW = {
+        started: false,
+        logs: [],
+        maxLogs: 24,
+        cashEl: null,
+        pbText: '',
+        confirmBtn: null,
+        actEl: null,
+        actSig: '',
+        seenItemRow: false,
+        succSeen: {},
+        scanTimer: null,
+    };
+
+    function gwKind() {
+        try {
+            if (/torn\.com\/profiles\.php\?XID=/i.test(location.href)) return 'profile';
+            if (/torn\.com\/item\.php/i.test(location.href)) return 'item';
+        } catch (e) {}
+        return 'other';
+    }
+
+    function isGiveawayPage() {
+        try {
+            return /https?:\/\/(www\.)?torn\.com\/(profiles\.php\?XID=|item\.php)/i.test(location.href);
+        } catch (e) { return false; }
+    }
+
+    function gwAttrInfo(el) {
+        const attrs = {};
+        try {
+            Array.prototype.forEach.call(el.attributes || [], function (a) {
+                if (/^(id|class|name|type|value|placeholder|aria-label|role|href|data-.*)$/i.test(a.name)) {
+                    attrs[a.name] = safe(a.value, 160);
+                }
+            });
+        } catch (e) {}
+        return attrs;
+    }
+
+    function gwInputsInfo(root) {
+        const out = [];
+        if (!root) return out;
+        try {
+            const els = root.querySelectorAll('input, textarea, select');
+            for (let i = 0; i < els.length && i < 14; i++) {
+                const el = els[i];
+                const item = {
+                    tag: el.tagName.toLowerCase(),
+                    attrs: gwAttrInfo(el),
+                    path: cssPath(el),
+                    html: safe(el.outerHTML, 700),
+                };
+                try { item.value = String(el.value == null ? '' : el.value).slice(0, 80); } catch (e) {}
+                out.push(item);
+            }
+        } catch (e) {}
+        return out;
+    }
+
+    function gwButtonsInfo(root) {
+        const out = [];
+        if (!root) return out;
+        try {
+            const els = root.querySelectorAll('button, a, input[type="submit"], input[type="button"], [role="button"]');
+            for (let i = 0; i < els.length && i < 12; i++) {
+                const el = els[i];
+                out.push({
+                    tag: el.tagName.toLowerCase(),
+                    attrs: gwAttrInfo(el),
+                    path: cssPath(el),
+                    text: safe(el.textContent, 80),
+                    html: safe(el.outerHTML, 700),
+                });
+            }
+        } catch (e) {}
+        return out;
+    }
+
+    function gwSuccessCandidates() {
+        const out = [];
+        const seen = {};
+        try {
+            const sels = ['p', '.profile-buttons-dialog .text', '[role="alert"]', '[class*="success"]', '[class*="Success"]', '[class*="notify"]', '[class*="message"]'];
+            for (let i = 0; i < sels.length; i++) {
+                let els;
+                try { els = document.querySelectorAll(sels[i]); } catch (e) { continue; }
+                for (let j = 0; j < els.length && out.length < 8; j++) {
+                    const el = els[j];
+                    if (!el || (el.closest && el.closest('#universal-probe-panel'))) continue;
+                    const txt = String(el.textContent || '').replace(/\s+/g, ' ').trim();
+                    if (!txt || txt.length > 600 || !/You sent/i.test(txt)) continue;
+                    // 只取最内层命中节点，避免父容器重复
+                    let hasChildHit = false;
+                    for (let k = 0; k < el.children.length; k++) {
+                        if (/You sent/i.test(el.children[k].textContent || '')) { hasChildHit = true; break; }
+                    }
+                    if (hasChildHit) continue;
+                    const key = txt.slice(0, 220);
+                    if (seen[key]) continue;
+                    seen[key] = 1;
+                    out.push({
+                        tag: el.tagName.toLowerCase(),
+                        attrs: gwAttrInfo(el),
+                        path: cssPath(el),
+                        text: txt.slice(0, 260),
+                        html: safe(el.outerHTML, 2000),
+                    });
+                }
+            }
+        } catch (e) {}
+        return out;
+    }
+
+    function gwPushLog(kind, data) {
+        try {
+            const entry = Object.assign({ ms: Date.now() - T0, kind: kind }, data || {});
+            GW.logs.push(entry);
+            while (GW.logs.length > GW.maxLogs) GW.logs.shift();
+            const txt = entry.text ? ' · ' + String(entry.text).slice(0, 48) : '';
+            try { if (panel) setStatus('[普照抓取] 已捕获 ' + kind + txt); } catch (e) {}
+        } catch (e) {}
+    }
+
+    function gwRelevantNode(n) {
+        try {
+            if (!n || n.nodeType !== 1) return false;
+            if (n.id === 'universal-probe-panel') return false;
+            if (n.closest && n.closest('#universal-probe-panel')) return false;
+            const sel = '.send-cash, .send-act, .profile-buttons-dialog, button.confirm-action, li[data-item]';
+            if (n.matches && n.matches(sel)) return true;
+            if (n.querySelector && n.querySelector(sel)) return true;
+            const txt = n.textContent || '';
+            if (txt.length > 0 && txt.length < 500 && /You sent/i.test(txt)) return true;
+        } catch (e) {}
+        return false;
+    }
+
+    function gwScanDom() {
+        if (!isGiveawayPage()) return;
+        try {
+            // 1) 现金发送弹窗：.send-cash（每次新节点记录一次）
+            const cash = document.querySelector('.send-cash');
+            if (cash) {
+                if (GW.cashEl !== cash) {
+                    GW.cashEl = cash;
+                    gwPushLog('cash-dialog', {
+                        selector: '.send-cash',
+                        path: cssPath(cash),
+                        text: safe(cash.textContent, 160),
+                        html: safe(cash.outerHTML, 8000),
+                        inputs: gwInputsInfo(cash),
+                        buttons: gwButtonsInfo(cash),
+                    });
+                }
+            } else {
+                GW.cashEl = null;
+            }
+
+            // 2) 档案页按钮弹窗 / 成功提示：.profile-buttons-dialog
+            const pb = document.querySelector('.profile-buttons-dialog');
+            if (pb) {
+                const txt = String(pb.textContent || '').replace(/\s+/g, ' ').trim();
+                if (txt && GW.pbText !== txt) {
+                    GW.pbText = txt;
+                    gwPushLog('profile-dialog', {
+                        selector: '.profile-buttons-dialog',
+                        path: cssPath(pb),
+                        text: safe(txt, 260),
+                        html: safe(pb.outerHTML, 4000),
+                    });
+                }
+            } else {
+                GW.pbText = '';
+            }
+
+            // 3) 确认按钮：button.confirm-action
+            const cb = document.querySelector('button.confirm-action');
+            if (cb) {
+                if (GW.confirmBtn !== cb) {
+                    GW.confirmBtn = cb;
+                    gwPushLog('confirm-action', {
+                        selector: 'button.confirm-action',
+                        path: cssPath(cb),
+                        text: safe(cb.textContent, 80),
+                        html: safe(cb.outerHTML, 800),
+                    });
+                }
+            } else {
+                GW.confirmBtn = null;
+            }
+
+            // 4) 物品发送面板：.send-act（节点变化或 class / h5 变化时记录）
+            const act = document.querySelector('.send-act');
+            if (act) {
+                const h5 = act.querySelector('h5');
+                const sig = String(act.className || '') + '|' + (h5 ? String(h5.textContent || '').trim() : '');
+                if (GW.actEl !== act || GW.actSig !== sig) {
+                    GW.actEl = act;
+                    GW.actSig = sig;
+                    gwPushLog('item-send-act', {
+                        selector: '.send-act',
+                        classes: act.className,
+                        h5: h5 ? safe(h5.textContent, 120) : null,
+                        path: cssPath(act),
+                        text: safe(act.textContent, 200),
+                        html: safe(act.outerHTML, 8000),
+                        inputs: gwInputsInfo(act),
+                    });
+                }
+            } else {
+                GW.actEl = null;
+                GW.actSig = '';
+            }
+
+            // 5) 物品行样本（一次）
+            if (!GW.seenItemRow) {
+                const row = document.querySelector('.items-wrap li[data-item], li[data-item]');
+                if (row) {
+                    GW.seenItemRow = true;
+                    gwPushLog('item-row', {
+                        selector: 'li[data-item]',
+                        dataItem: row.getAttribute('data-item'),
+                        path: cssPath(row),
+                        html: safe(row.outerHTML, 4000),
+                    });
+                }
+            }
+
+            // 6) 成功提示（文本含 You sent）
+            const succ = gwSuccessCandidates();
+            for (let i = 0; i < succ.length; i++) {
+                const s = succ[i];
+                const key = s.text.slice(0, 180);
+                if (GW.succSeen[key]) continue;
+                GW.succSeen[key] = 1;
+                gwPushLog('success-text', s);
+            }
+        } catch (e) {}
+    }
+
+    function gwScheduleScan() {
+        if (GW.scanTimer) return;
+        GW.scanTimer = setTimeout(function () { GW.scanTimer = null; gwScanDom(); }, 60);
+    }
+
+    function setupGiveawayObserver() {
+        if (GW.started) return;
+        if (!document.body) return;
+        GW.started = true;
+        try {
+            const obs = new MutationObserver(function (muts) {
+                let hit = false;
+                try {
+                    for (let i = 0; i < muts.length && !hit; i++) {
+                        const m = muts[i];
+                        const t = m.target;
+                        if (t && t.nodeType === 1 && t.closest && t.closest('#universal-probe-panel')) continue;
+                        if (t && t.nodeType !== 1 && t.parentElement && t.parentElement.closest && t.parentElement.closest('#universal-probe-panel')) continue;
+                        if (m.type === 'childList') {
+                            const nodes = m.addedNodes || [];
+                            for (let j = 0; j < nodes.length && !hit; j++) {
+                                if (gwRelevantNode(nodes[j])) hit = true;
+                            }
+                        } else if (m.type === 'attributes') {
+                            if (gwRelevantNode(t) || (t.parentElement && gwRelevantNode(t.parentElement))) hit = true;
+                        } else if (m.type === 'characterData') {
+                            const p = t.parentElement;
+                            if (p) {
+                                const txt = p.textContent || '';
+                                if (txt.length > 0 && txt.length < 500 && /You sent/i.test(txt)) hit = true;
+                            }
+                        }
+                    }
+                } catch (e) {}
+                if (hit) gwScheduleScan();
+            });
+            obs.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'], characterData: true });
+            setTimeout(gwScanDom, 500);
+        } catch (e) {}
+    }
+
+    function gwSelectorCounts() {
+        const sels = [
+            '.send-cash', '.send-cash .input-money-group input', 'input.send-cash-message-input',
+            'button.confirm-action', '.profile-buttons-dialog', '.profile-buttons-dialog .text',
+            '.items-wrap', '.items-wrap li[data-item]', 'li[data-item]',
+            '.send-act', '.send-act.msg-active', '.send-act h5',
+            '.send-act input.user-id', '.send-act input.amount', '.send-act input.message',
+        ];
+        const out = {};
+        for (let i = 0; i < sels.length; i++) {
+            try { out[sels[i]] = document.querySelectorAll(sels[i]).length; } catch (e) { out[sels[i]] = -1; }
+        }
+        return out;
+    }
+
+    function buildGiveawayReport() {
+        const kind = gwKind();
+        const cash = document.querySelector('.send-cash');
+        const pb = document.querySelector('.profile-buttons-dialog');
+        const act = document.querySelector('.send-act');
+        const row = document.querySelector('.items-wrap li[data-item], li[data-item]');
+        const honor = document.querySelector('span.honor-text');
+        const xidMatch = /[?&]XID=(\d+)/i.exec(location.href);
+        const report = {
+            time: new Date().toISOString(),
+            url: location.href,
+            pageKind: kind,
+            urlXid: xidMatch ? xidMatch[1] : null,
+            preset: cfg.name,
+            counts: gwSelectorCounts(),
+            cash: {
+                honorText: honor ? safe(honor.textContent, 60) : null,
+                dialog: cash ? {
+                    path: cssPath(cash),
+                    html: safe(cash.outerHTML, 10000),
+                    inputs: gwInputsInfo(cash),
+                    buttons: gwButtonsInfo(cash),
+                } : null,
+                profileDialog: pb ? {
+                    path: cssPath(pb),
+                    text: safe(String(pb.textContent || '').replace(/\s+/g, ' ').trim(), 300),
+                    html: safe(pb.outerHTML, 5000),
+                } : null,
+                confirmActions: gwButtonsInfo(document).filter(function (b) {
+                    return /confirm-action/.test(String(b.attrs && b.attrs['class'] || ''));
+                }),
+            },
+            item: {
+                itemsWrap: (function () {
+                    const w = document.querySelector('.items-wrap');
+                    return w ? { path: cssPath(w), classes: w.className, childCount: w.children.length } : null;
+                })(),
+                itemRowSample: row ? {
+                    path: cssPath(row),
+                    dataItem: row.getAttribute('data-item'),
+                    html: safe(row.outerHTML, 4000),
+                } : null,
+                sendAct: act ? {
+                    path: cssPath(act),
+                    classes: act.className,
+                    h5: (function () { const h = act.querySelector('h5'); return h ? safe(h.textContent, 120) : null; })(),
+                    html: safe(act.outerHTML, 10000),
+                    inputs: gwInputsInfo(act),
+                } : null,
+            },
+            successCandidates: gwSuccessCandidates(),
+            logs: GW.logs.slice(),
+        };
+        const v = [];
+        if (kind === 'profile') {
+            if (!cash) v.push('NO_SEND_CASH: 当前没有 .send-cash —— 先在档案页点开 Send Money 弹窗（打开即可、不要点确认），再点「普照抓取」');
+            if (cash) {
+                if (!cash.querySelector('.input-money-group input')) v.push('NO_AMOUNT_INPUT: .send-cash 里没有 .input-money-group input —— 金额选择器可能已改，看 cash.dialog.html');
+                if (!cash.querySelector('input.send-cash-message-input')) v.push('NO_MESSAGE_INPUT: .send-cash 里没有 input.send-cash-message-input —— 留言选择器可能已改');
+            }
+            const hasSuccess = GW.logs.some(function (l) { return l.kind === 'profile-dialog' && /You sent/i.test(String(l.text || '')); });
+            if (!hasSuccess) v.push('NO_CASH_SUCCESS_YET: 还没捕获到含 You sent 的 .profile-buttons-dialog —— 手动发一笔后等提示出现（或消失前）再抓一次');
+        } else if (kind === 'item') {
+            if (!document.querySelector('.items-wrap')) v.push('NO_ITEMS_WRAP: 没找到 .items-wrap —— 可能未展开物品分类或页面结构已变');
+            if (!act) v.push('NO_SEND_ACT: 当前没有 .send-act —— 先在物品页点开某物品的 Send 面板再抓');
+            if (act) {
+                if (!act.querySelector('h5')) v.push('NO_SEND_ACT_H5: .send-act 里没有 h5（物品名标题可能已改）');
+                if (!act.querySelector('input.user-id') || !act.querySelector('input.amount')) v.push('NO_SEND_ACT_INPUTS: .send-act 里缺 input.user-id / input.amount —— 看 item.sendAct.html');
+            }
+            const hasItemSuccess = GW.logs.some(function (l) { return l.kind === 'success-text' && /You sent/i.test(String(l.text || '')); });
+            if (!hasItemSuccess) v.push('NO_ITEM_SUCCESS_YET: 还没捕获到成功提示 —— 手动发 1 个便宜物品后提示出现时再抓一次');
+        } else {
+            v.push('NOT_GIVEAWAY_PAGE: 当前不是 profiles.php?XID= 或 item.php 页面');
+        }
+        report.verdict = v;
+        return report;
+    }
+
     // ---------- 11. 分层报告 ----------
     function collectEvents(q) {
         const matched = [];
@@ -1202,7 +1617,7 @@
         const pattern = cfg.beacons || null;
         const r = collectEvents(null);
         return {
-            meta: { tool: 'Universal Probe', version: '1.1.0', time: new Date().toISOString(), url: location.href, preset: cfg.name },
+            meta: { tool: 'Universal Probe', version: '1.2.0', time: new Date().toISOString(), url: location.href, preset: cfg.name },
             env: { sandbox: envCheck.sandbox, pageWorldWrite: envCheck.pageWorldWrite, hooks: envCheck.hooks, trafficSeen: envCheck.trafficSeen },
             l1: buildL1(),
             diagnose: buildDiagnose(),
@@ -1298,7 +1713,7 @@
             + 'color:#1a1a1a;background:#fafafa;resize:vertical;outline:none;border-radius:0 0 10px 10px;}'
             + '</style>'
             + '<div class="up-head">'
-            + '  <span class="up-title">通用探针 v1.1</span>'
+            + '  <span class="up-title">通用探针 v1.2</span>'
             + '  <span class="up-state">初始化…</span>'
             + '  <button class="up-btn" data-act="min">—</button>'
             + '  <button class="up-btn" data-act="close">关闭</button>'
@@ -1313,6 +1728,7 @@
             + '  <button class="up-btn" data-act="inspect">探查元素</button>'
             + '  <button class="up-btn" data-act="snap">快照</button>'
             + '  <button class="up-btn" data-act="diag">诊断</button>'
+            + '  <button class="up-btn" data-act="gw">普照抓取</button>'
             + '</div>'
             + '<div class="up-status"></div>'
             + '<textarea spellcheck="false"></textarea>';
@@ -1360,6 +1776,11 @@
                     const d = JSON.stringify(buildDiagnose(), null, 2);
                     previewText(d);
                     copyText(d);
+                    flash(btn, '已复制');
+                } else if (act === 'gw') {
+                    const g = JSON.stringify(buildGiveawayReport(), null, 2);
+                    previewText(g);
+                    copyText(g);
                     flash(btn, '已复制');
                 } else if (act === 'min') {
                     const ta = panel.querySelector('textarea');
@@ -1412,13 +1833,14 @@
 
     // ---------- 13. 控制台 API ----------
     const probeAPI = {
-        version: '1.1.0',
+        version: '1.2.0',
         preset: function () { return cfg.name; },
         usePreset: function (name) {
             const p = PRESETS.find(function (x) { return x.name === name; });
             if (!p) return '未找到预设: ' + name;
             cfg = p;
             attachDomWatch();
+            if (p.name === 'torn-giveaway') setupGiveawayObserver();
             refreshStatusLine();
             return '已切换预设: ' + name;
         },
@@ -1446,6 +1868,9 @@
         diag: function () { const r = buildDiagnose(); console.log('[Probe Diag]', r); return r; },
         copyDiag: function () { const r = JSON.stringify(buildDiagnose(), null, 2); copyText(r); return '已复制诊断报告，长度 ' + r.length; },
         inspect: function () { setInspect(true); return '探查模式已开启：点击目标元素（该点击不会传给页面）'; },
+        gw: function () { const r = buildGiveawayReport(); console.log('[Probe GW]', r); return r; },
+        gwCopy: function () { const r = JSON.stringify(buildGiveawayReport(), null, 2); copyText(r); return '已复制普照抓取报告，长度 ' + r.length; },
+        gwLogs: function () { return GW.logs.slice(); },
         clear: function () { LOG.length = 0; T0 = Date.now(); refreshStatusLine(); return '已清零'; },
         copy: function (text) { return copyText(typeof text === 'string' ? text : JSON.stringify(text, null, 2)); },
         report: function () { return buildFull(); },
@@ -1472,6 +1897,7 @@
 
     function onReady() {
         attachDomWatch();
+        if (cfg.name === 'torn-giveaway') setupGiveawayObserver();
         startDomWatchLoop();
         startTrafficCheck();
         if (cfg.autoShowPanel) {

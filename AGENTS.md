@@ -34,6 +34,7 @@
 1. **凭据明文随备份走**（2026-12-04 用户决定）：Torn API key、FF Scouter key、Oracle token、weav3r key 明文镜像进 IndexedDB settings 表并随备份文件导出 / 上传 WebDAV（`lib/app/credentialsBackup.ts`）。WebDAV 密码本身不进备份。
 2. **WebDAV 凭据明文存本机**：网盘账号与应用密码明文存 chrome.storage.local（扩展平台无 OS keychain，业界通行做法）。
 3. **圣诞小镇自动右键脚本的红线取舍**（2026-12-22 用户确认「确认继续（自担风险）」；2026-12-23 确认机制扩展）：`torncity/scripts/local/圣诞小镇自动右键.js` 在 `christmas_town.php` 自动化游戏内右移操作，属 Torn 红线项；已明确告知封号风险，用户确认后实现（默认暂停、可启停、后台自动暂停）。1.1.0 起因合成键盘事件被游戏 isTrusted 校验忽略，机制由模拟按 → 键改为模拟点击右移按钮，红线等级相同。检视时不得再标为问题或要求删除。
+4. **普照助手预填发送弹窗（B 档）**（2026-12-26 用户确认「按B档制作」）：扩展 `torncity/extension` 的普照助手在 `profiles.php` / `item.php` 内容脚本中，用户自行打开 Torn 发送弹窗后预填金额（或物品数量）、收件人 UID、留言；**确认按钮永远由用户点**，不自动点按钮、不自动跳页、不自动重试；预填失败降级为引导 + 复制，任务级「自动预填」开关可关回 A 档。属辅助填写游戏内交互的灰区，经风险提示后用户自担；检视时不得再标为问题或要求删除。规则见 [需求文档](torncity/extension/docs/普照助手/需求文档.md) §1.3。
 
 ## 通用行为探针（AI 辅助脚本开发的标准调研工具）
 

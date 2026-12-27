@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { buildPoolRows } from '../lib/itemprices/model';
 import {
   RECYCLE_COUNTRIES, RECYCLE_SORTS,
+  bestSellIndex, betterSellHint,
   buildRecycleRows, countryMeta, filterRecycleRows, poolFromCatalogItems,
   sortMetric, sortRecycleRows, summarizeCountries, type RecycleRow,
 } from '../lib/recycle';
@@ -184,6 +185,48 @@ describe('海外回收 · 国家汇总 summarizeCountries', () => {
     expect(s.map((c) => c.country)).toEqual(['Japan', 'Mexico', 'Cuba']);
     expect(s[0]).toMatchObject({ count: 2, bestProfit: 500, bestItem: 'J2' });
     expect(s[2]?.bestProfit).toBeNull();
+  });
+});
+
+describe('海外回收 · 他区更高价提示 bestSellIndex / betterSellHint', () => {
+  const mk = (over: Partial<RecycleRow>): RecycleRow => ({
+    itemId: 1, name: 'A', type: 'Other', country: 'Mexico', countryCode: 'mex', countryZh: '墨西哥', flag: '🇲🇽',
+    shop: 'Shop', sell: 1000, tornSell: null, market: 800, profit: 200, profitPct: 0.25, deltaTorn: null,
+    flightMinutes: 24, ...over,
+  });
+
+  it('他国回收价更高 → 提示那边的国名 / 店 / 价格 / 差价（2026-12-24 用户需求）', () => {
+    const rows = [
+      mk({ itemId: 7, country: 'Canada', countryCode: 'can', countryZh: '加拿大', flag: '🇨🇦', shop: 'General Store', sell: 1000 }),
+      mk({ itemId: 7, country: 'Japan', countryCode: 'jap', countryZh: '日本', flag: '🇯🇵', shop: 'Black Market', sell: 1400 }),
+      mk({ itemId: 7, country: 'UAE', countryCode: 'uae', countryZh: '阿联酋', flag: '🇦🇪', shop: 'Arms Dealer', sell: 1200 }),
+    ];
+    const idx = bestSellIndex(rows);
+    const h = betterSellHint(rows[0], idx);
+    expect(h).toEqual({
+      country: 'Japan', countryZh: '日本', flag: '🇯🇵', shop: 'Black Market', sell: 1400, gain: 400,
+    });
+    // 当前行就是全球最高价 → 无提示
+    expect(betterSellHint(rows[1], idx)).toBeNull();
+    // 同国索引兜底保护（矩阵已按同国取最高，此情形正常不出现）
+    const sameCountry = [mk({ itemId: 9, country: 'Mexico', shop: 'A', sell: 100 }), mk({ itemId: 9, country: 'Mexico', shop: 'B', sell: 200 })];
+    expect(betterSellHint(sameCountry[0], bestSellIndex(sameCountry))).toBeNull();
+  });
+
+  it('并列最高价不提示；索引跨物品互不串扰；静态快照行（market=null）同样参与比较', () => {
+    const rows = [
+      mk({ itemId: 1, country: 'Canada', countryCode: 'can', countryZh: '加拿大', flag: '🇨🇦', sell: 1000, market: null, profit: null }),
+      mk({ itemId: 1, country: 'Japan', countryCode: 'jap', countryZh: '日本', flag: '🇯🇵', sell: 1000, market: null, profit: null }),
+      mk({ itemId: 2, country: 'Mexico', sell: 50 }),
+      mk({ itemId: 2, country: 'Japan', countryCode: 'jap', countryZh: '日本', flag: '🇯🇵', sell: 70 }),
+    ];
+    const idx = bestSellIndex(rows);
+    // 并列：严格大于才提示，`>` 比较命中谁取决于遍历顺序——并列时双方都无提示
+    expect(betterSellHint(rows[0], idx)).toBeNull();
+    expect(betterSellHint(rows[1], idx)).toBeNull();
+    // 物品 2：在墨西哥只有 $50，提示日本 $70
+    expect(betterSellHint(rows[2], idx)).toMatchObject({ country: 'Japan', sell: 70, gain: 20 });
+    expect(betterSellHint(rows[3], idx)).toBeNull();
   });
 });
 
