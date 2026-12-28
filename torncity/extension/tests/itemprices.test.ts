@@ -1,6 +1,6 @@
 // 物品价格池 · 解析纯函数测试（样本形态取自 2026-12-09 真 key 实测，证据见 docs/物品价格/需求文档.md §2）
 import { describe, expect, it } from 'vitest';
-import { buildPoolRows, isPoolCurrent, PRICE_POOL_SCHEMA, recycleRatio, type PricePoolRow, type RawItemEntry } from '../lib/itemprices/model';
+import { bestSell, buildPoolRows, isAbroadBetter, isPoolCurrent, PRICE_POOL_SCHEMA, recycleRatio, sellOptions, type PricePoolRow, type RawItemEntry } from '../lib/itemprices/model';
 
 const AS_OF = 1_700_000_000_000;
 
@@ -143,5 +143,113 @@ describe('物品价格池 · buildPoolRows', () => {
     expect(isPoolCurrent({ asOf: AS_OF, rows } as unknown as { schema: number; asOf: number; rows: Record<string, PricePoolRow> })).toBe(false);
     expect(isPoolCurrent({ schema: PRICE_POOL_SCHEMA - 1, asOf: AS_OF, rows })).toBe(false);
     expect(isPoolCurrent(null)).toBe(false);
+  });
+});
+
+describe('物品价格池 · sellOptions / bestSell（展示口径：全地点最高价，2026-12-28）', () => {
+  it('Type 98：Torn 本地 + 海外并存 → 按价降序两个地点，最高价在海外；池子 recycle 口径不动', () => {
+    const rows = buildPoolRows([{
+      id: 240, name: 'Type 98 Anti Tank', type: 'Weapon',
+      value: {
+        vendor: { country: 'Torn', name: "Big Al's Gun Shop" },
+        sell_price: 17000000,
+        market_price: 18206025,
+        shops: [
+          { country: 'Hawaii', shop: 'Arms Dealer', sell_price: 18750000 },
+          { country: 'Torn', shop: "Big Al's Gun Shop", sell_price: 17000000 },
+        ],
+      },
+    } as unknown as RawItemEntry], AS_OF);
+    const r = rows['240'];
+    const opts = sellOptions(r);
+    expect(opts).toEqual([
+      { country: 'Hawaii', shop: 'Arms Dealer', sell: 18750000, local: false, vendorFallback: false },
+      { country: 'Torn', shop: "Big Al's Gun Shop", sell: 17000000, local: true, vendorFallback: false },
+    ]);
+    expect(bestSell(r)).toBe(18750000);
+    expect(isAbroadBetter(opts)).toBe(true);
+    expect(r.recycle).toBe(17000000);          // 估值口径（Torn 本地优先）保持不变
+  });
+
+  it('同国多店只留最高；跨国有海外时海外排前', () => {
+    const rows = buildPoolRows([{
+      id: 1, name: 'Lemon', type: 'Other',
+      value: {
+        market_price: 100,
+        shops: [
+          { country: 'Torn', shop: 'The Town Grocers', sell_price: 40 },
+          { country: 'Torn', shop: 'The City Shop', sell_price: 55 },
+          { country: 'Canada', shop: 'General Store', sell_price: 80 },
+          { country: 'Japan', shop: 'General Store', sell_price: 70 },
+        ],
+      },
+    } as unknown as RawItemEntry], AS_OF);
+    const r = rows['1'];
+    const opts = sellOptions(r);
+    expect(opts.map((o) => [o.country, o.shop, o.sell])).toEqual([
+      ['Canada', 'General Store', 80],
+      ['Japan', 'General Store', 70],
+      ['Torn', 'The City Shop', 55],
+    ]);
+    expect(bestSell(r)).toBe(80);
+    expect(isAbroadBetter(opts)).toBe(true);
+  });
+
+  it('并列时本地优先；只有本地 → 不算海外更高', () => {
+    const rows = buildPoolRows([{
+      id: 2, name: 'Tie', type: 'Other',
+      value: { shops: [
+        { country: 'Canada', shop: 'General Store', sell_price: 100 },
+        { country: 'Torn', shop: 'Bits n Bobs', sell_price: 100 },
+      ] },
+    } as unknown as RawItemEntry], AS_OF);
+    const opts = sellOptions(rows['2']);
+    expect(opts.map((o) => o.country)).toEqual(['Torn', 'Canada']);
+    expect(isAbroadBetter(opts)).toBe(false);
+
+    const localOnly = buildPoolRows([{
+      id: 3, name: 'Local', type: 'Other',
+      value: { shops: [{ country: 'Torn', shop: 'Bits n Bobs', sell_price: 50 }] },
+    } as unknown as RawItemEntry], AS_OF);
+    expect(sellOptions(localOnly['3'])).toEqual([
+      { country: 'Torn', shop: 'Bits n Bobs', sell: 50, local: true, vendorFallback: false },
+    ]);
+    expect(bestSell(localOnly['3'])).toBe(50);
+    expect(isAbroadBetter(sellOptions(localOnly['3']))).toBe(false);
+  });
+
+  it('Xanax 黑市：分店全 null → vendor 兜底为唯一回收点（vendorFallback）', () => {
+    const rows = buildPoolRows([{
+      id: 206, name: 'Xanax', type: 'Drug',
+      value: {
+        vendor: { country: 'United Kingdom', name: 'Black Market' },
+        sell_price: 825000,
+        market_price: 830231,
+        shops: [{ country: 'United Kingdom', shop: 'Black Market', sell_price: null }],
+      },
+    } as unknown as RawItemEntry], AS_OF);
+    const r = rows['206'];
+    expect(sellOptions(r)).toEqual([
+      { country: 'United Kingdom', shop: 'Black Market', sell: 825000, local: false, vendorFallback: true },
+    ]);
+    expect(bestSell(r)).toBe(825000);
+    expect(isAbroadBetter(sellOptions(r))).toBe(false);
+  });
+
+  it('无任何回收价 → 空数组 / null；vendor 同国价更高时覆盖分店条目', () => {
+    const rows = buildPoolRows([
+      { id: 900, name: 'Mystery', type: 'Other', value: { market_price: 500, shops: [] } },
+      { id: 901, name: 'VendorUp', type: 'Other', value: {
+        vendor: { country: 'Canada', name: 'General Store' },
+        sell_price: 120,
+        shops: [{ country: 'Canada', shop: 'Other Store', sell_price: 90 }],
+      } },
+    ], AS_OF);
+    expect(sellOptions(rows['900'])).toEqual([]);
+    expect(bestSell(rows['900'])).toBeNull();
+    expect(isAbroadBetter([])).toBe(false);
+    expect(sellOptions(rows['901'])).toEqual([
+      { country: 'Canada', shop: 'General Store', sell: 120, local: false, vendorFallback: false },
+    ]);
   });
 });

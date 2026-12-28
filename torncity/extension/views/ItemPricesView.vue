@@ -19,10 +19,11 @@
           <option value="">全部类型</option>
           <option v-for="t in types" :key="t" :value="t">{{ t }}</option>
         </select>
-        <select v-model="scopeSel" class="in" title="回收渠道：Torn 本地店 / 只能海外 / 不可回收">
+        <select v-model="scopeSel" class="in" title="回收渠道：本地可收 / 仅海外 / 海外价高于本地 / 不可回收">
           <option value="all">全部渠道</option>
-          <option value="torn">仅 Torn 本地回收</option>
+          <option value="torn">本地可收</option>
           <option value="abroad">仅海外回收</option>
+          <option value="better">海外价更高</option>
           <option value="none">不可回收</option>
         </select>
         <label class="dim ip-numin">回收 ≥ <input v-model.trim="minRecycle" class="in num ip-min" inputmode="numeric" placeholder="0"></label>
@@ -50,25 +51,44 @@
     <div v-else-if="pool" class="page-primary ip-primary">
       <div class="page-section card ip-table-card">
         <ShellTable :shell="shell" @sort="onSort">
-          <tr v-for="r in pagedRows" :key="r.id">
-            <td>
-              <div class="ip-item">
-                <img class="ip-icon" :src="iconUrl(r.id)" :alt="r.name" loading="lazy">
-                <span class="ip-name" :title="`${r.name}（id ${r.id}）`">{{ r.name }}</span>
-                <span v-if="r.row.type" class="badge ip-type">{{ r.row.type }}</span>
-              </div>
-            </td>
-            <td class="num">{{ r.row.recycle == null ? '—' : fmtShort(r.row.recycle) }}</td>
-            <td>
-              <span v-if="r.badge" class="badge" :class="r.badge.cls" :title="r.badge.title">{{ r.badge.text }}</span>
-              <span v-else class="dim">—</span>
-            </td>
-            <td class="num">{{ r.row.market == null ? '—' : fmtShort(r.row.market) }}</td>
-            <td class="num" :class="{ warn: r.ratio != null && r.ratio >= 1 }"
-              :title="r.ratio == null ? '' : '官方回收价 ÷ 官方估值；≥100% 表示回收兜底不低于市场估值'">
-              {{ r.ratio == null ? '—' : Math.round(r.ratio * 100) + '%' }}</td>
-            <td class="num">{{ r.row.tradable ? '✓' : '✗' }}</td>
-          </tr>
+          <template v-for="r in pagedRows" :key="r.id">
+            <tr class="ip-row" :class="{ 'ip-open': expandedId === r.id, 'ip-noclick': !r.opts.length }"
+              @click="toggleExpand(r.id)">
+              <td>
+                <div class="ip-item">
+                  <img class="ip-icon" :src="iconUrl(r.id)" :alt="r.name" loading="lazy">
+                  <span class="ip-name" :title="`${r.name}（id ${r.id}）`">{{ r.name }}</span>
+                  <span v-if="r.row.type" class="badge ip-type">{{ r.row.type }}</span>
+                </div>
+              </td>
+              <td class="num">{{ r.best == null ? '—' : fmtShort(r.best) }}</td>
+              <td>
+                <div v-if="r.opts.length" class="ip-where">
+                  <span v-for="o in r.opts.slice(0, 2)" :key="`${o.country}·${o.shop}`" class="badge ip-loc"
+                    :class="o === r.opts[0] ? 'b-green' : 'b-gray'" :title="optTitle(o)">{{ optLabel(o) }}</span>
+                  <span v-if="r.opts.length > 2" class="badge b-gray ip-more"
+                    :title="r.opts.slice(2).map(optTitle).join('\n')">+{{ r.opts.length - 2 }}</span>
+                </div>
+                <span v-else class="dim">—</span>
+              </td>
+              <td class="num">{{ r.row.market == null ? '—' : fmtShort(r.row.market) }}</td>
+              <td class="num" :class="{ warn: r.ratio != null && r.ratio >= 1 }"
+                :title="r.ratio == null ? '' : '最高回收价 ÷ 官方估值；≥100% 表示回收兜底不低于市场估值'">
+                {{ r.ratio == null ? '—' : Math.round(r.ratio * 100) + '%' }}</td>
+              <td class="num">{{ r.row.tradable ? '✓' : '✗' }}</td>
+            </tr>
+            <tr v-if="expandedId === r.id" class="ip-expand">
+              <td :colspan="COLS.length" class="ip-exp-cell">
+                <div class="ip-exp-list">
+                  <div v-for="o in r.opts" :key="`${o.country}·${o.shop}`" class="ip-exp-item">
+                    <span class="ip-exp-loc">{{ optName(o) }} · {{ o.shop }}</span>
+                    <span class="num">{{ fmtShort(o.sell) }}</span>
+                    <span class="dim">{{ optNote(o, r.opts) }}</span>
+                  </div>
+                </div>
+              </td>
+            </tr>
+          </template>
           <tr v-if="!filteredRows.length">
             <td :colspan="COLS.length" class="dim" style="text-align:center;padding:18px">
               没有符合筛选条件的物品——放宽条件或点「清空」
@@ -95,7 +115,8 @@ import Pager from '../components/Pager.vue';
 import { tableShell, type TableCol } from '../lib/ui/tableShell';
 import { fmtClockAuto, fmtShort } from '../lib/utils/format';
 import { getPricePool, poolName } from '../lib/itemprices/pool';
-import { recycleRatio, type PricePool, type PricePoolRow } from '../lib/itemprices/model';
+import { isAbroadBetter, sellOptions, type PoolSellOption, type PricePool, type PricePoolRow } from '../lib/itemprices/model';
+import { countryMeta } from '../lib/recycle/model';
 import { itemIconUrl } from '../lib/economy/icons';
 import { toast } from '../components/toast';
 
@@ -143,29 +164,42 @@ interface IpRow {
   id: number;
   name: string;
   row: PricePoolRow;
+  /** 全部回收地点（按价降序；空 = 不可回收） */
+  opts: PoolSellOption[];
+  /** 最高回收价（全地点 max；null = 不可回收） */
+  best: number | null;
   ratio: number | null;
-  badge: { text: string; cls: string; title: string } | null;
+  /** 海外最高价严格高于 Torn 本地价 */
+  abroadBetter: boolean;
 }
 
-/** 回收地点徽标：Torn 绿 / 海外黄 / 黑市（vendor 兜底）灰 */
-function badgeOf(row: PricePoolRow): IpRow['badge'] {
-  if (row.recycleScope === 'torn' && row.tornSell != null) {
-    return { text: 'Torn', cls: 'b-green', title: `Torn 本地回收 · ${row.tornShop ?? ''}` };
-  }
-  if (row.abroadSell != null) {
-    const country = row.abroadWhere?.split(' · ')[0] ?? '?';
-    return { text: `海外·${country}`, cls: 'b-yellow', title: `海外回收（最高）· ${row.abroadWhere ?? ''}` };
-  }
-  // vendor 兜底：分店明细两级全空、recycle 来自扁平 vendorSell（黑市类唯一有值的字段）。
-  // vendor 在 Torn 时 model 归档 'torn'（model.ts ③），只认 'abroad' 会让这档有回收价却显示「—」。
-  if (row.recycle != null && row.vendor && row.tornSell == null && row.abroadSell == null) {
-    return {
-      text: `黑市·${row.vendor.country}`,
-      cls: 'b-gray',
-      title: `官方默认回收点（黑市价不给分店明细）· ${row.vendor.country} · ${row.vendor.name}`,
-    };
-  }
-  return null;
+/** 地点短名：Torn 本地 / 海外中文国名；黑市 vendor 兜底标「黑市·X」 */
+function optName(o: PoolSellOption): string {
+  if (o.local) return 'Torn';
+  const zh = countryMeta(o.country).countryZh;
+  return o.vendorFallback ? `黑市·${zh}` : zh;
+}
+
+/** 地点标签文字：短名 + 回收价（如「夏威夷 18.75m」） */
+function optLabel(o: PoolSellOption): string {
+  return `${optName(o)} ${fmtShort(o.sell)}`;
+}
+
+function optTitle(o: PoolSellOption): string {
+  const tail = o.local ? 'Torn 本地，不用飞' : '需飞往该国';
+  const fb = o.vendorFallback ? '；官方默认回收点（黑市分店不给价）' : '';
+  return `${o.country} · ${o.shop} · 回收价 ${fmtShort(o.sell)}（${tail}）${fb}`;
+}
+
+/** 展开明细里的差价说明 */
+function optNote(o: PoolSellOption, opts: PoolSellOption[]): string {
+  const parts: string[] = [];
+  const best = opts[0];
+  if (o.vendorFallback) parts.push('官方默认回收点（黑市分店不给价）');
+  else if (o === best) parts.push('最高价');
+  else if (best && best.sell > o.sell) parts.push(`比最高低 ${fmtShort(best.sell - o.sell)}`);
+  parts.push(o.local ? '本地，不用飞' : '需飞往该国');
+  return parts.join(' · ');
 }
 
 const allRows = computed<IpRow[]>(() => {
@@ -173,7 +207,17 @@ const allRows = computed<IpRow[]>(() => {
   if (!p) return [];
   return Object.entries(p.rows).map(([k, row]) => {
     const id = Number(k);
-    return { id, name: poolName(p, id), row, ratio: recycleRatio(row), badge: badgeOf(row) };
+    const opts = sellOptions(row);
+    const best = opts[0]?.sell ?? null;
+    return {
+      id,
+      name: poolName(p, id),
+      row,
+      opts,
+      best,
+      ratio: best != null && row.market != null ? best / row.market : null,
+      abroadBetter: isAbroadBetter(opts),
+    };
   });
 });
 
@@ -193,30 +237,41 @@ const filteredRows = computed(() => {
   return allRows.value.filter((r) => {
     if (kw && !r.name.toLowerCase().includes(kw) && String(r.id) !== kw) return false;
     if (typeSel.value && r.row.type !== typeSel.value) return false;
-    if (scopeSel.value !== 'all' && r.row.recycleScope !== scopeSel.value) return false;
-    if (mr != null && (r.row.recycle ?? -1) < mr) return false;
+    if (scopeSel.value === 'torn' && !r.opts.some((o) => o.local)) return false;
+    if (scopeSel.value === 'abroad' && (!r.opts.length || r.opts.some((o) => o.local))) return false;
+    if (scopeSel.value === 'better' && !r.abroadBetter) return false;
+    if (scopeSel.value === 'none' && r.opts.length) return false;
+    if (mr != null && (r.best ?? -1) < mr) return false;
     if (mm != null && (r.row.market ?? -1) < mm) return false;
     if (mp != null && (r.ratio == null || r.ratio * 100 < mp)) return false;
     return true;
   });
 });
 
+// ---- 行展开：点行看全部回收点明细（再点收起；同时只展开一行，避免 1500 行表格被撑散） ----
+const expandedId = ref<number | null>(null);
+function toggleExpand(id: number) {
+  const row = allRows.value.find((r) => r.id === id);
+  if (!row?.opts.length) return;
+  expandedId.value = expandedId.value === id ? null : id;
+}
+
 // ---- 排序（默认回收价降序；表头循环 降 → 升 → 默认） ----
 const sortKey = ref('recycle');
 const sortDir = ref(2);
 const COLS: TableCol[] = [
   { key: 'name', label: '物品', w: 200, group: 'basic', sticky: true },
-  { key: 'recycle', label: '默认回收价', w: 110, group: 'eff', cls: 'num' },
-  { key: 'where', label: '回收地点', w: 130, group: 'eff' },
+  { key: 'recycle', label: '最高回收价', w: 110, group: 'eff', cls: 'num' },
+  { key: 'where', label: '回收地点', w: 180, group: 'eff' },
   { key: 'market', label: '市场价', w: 100, group: 'ws', cls: 'num' },
   { key: 'ratio', label: '回收÷市场', w: 90, group: 'act', cls: 'num' },
   { key: 'tradable', label: '可交易', w: 70, group: 'ext', cls: 'num' },
 ];
 const TIPS: Record<string, string> = {
-  recycle: '官方回收价：Torn 本地店最高 → 海外最高店 → 官方默认回收点（黑市），三级兜底',
-  where: '默认回收价的出处：Torn（绿）/ 海外某国（黄）/ 黑市·官方默认回收点（灰）',
+  recycle: '全部回收点里的最高价（Torn 本地 / 海外分店 / 官方默认回收点取最大）；Torn 本地价见地点标签',
+  where: '全部可回收地点，按回收价降序：绿 = 最高价，灰 = 其他；点击行展开全部回收点明细',
   market: '官方估值 Value（游戏物品弹窗里那个数），随池子 6h 刷新',
-  ratio: '官方回收价 ÷ 官方估值；越高说明回收兜底越好，卖玩家折价也不吃亏',
+  ratio: '最高回收价 ÷ 官方估值；越高说明回收兜底越好，卖玩家折价也不吃亏',
   tradable: '官方目录的可交易标记（✗ 物品无法在玩家间流通）',
 };
 const shell = computed(() => tableShell(COLS, { tips: TIPS, sortKey: sortKey.value, sortDir: sortDir.value }));
@@ -232,10 +287,10 @@ function onSort(key: string) {
 
 const sortValue = (r: IpRow): number | string => {
   switch (sortKey.value) {
-    case 'recycle': return r.row.recycle ?? -1;
+    case 'recycle': return r.best ?? -1;
     case 'market': return r.row.market ?? -1;
     case 'ratio': return r.ratio ?? -1;
-    case 'where': return r.badge?.title ?? '';
+    case 'where': return r.opts[0] ? optName(r.opts[0]) : '';
     case 'tradable': return r.row.tradable ? 1 : 0;
     default: return r.name;
   }
@@ -257,6 +312,8 @@ const per = ref(30);
 const pages = computed(() => Math.max(1, Math.ceil(sortedRows.value.length / per.value)));
 const pagedRows = computed(() => sortedRows.value.slice((page.value - 1) * per.value, page.value * per.value));
 watch(filteredRows, () => { page.value = 1; });
+// 翻页 / 改筛选后收起展开行，避免展开态留在不可见页
+watch([filteredRows, page], () => { expandedId.value = null; });
 function onPer(n: number) { per.value = n; page.value = 1; }
 
 const shownLine = computed(() =>
@@ -307,4 +364,17 @@ async function copyIds() {
 .ip-icon { width: 18px; height: 18px; flex: 0 0 18px; }
 .ip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ip-type { flex: none; opacity: .75; }
+/* 多回收地点：标签组不换行（列宽 180 可容两个「国家 价格」标签），最高价绿、其余灰 */
+.ip-row { cursor: pointer; }
+.ip-row.ip-noclick { cursor: default; }
+.ip-where { display: flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; }
+.ip-loc { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ip-more { flex: none; }
+/* 展开态 / 明细行：选择器带 table.emp 前缀压过全局 td 的 nowrap + 省略号兜底与行悬停底色 */
+table.emp tbody tr.ip-open td { background: #1b2128; }
+table.emp tbody tr.ip-expand td.ip-exp-cell { white-space: normal; overflow: visible; text-overflow: clip; padding: 6px 9px 8px 22px; background: #161b20; }
+.ip-exp-list { display: flex; flex-wrap: wrap; gap: 4px 18px; }
+.ip-exp-item { display: inline-flex; align-items: baseline; gap: 6px; font-size: 12px; }
+.ip-exp-loc { color: var(--c-text); }
+.ip-exp-item .num { font-variant-numeric: tabular-nums; }
 </style>

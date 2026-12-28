@@ -168,3 +168,73 @@ export function recycleRatio(row: PricePoolRow): number | null {
   if (row.recycle == null || row.market == null) return null;
   return row.recycle / row.market;
 }
+
+// ── 展示口径：全部回收地点（2026-12-28，物品价格页多地点展示）──
+//
+// 与 `recycle` 解耦：`recycle` 是「Torn 本地优先」的估值口径（经济收益页在用，语义不动）；
+// 物品价格页关心「最高能卖多少」，所以按全地点取 max。海外价严格高于本地时（快照里 69 件），
+// 旧展示只给本地价 + Torn 徽标会把更高价藏掉。
+
+/** 单个可回收地点（同国多店只留最高价那家） */
+export interface PoolSellOption {
+  country: string;
+  shop: string;
+  sell: number;
+  /** 是否 Torn 本地店（本地回收不用飞） */
+  local: boolean;
+  /** 是否来自 vendor 兜底（黑市类分店明细全 null，只有官方默认回收点的扁平价） */
+  vendorFallback: boolean;
+}
+
+/**
+ * 一个物品的全部可回收地点，按回收价降序（并列时本地优先）。
+ * 来源：`sellShops` 按国家取最高店；`vendor + vendorSell` 兜底/补高（黑市类唯一有价的来源）。
+ */
+export function sellOptions(row: PricePoolRow): PoolSellOption[] {
+  const byCountry = new Map<string, PoolSellOption>();
+  for (const s of row.sellShops ?? []) {
+    if (!s || !(s.sell > 0)) continue;
+    const prev = byCountry.get(s.country);
+    if (!prev || s.sell > prev.sell) {
+      byCountry.set(s.country, {
+        country: s.country,
+        shop: s.shop,
+        sell: s.sell,
+        local: s.country === 'Torn',
+        vendorFallback: false,
+      });
+    }
+  }
+  // vendor 兜底：黑市类 shops[] 全 null；有分店明细时仅当 vendor 价更高才覆盖同国条目
+  const v = row.vendor;
+  const vs = row.vendorSell;
+  if (v && vs != null && vs > 0) {
+    const prev = byCountry.get(v.country);
+    if (!prev || vs > prev.sell) {
+      byCountry.set(v.country, {
+        country: v.country,
+        shop: v.name,
+        sell: vs,
+        local: v.country === 'Torn',
+        vendorFallback: !prev,
+      });
+    }
+  }
+  return [...byCountry.values()].sort((a, b) => {
+    if (b.sell !== a.sell) return b.sell - a.sell;
+    if (a.local !== b.local) return a.local ? -1 : 1;
+    return a.country.localeCompare(b.country);
+  });
+}
+
+/** 最高回收价（全地点 max）；无任何回收点 → null */
+export function bestSell(row: PricePoolRow): number | null {
+  return sellOptions(row)[0]?.sell ?? null;
+}
+
+/** 海外最高价是否严格高于 Torn 本地价（筛「值得飞」的候选；任一侧缺失 → false） */
+export function isAbroadBetter(options: readonly PoolSellOption[]): boolean {
+  const local = options.find((o) => o.local);
+  const abroad = options.find((o) => !o.local);
+  return !!local && !!abroad && abroad.sell > local.sell;
+}
