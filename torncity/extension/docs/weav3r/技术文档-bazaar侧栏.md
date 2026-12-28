@@ -1,12 +1,12 @@
 # bazaar 捡漏侧栏 · 技术文档
 
-> 版本 v0.1 · 2026-12-08 · 状态：**P0 已实现（v0.17.8）**
+> 版本 v0.11 · 2026-12-08 起 · 状态：**P0 已实现（v0.17.8）**，v0.10 点商品名预填页面搜索框、v0.11 新增「清空搜索框」按钮（SD-5）
 > 需求：[需求文档-bazaar侧栏](需求文档-bazaar侧栏.md) · 复用：[扫货技术文档](技术文档-扫货.md) 的 `threshold.ts` / `deals_items` / catalog
 
 ## 1. 文件清单
 
 ```
-entrypoints/bazaar-assist.content.ts   隔离世界内容脚本：监听 tt-fetch → 累积 → 请求评定 → Shadow DOM 侧栏 → 点名复制
+entrypoints/bazaar-assist.content.ts   隔离世界内容脚本：监听 tt-fetch → 累积 → 请求评定 → Shadow DOM 侧栏 → 点名字预填页面搜索框 + 复制
 lib/deals/bazaarAssist.ts              纯函数：parseBazaarDetail / accumulateRows / poolBase / evaluateBazaarRows（登记 PURE_LAYER_FILES）
 lib/deals/bazaarEval.ts                IO 层：SW 内读 IndexedDB settings + deals_items + catalog，调纯函数评定
 lib/deals/index.ts                     barrel 导出以上两个模块
@@ -29,7 +29,7 @@ Torn bazaar 页（main world）
                                           ↓
                               evaluateBazaarRows(rows, poolMap, settings, A.minProfit)
                                           ↓ BazaarDeal[]（按总利润降序）
-  侧栏 render：点名复制（Clipboard API → textarea execCommand 回退）
+  侧栏 render：点商品名预填页面搜索框 + 复制剪贴板（Clipboard API → textarea execCommand 回退）；底部「清空搜索框」按钮写空值
 ```
 
 **为什么走 SW**：内容脚本运行在 torn.com 源，IndexedDB 属扩展源，读不到；评定统一在 SW 做，顺便保持「内容脚本零网络请求」。
@@ -50,6 +50,7 @@ Torn bazaar 页（main world）
 | A5 | 池外下限取配置 A 的 `minProfit` | 与用户已配置的「最低收益额」联动，避免大额百分比门槛刷屏；无需新增设置项 |
 | A6 | Shadow DOM + 内联 CSS | 不依赖 Torn 类名（本轮探针未抓到 bazaar DOM，也不需要），避免样式互相污染 |
 | A7 | 零新增权限 / 零新增网络 | `host_permissions` 已含 `www.torn.com`，`clipboardWrite` 已有；不新增 weav3r / Torn 请求 |
+| A13 | **点商品名预填 / 清空页面搜索框（SD-5，2026-12-27 用户要求）** | 共用 `findBazaarSearchInput` + `setBazaarSearchValue`：仅写 bazaar 搜索框的 value（`HTMLInputElement.prototype.value` 原生 setter + 派发 `input` / `change`，React 受控输入可感知），读回校验后 `focus({preventScroll:true})` 光标置尾/置 0；**不按回车、不点放大镜、不提交表单、不发请求**，搜索与购买仍由用户手动完成。侧栏底部常驻「清空搜索框」按钮（`clearBazaarSearchInput` 写空值，反馈「✓ 已清空 / 未找到搜索框」）。搜索框定位不锁单一 Torn 类名：收集可见 text/search 输入框（placeholder/aria/name/class 含 search 或 bazaar），按「精确 `search...` 占位 + bazaar 语义 + 位于 bazaar 容器」打分，站点 header/nav 内扣分排除，取最高分；找不到则降级（填名时仅复制、清空时提示未找到）。风险与边界登记 SD-5 |
 
 ## 4. 事件契约（实测，2026-12-08）
 
@@ -108,3 +109,5 @@ Torn bazaar 页（main world）
 | v0.7 | 2026-12-09 | **合并覆盖累积：搜索/买完不再弄丢其他便宜货**（用户实机反馈「搜完一个便宜货后列表只剩它，想看其他便宜货得清空关键词重扫全店」）：根因是搜索请求同样以 `start=0` 开批，旧逻辑把 start=0 当换店信号清空全店累积；而 `tt-fetch` detail 只有响应 JSON、无法区分搜索与翻页。修法（决策 A12）：`accumulateRows` 改合并累积——同 `bazaarID` 后到覆盖（卖家改价/重上以最新为准）、旧行保留；换店清空改按 `getBazaarContent` 的 `ownerId` 变化判定（新增纯函数 `storeSwitched`）；`BazaarFeed` 删 `reset` 字段；脚注补快照语义说明。回归 ×5（合并锚点 / 后到覆盖 / 去重 / 无 ID 行）+ 换店判定 ×2，`npm run check` 全绿 |
 | v0.8 | 2026-12-22 | **新增「最高价卖点」字段**（用户「巴扎商品页的浮动弹窗……增加字段，展示在哪个地方卖是最高价」）：① `CountrySell` / `ShopSellLike` 加 `shop`，`buildBasis` 每国取最高时记下店名，`basisIn` 返回 `{ value, country, shop }`；② `bazaarEval` 改为与扫货配置 A 同源——`loadFreshSellBasis`（价格池 6h `sellShops`）优先、`buildCatalogBasis` 兜底，按 `recoveryCountries` 白名单取最高并注入每行 `bestRecycle`（basis 无该物品数据时回落 catalog 主城价 + `shopSell` 店名）；③ `BazaarDeal` 加 `baseCountry / baseShop`（配置 B 为 null），侧栏行新增第二行 `最高价：中文国名 · 店名 $基准价`，徽章/次行 title 带地点；④ 护栏 `tests/deals.prices.test.ts` 改为锁 `bestRecycle?.value ?? g.catalogSell`（仍禁 `g.sell`）。回归 ×4（池内/池外地点、配置 B 无地点、组内合并） |
 | v0.9 | 2026-12-23 | **侧栏行内展示利润率**（用户「bazaar捡漏 这里需要展示利润点」）：利润列由仅显示绝对利润 `+$X` 改为 `+$X · Y.Y%`（`BazaarDeal.pct`，此前只在悬停 title 里可见），title 同步标注「全买利润与利润率」；利润列 `min-width` 76→104px 适配新宽度。判定逻辑与数据结构不变 |
+| v0.10 | 2026-12-27 | **点商品名预填页面搜索框**（用户「点击的时候自动把我点击的物品名称输入到搜索框」）：`entrypoints/bazaar-assist.content.ts` 新增 `findBazaarSearchInput` / `fillBazaarSearchInput`（SD-5：原生 setter + input/change，只写值并聚焦，不提交/不点击/不发请求），点击行按钮时同时填搜索框 + 复制剪贴板，按钮反馈 `✓ 已填入 / ✓ 已复制 / 填入/复制失败`，foot 与 title 文案同步。文档登记 SD-5（`AGENTS.md` + `docs/common/安全设计决策基线.md`） |
+| v0.11 | 2026-12-27 | **新增「清空搜索框」按钮**（用户「还需要增加一个按钮，清理搜索框，把里面的搜索词删掉」）：抽出 `setBazaarSearchValue` / `focusSearchInput`，新增 `clearBazaarSearchInput`（写空值 + input/change + 聚焦光标置 0，不提交搜索）；侧栏底部常驻 `.tci-foot-btn` 按钮，反馈 `✓ 已清空 / 未找到搜索框`。需求 F3.7 / 验收 #4、SD-5 边界同步 |

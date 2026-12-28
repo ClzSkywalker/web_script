@@ -11,6 +11,8 @@ import type { DealsEvent, DealsSettings } from './types';
 const log = logger('deals-notify');
 
 const NOTIFICATION_PREFIX = 'deals';
+/** 同一卖家通知冷却：1 分钟内已成功通知过的卖家不再重复通知（D26，2026-12-27） */
+export const SELLER_NOTIFY_COOLDOWN_MS = 60_000;
 
 /** 免打扰判定（跨午夜区间与监视同款口径，域内自持一份——DDD 域间不互引） */
 export function inQuietHours(q: DealsSettings['quiet'], date = new Date()): boolean {
@@ -58,11 +60,19 @@ export async function deliverAlerts(
   // ① 单物品三态 + ② 免打扰（DND 期间被拦下的保留 24h 重提资格，D18；去重状态照常、汇总不重复弹系统通知）
   const quiet = ctxOf(alerts[0]).settings;
   const dnd = inQuietHours(quiet.quiet, new Date(now));
+  // 卖家通知冷却（D26）：1 分钟内成功通知过的卖家（sent / summary）不再通知。
+  // 批内同卖家后续事件也一并拦下（写回 recently 集合），保证一批里每卖家最多 1 条。
+  const recently = await recentlyNotifiedSellers(now);
   const candidates: Array<{ e: DealsEvent; ctx: AlertContext }> = [];
   for (const e of alerts) {
     const ctx = ctxOf(e);
     if (!ctx.itemNotifyOn) { marked.push({ ...e, notified: 'off' }); continue; }
     if (dnd) { marked.push({ ...e, notified: 'suppressed' }); continue; }
+    const sid = e.sellerId;
+    if (sid != null && sid > 0) {
+      if (recently.has(sid)) { marked.push({ ...e, notified: 'seller-cooldown' }); continue; }
+      recently.set(sid, now);
+    }
     candidates.push({ e, ctx });
   }
 
@@ -113,6 +123,22 @@ function notifyText(e: DealsEvent, ctx: AlertContext): string {
     `全买总利润 ${profit}（基准 ${ctx.baseText} · ${ctx.profileLabel}）`,
     `卖家 ${e.sellerName ?? '—'} · 数据 ${ctx.ageText}`,
   ].join('\n');
+}
+
+/** 近 1 分钟内成功通知过的卖家（sellerId → 最近通知时刻）：单条 sent 与摘要 summary 都算，
+ *  供通知冷却判定（D26）。摘要里每个卖家各有事件行，按行取出即可。 */
+export async function recentlyNotifiedSellers(now: number): Promise<Map<number, number>> {
+  await DB.init();
+  const rows = await DB.getAll<DealsEvent>('deals_events');
+  const out = new Map<number, number>();
+  for (const e of rows) {
+    if (e.sellerId == null || e.sellerId <= 0) continue;
+    if (now - e.at >= SELLER_NOTIFY_COOLDOWN_MS) continue;
+    if (e.notified !== 'sent' && e.notified !== 'summary') continue;
+    const prev = out.get(e.sellerId);
+    if (prev == null || e.at > prev) out.set(e.sellerId, e.at);
+  }
+  return out;
 }
 
 /** 近 1 分钟已弹系统通知数：单条 sent 各算 1；摘要用 notified='summary' 标记，

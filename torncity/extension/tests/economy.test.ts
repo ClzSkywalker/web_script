@@ -549,6 +549,25 @@ describe('官方日志索引兜底（classify）', () => {
     expect(must(r.event).posts[0]).toMatchObject({ kind: 'item', dir: 'in', itemId: 56, qty: 1 });
   });
 
+  it('圣诞镇物品：items 为对象字典或纯 id 列表也记成物品流入', () => {
+    // 该类型在官方目录里是 itemsIn（4），此前 payload 不是 items[] 导致兜底层取不到物品
+    const dict = parseLogEntry(log('Christmas town items', { items: { 1080: 2, 206: 1 } }, 'Christmas town'), { pointsPrice: null });
+    expect(dict.event?.ruleId).toBe('catalog');
+    expect(must(dict.event).posts.map((p) => [p.itemId, p.qty, p.dir, p.reason]).sort((a, b) => Number(a[0]) - Number(b[0])))
+      .toEqual([[206, 1, 'in', 'gift'], [1080, 2, 'in', 'gift']]);
+
+    const ids = parseLogEntry(log('Christmas town items', { items: [1080, 206] }, 'Christmas town'), { pointsPrice: null });
+    expect(must(ids.event).posts.map((p) => [p.itemId, p.qty]).sort((a, b) => Number(a[0]) - Number(b[0])))
+      .toEqual([[206, 1], [1080, 1]]);
+  });
+
+  it('宽松兜底只认容器：item_count / item_threshold 这类裸数字不当成物品 id', () => {
+    // 裸数字更可能是计数 / 阈值；当成 item id 会凭空记一笔物品、污染账本
+    const r = parseLogEntry(log('Christmas town items', { item_count: 5, item_threshold: 80 }, 'Christmas town'), { pointsPrice: null });
+    const items = (r.event?.posts ?? []).filter((p) => p.kind === 'item');
+    expect(items).toHaveLength(0);
+  });
+
   it('过程条只认成交条：交易报价一律忽略', () => {
     expect(parseLogEntry(log('Trade money add', { money: 1345083 }, 'Trades', 4442), { pointsPrice: null })).toEqual({ event: null, ignored: true });
     expect(parseLogEntry(log('Trade items add', { items: [{ id: 1485, qty: 614 }] }, 'Trades', 4447), { pointsPrice: null })).toEqual({ event: null, ignored: true });

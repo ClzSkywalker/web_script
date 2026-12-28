@@ -94,6 +94,7 @@ import { NAV_GROUPS, NAV_SETTINGS } from '../../lib/ui/nav';
 import { DB, getSetting } from '../../lib/core/db';
 import { useWatchStore } from '../../lib/stores/watch';
 import { useBountyStore } from '../../lib/stores/bounty';
+import { useNpcLootStore } from '../../lib/stores/npcLoot';
 import { initTapTip } from '../../lib/ui/taptip';
 import ToastHost from '../../components/ToastHost.vue';
 import NavIcon from '../../components/NavIcon.vue';
@@ -103,6 +104,7 @@ const app = useAppStore();
 /** 侧栏「监视」徽标：轮询那一拍会把命中数写进 settings.watch.stats，这里只读，10s 对一次 */
 const watchStore = useWatchStore();          // 只读，不 init：监视页自己会初始化并轮询
 const bountyStore = useBountyStore();        // 只读，不 init：悬赏页自己会初始化
+const npcLootStore = useNpcLootStore();      // 只读，不 init：NPC Loot 页自己会初始化
 const watchHitsDb = ref(0);
 /** 监视页开着时用 store 的实时值（改规则立即生效）；在别的页面就读后台写下的快照 */
 const watchHits = computed(() => (watchStore.targets.length ? watchStore.hits : watchHitsDb.value));
@@ -139,6 +141,7 @@ const refreshing = computed(() =>
   || (route.name === 'training' && training.loading)
   || (route.name === 'economy' && economy.loading)
   || (route.name === 'bounties' && bountyStore.loading)
+  || (route.name === 'npcLoot' && npcLootStore.refreshing)
   || ((route.name === 'industry' || route.name === 'industryDetail') && industry.loading));
 
 /** PWA 构建标识：扩展构建里是编译期常量 false，整段分支被裁掉，不产生代码 */
@@ -199,6 +202,7 @@ function onRefresh() {
   else if (route.name === 'targets') void factionWar.refresh();
   else if (route.name === 'training') void training.refresh();
   else if (route.name === 'bounties') void bountyStore.refreshNow();
+  else if (route.name === 'npcLoot') void npcLootStore.refreshManual();
 }
 
 /** 顶栏「拉日志」：只补当日日志缺口，与「更新数据」（页面数据）分开，语义单一。

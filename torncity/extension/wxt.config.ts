@@ -24,7 +24,9 @@ export default defineConfig({
     // host_permissions：官方 API + www.torn.com（仅用于帮派战看板「私聊」定位标签页并转发一条消息；
     //   内容脚本 matches 也需要它。ffscouter.com 仍按需授权，见 lib/faction-war/ffPermission.ts）
     // weav3r.dev：扫货模块只读其官方公开 API（docs/weav3r/技术文档-扫货.md §9 合规面；轮询自压 ≥60s）
-    host_permissions: ['https://api.torn.com/*', 'https://www.torn.com/*', 'https://weav3r.dev/*'],
+    // tornsy.com：股票模块只读 Tornsy 公开日线（免费无 key、CORS *；串行 ≥300ms、24h 缓存，docs/股票/技术文档.md §3.2 / §9）
+    // api.lzpt.io：NPC Loot 模块只读 Loot Rangers 排期与 NPC 状态（公开只读、无 key、CORS *；docs/npc-loot/需求文档.md §0.1 / 技术文档.md §3.1 / §7）
+    host_permissions: ['https://api.torn.com/*', 'https://www.torn.com/*', 'https://weav3r.dev/*', 'https://tornsy.com/*', 'https://api.lzpt.io/*'],
     // optional_host_permissions：ffscouter.com（阅兵，点按钮时申请）+ WebDAV 云备份按用户配置的网盘 origin
     //   动态申请（chrome.permissions.request，配置保存时弹授权确认）——manifest 不预授权任意域，保持最小权限
     optional_host_permissions: ['https://ffscouter.com/*', 'https://torn-oracle.duckdns.org/*', 'https://*/*', 'http://*/*'],

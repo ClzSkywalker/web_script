@@ -111,20 +111,20 @@
         <span class="dim gw-card-hint">{{ readonly ? '已结束，只读；要再用请「复制任务」' : '默认值只用于新增目标；改完点「保存」' }}</span>
       </div>
       <div class="gw-grid2">
-        <label class="field"><span>名称</span><input v-model="form.name" class="in" :disabled="readonly" maxlength="40" aria-label="任务名称"></label>
-        <label class="field"><span>备注</span><input v-model="form.note" class="in" :disabled="readonly" maxlength="100" placeholder="可选" aria-label="备注"></label>
-        <label v-if="task.form === 'cash'" class="field">
+        <label class="gw-field"><span>名称</span><input v-model="form.name" class="in" :disabled="readonly" maxlength="40" aria-label="任务名称"></label>
+        <label class="gw-field"><span>备注</span><input v-model="form.note" class="in" :disabled="readonly" maxlength="100" placeholder="可选" aria-label="备注"></label>
+        <label v-if="task.form === 'cash'" class="gw-field">
           <span>默认奖励（每人金额）</span>
           <div class="gw-money"><i>$</i><input v-model="form.money" class="in" :disabled="readonly" inputmode="numeric" autocomplete="off" aria-label="默认金额"></div>
         </label>
-        <div v-else class="field">
+        <div v-else class="gw-field">
           <span>默认奖励（每人物品）</span>
           <div class="gw-row2 gw-row2-top">
             <GwItemPicker v-model="form.itemId" :disabled="readonly" />
             <input v-model="form.qty" class="in gw-num" :disabled="readonly" inputmode="numeric" autocomplete="off" placeholder="数量" title="默认数量" aria-label="默认数量">
           </div>
         </div>
-        <label class="field"><span>默认留言</span><input v-model="form.message" class="in" :disabled="readonly" placeholder="可空" aria-label="默认留言"></label>
+        <label class="gw-field"><span>默认留言</span><input v-model="form.message" class="in" :disabled="readonly" placeholder="可空" aria-label="默认留言"></label>
       </div>
       <div class="gw-toggle-row">
         <div class="gw-toggle-info">

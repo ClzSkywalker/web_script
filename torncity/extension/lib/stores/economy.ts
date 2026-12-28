@@ -13,7 +13,7 @@ import { ensureRange } from '../loghub';
 import type { Coverage, Flows, PropertyView, Recurring, RecurringOverrides, StockDividendView } from '../economy';
 import { type CashCategory } from '../economy/types';
 import { buildRows, type FinanceRecord } from '../finance';
-import { catalogStock, getCatalog, loadCatalog } from '../catalog';
+import { catalogStock, getCatalog, loadCatalog, parseStockBonus } from '../catalog';
 import type { EconConfig, EconSnapshot, ItemQuote, ManualEntry, RawLogEntry, Report } from '../economy';
 
 export type RangeKey = '7d' | '30d' | 'week' | 'this_month' | 'month' | 'custom';
@@ -415,18 +415,6 @@ export const useEconomyStore = defineStore('economy', () => {
       users: Array.isArray(p?.used_by) ? p.used_by.length : 0,
       occupied: Array.isArray(p?.used_by) && me != null && p.used_by.some((u: { id?: number }) => Number(u?.id) === me),
     }));
-  }
-
-  /** 官方股票目录里的分红描述分四类：`$12,000,000` / `1x Drug Pack` / `100 points` / 加成（+能量、广告位…） */
-  function parseStockBonus(desc: string): { kind: 'cash' | 'item' | 'points' | 'bonus'; amount: number; itemName?: string; qty?: number } {
-    const t = (desc ?? '').trim();
-    const cash = /^\$([\d,]+)$/.exec(t);
-    if (cash) return { kind: 'cash', amount: Number(cash[1].replace(/,/g, '')) };
-    const item = /^(\d+)\s*x\s+(.+)$/i.exec(t);
-    if (item) return { kind: 'item', amount: 0, qty: Number(item[1]), itemName: item[2].trim() };
-    const pts = /^(\d+)\s+points?$/i.exec(t);
-    if (pts) return { kind: 'points', amount: Number(pts[1]) };
-    return { kind: 'bonus', amount: 0 };
   }
 
   /** 物品名（官方目录里的英文名）→ 物品 id，用来给「1x Drug Pack」这类分红估值 */

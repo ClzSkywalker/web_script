@@ -73,6 +73,7 @@ export const SETTINGS_KEYS: Readonly<Record<string, SettingsSyncClass>> = {
   'deals.stats': 'local',                    // 扫货状态行数据（配额/轮次/灯态）：每轮由本机重算
   'deals.runState': 'local',                 // 扫货运行态（暂停/启动）：本机操作，不跨设备搬（2026-12-19 D24）
   'bounty.config': 'sync',                   // 悬赏看板：过滤条件 + 预设（用户资产，跨设备同步；docs/悬赏/需求文档.md）
+  'stocks.config': 'sync',                   // 股票：门槛 / 估值参数 / 预算 / 上次选股（用户资产，跨设备同步；docs/股票/技术文档.md §7.2）
   'training:params': 'sync',
   'training:focus': 'local',                 // 训练页当前聚焦的属性：界面记忆（需求 v0.4 补记）
   'training:lastGymId': 'local',

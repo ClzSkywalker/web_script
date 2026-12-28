@@ -2,7 +2,7 @@
 // 分区口径与视觉规格见 docs/common/UI布局规范.md §5。
 export type NavIconName =
   | 'overview' | 'dashboard' | 'employees' | 'headhunt' | 'finance' | 'industry'
-  | 'faction' | 'watch' | 'bounty' | 'training' | 'economy' | 'items' | 'locked' | 'awards' | 'travel' | 'giveaway' | 'settings';
+  | 'faction' | 'watch' | 'bounty' | 'loot' | 'training' | 'economy' | 'stocks' | 'items' | 'locked' | 'awards' | 'travel' | 'giveaway' | 'settings';
 
 export interface NavItem {
   to: string;
@@ -34,9 +34,11 @@ export const NAV_GROUPS: readonly NavGroup[] = [
       { to: '/targets', label: '帮派战', icon: 'faction' },
       { to: '/watch', label: '监视', icon: 'watch' },
       { to: '/bounties', label: '悬赏看板', icon: 'bounty' },
+      { to: '/npc-loot', label: 'NPC Loot', icon: 'loot' },
       { to: '/deals', label: '扫货', icon: 'watch' },
       { to: '/training', label: '训练规划', icon: 'training' },
       { to: '/economy', label: '经济收益', icon: 'economy' },
+      { to: '/stocks', label: '股票', icon: 'stocks' },
       { to: '/items', label: '物品价格', icon: 'items' },
       { to: '/locked', label: '锁定物品', icon: 'locked' },
       { to: '/awards', label: '荣誉奖项', icon: 'awards' },

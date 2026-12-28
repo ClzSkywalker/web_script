@@ -53,12 +53,12 @@
       <div class="gw-hint-box">
         填一个 UID 直接加一条。奖励 / 留言留空就用任务默认值（{{ singleDefaultText }}）；{{ task?.form === 'item' ? '要换物品可在添加后进条目改。' : '' }}
       </div>
-      <label class="field">
+      <label class="gw-field">
         <span>UID</span>
         <input ref="uidInput" v-model="sUid" class="in" inputmode="numeric" autocomplete="off" placeholder="如 2345678" aria-label="UID">
       </label>
       <div class="gw-grid2">
-        <label class="field">
+        <label class="gw-field">
           <span>{{ task?.form === 'item' ? '数量（可选）' : '金额（可选）' }}</span>
           <input
             v-if="task?.form === 'item'" v-model="sReward" class="in" inputmode="numeric" autocomplete="off"
@@ -69,7 +69,7 @@
             <input v-model="sReward" class="in" inputmode="numeric" autocomplete="off" aria-label="金额（可选）" :placeholder="`默认 ${fmtInt(task?.defaultMoney)}`">
           </div>
         </label>
-        <label class="field">
+        <label class="gw-field">
           <span>留言（可选）</span>
           <input v-model="sMsg" class="in" autocomplete="off" aria-label="留言（可选）" :placeholder="`默认「${task?.defaultMessage || '空'}」`">
         </label>
@@ -91,7 +91,7 @@
     <!-- 公司成员 / 帮派成员 -->
     <template v-else>
       <div class="gw-hint-box">{{ memberHint }}</div>
-      <div class="field">
+      <div class="gw-field">
         <span>{{ isCompany ? '公司 ID（留空 = 我的公司）' : '帮派 ID（留空 = 我的帮派）' }}</span>
         <div class="gw-row2">
           <input

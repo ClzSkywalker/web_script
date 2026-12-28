@@ -4,6 +4,7 @@ export * from './countryFilter';
 export * from './prices';
 export * from './threshold';
 export * from './firstSeen';
+export * from './clicked';
 export * from './budget';
 export * from './dedup';
 export * from './client';

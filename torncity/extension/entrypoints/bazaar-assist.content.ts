@@ -2,9 +2,11 @@
 //
 // 职责：被动监听 Torn bazaar 页自身 dispatch 的 window 'tt-fetch' CustomEvent →
 //   读出商品 JSON（itemID/name/price/amount/sell，零请求）→ 交 SW 评定 →
-//   在页面右侧注入 Shadow DOM 侧栏 → 点商品名复制到剪贴板。
-// 红线：只读页面自有事件、只读本地扩展数据、只写本地剪贴板；不爬接口、不模拟点击、
-//   不自动搜索、不代买。用户自己搜索与下单（docs/weav3r/需求文档-bazaar侧栏.md）。
+//   在页面右侧注入 Shadow DOM 侧栏 → 点商品名填入页面搜索框并复制到剪贴板；底部「清空搜索框」按钮清空页面搜索框。
+// 红线：只读页面自有事件、只读本地扩展数据、只写页面搜索框输入值（不提交/不点击/不发请求）、
+//   只写本地剪贴板；不爬接口、不模拟点击、不自动搜索、不代买。
+//   点击商品名预填搜索框是用户 2026-12-27 明确要求的灰区辅助（SD-5，见安全设计决策基线）；
+//   用户自己按回车/点放大镜搜索与下单（docs/weav3r/需求文档-bazaar侧栏.md）。
 import { defineContentScript, browser } from '#imports';
 import {
   MSG_BAZAAR_EVAL,
@@ -36,6 +38,9 @@ const BIZ_CSS = `
 .tci-badge.npc { background:#3a2f22; color:#fcd34d; }
 .tci-sub { flex:0 0 100%; margin-top:-1px; font-size:10px; color:#c9a227; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .tci-foot { padding:7px 11px; color:#798294; font-size:10px; }
+.tci-foot-btn { display:inline-flex; align-items:center; gap:4px; margin-bottom:5px; padding:2px 8px; border:1px solid #3b4150; border-radius:6px; background:#1f2430; color:#c3c9d4; cursor:pointer; font:inherit; font-size:10px; }
+.tci-foot-btn:hover { background:#28303e; color:#fff; border-color:#4b5568; }
+.tci-foot-btn.ok { color:#4ade80; border-color:#2f5d45; }
 .tci-empty { padding:16px 11px; color:#9aa3b2; text-align:center; }
 .tci-warn { color:#fbbf24; }
 `;
@@ -63,15 +68,30 @@ class BazaarPanel {
         });
       },
     });
-    this.fp.setFoot(`<div class="tci-foot">同名商品全部挂单合计判定 · 点名字复制 · 搜索与购买由你完成 · 基准不保证成交 · 列表为进店扫描快照，已购/撤单的条目下次搜到该商品时才会刷新</div>`);
-    // 点商品名复制到剪贴板
+    this.fp.setFoot(`<div class="tci-foot"><button class="tci-foot-btn" type="button" data-act="clear-search" title="清空 Torn 页面搜索框里的搜索词（不提交搜索）">清空搜索框</button><div>同名商品全部挂单合计判定 · 点名字填入搜索框并复制 · 搜索与购买由你完成 · 基准不保证成交 · 列表为进店扫描快照，已购/撤单的条目下次搜到该商品时才会刷新</div></div>`);
+    // 清空 Torn 页面搜索框（仅写值 + 聚焦，不提交搜索）
+    this.fp.foot.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement | null)?.closest?.('.tci-foot-btn') as HTMLElement | null;
+      if (!btn) return;
+      const ok = clearBazaarSearchInput();
+      btn.textContent = ok ? '✓ 已清空' : '未找到搜索框';
+      btn.classList.toggle('ok', ok);
+      window.setTimeout(() => {
+        btn.textContent = '清空搜索框';
+        btn.classList.remove('ok');
+      }, 1200);
+    });
+    // 点商品名：填入 Torn 页面搜索框（仅写值，不提交）+ 复制到剪贴板
     this.fp.body.addEventListener('click', (e) => {
       const el = (e.target as HTMLElement | null)?.closest?.('.tci-name') as HTMLElement | null;
       if (!el) return;
       const name = el.dataset.name ?? '';
-      void copyText(name).then((ok) => {
-        if (!ok) { el.textContent = '复制失败'; return; }
-        el.textContent = '✓ 已复制';
+      if (!name) return;
+      const copied = copyText(name);
+      const filled = fillBazaarSearchInput(name);
+      void copied.then((ok) => {
+        if (!filled && !ok) { el.textContent = '填入/复制失败'; return; }
+        el.textContent = filled ? '✓ 已填入' : '✓ 已复制';
         window.setTimeout(() => { el.textContent = name; }, 1200);
       });
     });
@@ -108,7 +128,7 @@ class BazaarPanel {
         : `基准：${src} ${fmtMoney(d.base)}`;
       const tip = `基准 ${fmtMoney(d.base)}（${src}${place ? ` · ${place}` : ''}）· 点位 ${d.pct.toFixed(1)}%`;
       return `<div class="tci-row">
-        <button class="tci-name" data-name="${escapeAttr(d.name)}" title="点击复制：${escapeAttr(d.name)}">${escapeHtml(d.name)}</button>
+        <button class="tci-name" data-name="${escapeAttr(d.name)}" title="点击填入搜索框并复制：${escapeAttr(d.name)}">${escapeHtml(d.name)}</button>
         <span class="tci-price" title="最低单价 × 合计数量 · ${d.rows} 条挂单">${fmtMoney(d.price)} ×${d.qty}${d.rows > 1 ? ` · ${d.rows}条` : ''}</span>
         <span class="tci-profit" title="全买利润与利润率 · ${escapeAttr(tip)}">+${fmtMoney(d.profit)} · ${d.pct.toFixed(1)}%</span>
         <span class="tci-badge ${d.reason === 'npc' ? 'npc' : ''}" title="${escapeAttr(tip)}">${label}</span>
@@ -120,6 +140,102 @@ class BazaarPanel {
   warn(msg: string): void {
     this.fp.setMetaHtml(`<span class="tci-warn">${escapeHtml(msg)}</span>`, true);
   }
+}
+
+/* ---------- 页面搜索框预填（SD-5：只写值 + 聚焦，不提交 / 不点击 / 不回车 / 不发请求） ---------- */
+
+function isVisibleEl(el: Element): el is HTMLElement {
+  if (!(el instanceof HTMLElement) || !el.isConnected) return false;
+  const cs = getComputedStyle(el);
+  if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+  return el.getClientRects().length > 0;
+}
+
+/**
+ * 在当前页面找 bazaar 搜索框（按 2026-12-27 截图：列表工具栏内 placeholder 为 `search...`）。
+ * 不依赖单一 Torn 类名：按 placeholder / name / type=search 收集可见输入框，再按
+ * 「精确 search 占位 + bazaar 语义 + 位于主内容区（排除站点头尾导航）」打分取最高。
+ */
+function findBazaarSearchInput(doc: Document = document): HTMLInputElement | null {
+  const selectors = [
+    'input[name="searchname" i]',
+    'input#searchname',
+    'input#searchName',
+    'input[placeholder*="search" i]',
+    'input[aria-label*="search" i]',
+    'input[type="search"]',
+    'input.search-input',
+    '.search-wrap input[type="text"]',
+  ];
+  const seen = new Set<HTMLInputElement>();
+  let best: HTMLInputElement | null = null;
+  let bestScore = 0;
+  for (const sel of selectors) {
+    let list: NodeListOf<HTMLInputElement>;
+    try { list = doc.querySelectorAll<HTMLInputElement>(sel); } catch { continue; }
+    for (const input of Array.from(list)) {
+      if (seen.has(input)) continue;
+      seen.add(input);
+      const type = (input.getAttribute('type') ?? 'text').toLowerCase();
+      if (type !== 'text' && type !== 'search') continue;
+      if (input.disabled || input.readOnly || !isVisibleEl(input)) continue;
+      let score = 10; // 能进入候选池即说明命中了 search 相关选择器
+      const ph = (input.getAttribute('placeholder') ?? '').trim();
+      if (/^search(\.{3}|…)?$/i.test(ph)) score += 100;
+      else if (/search/i.test(ph)) score += 60;
+      const meta = `${input.name} ${input.id} ${input.className} ${input.getAttribute('aria-label') ?? ''}`;
+      if (/searchname|bazaar/i.test(meta)) score += 80;
+      else if (/search/i.test(meta)) score += 30;
+      if (input.closest('[id*="bazaar" i], [class*="bazaar" i]')) score += 60;
+      const inChrome = !!input.closest('header, nav, #header, .header-wrap, #topHeader, [role="navigation"]');
+      if (inChrome) score -= 300;
+      if (score > bestScore) { bestScore = score; best = input; }
+    }
+  }
+  return best;
+}
+
+/** 原生 value setter + input/change（React 受控输入可感知）；读回校验，不触发搜索 */
+function setBazaarSearchValue(input: HTMLInputElement, value: string): boolean {
+  try {
+    const desc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+    if (desc?.set) desc.set.call(input, value);
+    else input.value = value;
+  } catch {
+    try { input.value = value; } catch { return false; }
+  }
+  if (input.value !== value) return false;
+  try {
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  } catch { /* 值已写入即可 */ }
+  return true;
+}
+
+/** 聚焦搜索框并把光标放到指定位置（防页面滚动跳动） */
+function focusSearchInput(input: HTMLInputElement, caret: number): void {
+  try {
+    input.focus({ preventScroll: true });
+    input.setSelectionRange(caret, caret);
+  } catch { /* 聚焦失败不影响已写入的值 */ }
+}
+
+/** 写入 Torn 页面搜索框物品名；只写值不触发搜索 */
+function fillBazaarSearchInput(name: string): boolean {
+  const input = findBazaarSearchInput();
+  if (!input) return false;
+  if (!setBazaarSearchValue(input, name)) return false;
+  focusSearchInput(input, name.length);
+  return true;
+}
+
+/** 清空 Torn 页面搜索框；只写空值不触发搜索 */
+function clearBazaarSearchInput(): boolean {
+  const input = findBazaarSearchInput();
+  if (!input) return false;
+  if (!setBazaarSearchValue(input, '')) return false;
+  focusSearchInput(input, 0);
+  return true;
 }
 
 async function copyText(text: string): Promise<boolean> {

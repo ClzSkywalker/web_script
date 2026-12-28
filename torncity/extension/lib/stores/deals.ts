@@ -8,6 +8,7 @@ import { defineStore } from 'pinia';
 import { apiErrorText } from '../core/errors';
 import { chromeApi } from '../core/chrome';
 import { getSetting, setSetting } from '../core/db';
+import { createLocalStore } from '../core/localStore';
 import { logger } from '../core/log';
 import { webLocks } from '../core/locks';
 import { toast } from '../../components/toast';
@@ -19,7 +20,8 @@ import {
   liveStats, markSuppressedSeen, nextKickWaitMs, nextResumeWaitMs, planFillerRate, profileLabel, publishStats,
   removeItem, resetSeenForItem,
   clearItems,
-  groupFirstSeen,
+  groupFirstSeen, isSellerGreyed, sellerBaseline, sellerNewStockAt,
+  settleClickMarks, type SellerClickMarks,
   sellableIn, type SellBasis,
   runDealsTick, saveItem, saveSettings, type DealsEvent, type DealsItem, type DealsSettings,
   type DealsStats, type DealListing, type ListingsSnapshot, type NotifyMode, type ProfileId,
@@ -30,6 +32,8 @@ const log = logger('deals-store');
 const UI_WATCH_MS = 5_000;
 /** 扫货运行态（暂停/启动）：本机操作，不随配置同步（configSync 登记为 local，需求 D24） */
 const RUN_STATE_KEY = 'deals.runState';
+/** 点过卖家 bazaar 的置灰记录（本机，不随配置同步/备份；需求 D26） */
+const CLICKED_SELLERS_STORE = createLocalStore('deals.clickedSellers', 'tcm.deals.clickedSellers');
 /** 防忙等下限：只在 scanNow 无阻塞分支生效（elapsed > interval 时避免 setTimeout(0) 空转）；
  *  429 恢复路径走 nextKickWaitMs 的阻塞分支，不受它约束——放行即跑。 */
 const KICK_FALLBACK_MS = 1_000;
@@ -61,6 +65,8 @@ export interface DealRow {
   notifyLevel: boolean;
   stale: boolean;
   sold?: boolean;          // sold.out 后的灰显保留（O4：灰显 5 分钟，由事件 at 推算）
+  /** 点过卖家 bazaar 的置灰态（需求 D26）：1 分钟内必灰；满 1 分钟扫到新挂单解除 */
+  clicked?: boolean;
 }
 
 /** 卡片视图模型：一件物品 + 符合过滤的挂单行 */
@@ -97,6 +103,8 @@ export const useDealsStore = defineStore('deals', () => {
   const settings = reactive<DealsSettings>(structuredClone(DEFAULT_SETTINGS));
   const stats = ref<DealsStats | null>(null);
   const snapshots = ref<Record<number, ListingsSnapshot>>({});
+  /** 点过 bazaar 的卖家置灰记录（sellerId → 点击时刻 + 基线，D26） */
+  const clickedMarks = reactive<SellerClickMarks>({});
   const loading = ref(false);
   const error = ref<string | null>(null);
   const isLeader = ref(false);
@@ -146,6 +154,65 @@ export const useDealsStore = defineStore('deals', () => {
     }
   };
 
+  /* ── 点过卖家置灰（D26） ── */
+  function persistClickMarks(): void {
+    try {
+      void CLICKED_SELLERS_STORE.set(JSON.stringify(clickedMarks)).catch(() => { /* 本机缓存，写失败下次点击再写 */ });
+    } catch { /* ignore */ }
+  }
+
+  /** 启动时读回本机点击记录（只读回有效条目；已解除/过期的由 reload 后的 settle 清掉） */
+  async function loadClickMarks(): Promise<void> {
+    try {
+      const raw = await CLICKED_SELLERS_STORE.get();
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as SellerClickMarks;
+      if (!parsed || typeof parsed !== 'object') return;
+      const settled = settleClickMarks(parsed, snapshots.value, Date.now());
+      for (const k of Object.keys(clickedMarks)) delete clickedMarks[k];
+      Object.assign(clickedMarks, settled);
+      if (Object.keys(settled).length !== Object.keys(parsed).length) persistClickMarks();
+    } catch (e) {
+      log.warn('点过卖家记录读取失败，按空处理', e);
+    }
+  }
+
+  /** 用户点卖家名（去 bazaar）：记录点击时刻与当前挂单基线，整页该卖家行置灰 */
+  function markSellerClicked(sellerId: number | null | undefined): void {
+    if (sellerId == null || sellerId <= 0) return;
+    const at = Date.now();
+    clickedMarks[String(sellerId)] = { clickedAt: at, baseline: sellerBaseline(snapshots.value, sellerId) };
+    // 顺手清掉已解除/过期的旧记录
+    const settled = settleClickMarks(clickedMarks, snapshots.value, at);
+    for (const k of Object.keys(clickedMarks)) {
+      if (!(k in settled)) delete clickedMarks[k];
+    }
+    persistClickMarks();
+  }
+
+  /** reload 后结算：满 1 分钟且已露出新挂单的记录使命完成，从持久化里删掉（避免新挂单消失后又灰回去） */
+  function settleClickMarksAfterReload(): void {
+    const settled = settleClickMarks(clickedMarks, snapshots.value, Date.now());
+    let changed = false;
+    for (const k of Object.keys(clickedMarks)) {
+      if (!(k in settled)) { delete clickedMarks[k]; changed = true; }
+    }
+    if (changed) persistClickMarks();
+  }
+
+  /** 当前置灰的卖家集合（每秒随 now 推进，1 分钟到点自动重新评估） */
+  const greyedSellers = computed<Set<number>>(() => {
+    const out = new Set<number>();
+    const nowMs = now.value;
+    for (const [key, mark] of Object.entries(clickedMarks)) {
+      const sellerId = Number(key);
+      if (!Number.isFinite(sellerId) || sellerId <= 0) continue;
+      const newAt = sellerNewStockAt(snapshots.value, sellerId, mark.baseline ?? []);
+      if (isSellerGreyed(mark, nowMs, newAt)) out.add(sellerId);
+    }
+    return out;
+  });
+
   async function init() {
     const gen = ++generation;
     // 设置读失败不阻断后续 reload——让 reload 自身的 try/catch 走到错误横幅，而不是静默卡在骨架
@@ -156,6 +223,8 @@ export const useDealsStore = defineStore('deals', () => {
     } catch (e) {
       log.warn('扫货设置读取失败，先按默认值渲染', e);
     }
+    if (gen !== generation) return;
+    await loadClickMarks();
     if (gen !== generation) return;
     await reload();
     if (gen !== generation) return;
@@ -345,6 +414,7 @@ export const useDealsStore = defineStore('deals', () => {
       items.value = await listItems();
       events.value = await listEvents(200);
       snapshots.value = meta.listings;
+      settleClickMarksAfterReload();
       seenRound = meta.round;
       stats.value = await publishStats();
       error.value = null;
@@ -374,6 +444,7 @@ export const useDealsStore = defineStore('deals', () => {
 
   const cards = computed<DealCard[]>(() => {
     const out: DealCard[] = [];
+    const greyed = greyedSellers.value;
     for (const item of items.value) {
       const snap = snapshots.value[item.itemId];
       const t = effectiveThresholds(item, settings);
@@ -399,6 +470,7 @@ export const useDealsStore = defineStore('deals', () => {
             shown: ev.shown, notifyLevel: ev.notify,
             stale: now.value - g.oldestCheckedAt * 1000 > staleMs.value,
             sold: soldAt != null,
+            clicked: g.sellerId != null && greyed.has(g.sellerId),
           });
         }
       }
@@ -637,6 +709,6 @@ export const useDealsStore = defineStore('deals', () => {
     cards, hitCards, hitCount, listRows, recentEvents, suppressedBanner,
     init, dispose, reload, addItemFromCatalog, addBulkIds, addCategory, del, clearPool, setProfile, setNotifyMode,
     setOverride, patchOverride, revive, ignoreSeller, updateSettings, updateProfile, setViewMode,
-    refresh, dismissSuppressed, suggestProfile, setPaused,
+    refresh, dismissSuppressed, suggestProfile, setPaused, markSellerClicked,
   };
 });

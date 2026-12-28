@@ -9,22 +9,22 @@
 
       <template v-if="editable">
         <template v-if="task.form === 'cash'">
-          <label class="field">
+          <label class="gw-field">
             <span>金额</span>
             <div class="gw-money"><i>$</i><input v-model="moneyInput" class="in" inputmode="numeric" autocomplete="off" aria-label="金额"></div>
           </label>
         </template>
         <div v-else class="gw-grid2">
-          <div class="field">
+          <div class="gw-field">
             <span>物品</span>
             <GwItemPicker v-model="itemIdInput" />
           </div>
-          <label class="field">
+          <label class="gw-field">
             <span>数量</span>
             <input v-model="qtyInput" class="in" inputmode="numeric" autocomplete="off" aria-label="数量">
           </label>
         </div>
-        <label class="field">
+        <label class="gw-field">
           <span>留言</span>
           <textarea v-model="msgInput" class="in" rows="3" aria-label="留言"></textarea>
         </label>

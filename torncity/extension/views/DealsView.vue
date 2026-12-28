@@ -89,15 +89,16 @@
               <span v-if="c.rows.length > 3">（共 {{ c.rows.length }} 个卖家）</span>
               <span class="n">基准 {{ c.baseLabel }} {{ c.base != null ? money(c.base) : '待补' }}<template v-if="c.baseCountry"> · {{ regionZh(c.baseCountry) }}<template v-if="c.baseShop"> · {{ c.baseShop }}</template><span v-if="flightMin(c.baseCountry)" class="mini" :title="`最高价在${regionZh(c.baseCountry)}${c.baseShop ? ' · ' + c.baseShop : ''}（单程 ${flightMin(c.baseCountry)} 分钟）`"> ✈{{ flightMin(c.baseCountry) }}分</span></template></span>
             </div>
-            <div v-for="(r, i) in c.rows.slice(0, 3)" :key="`${r.sellerId ?? 'x'}-${r.price}-${i}`" class="d-row" :class="{ dim: r.stale || r.sold }">
+            <div v-for="(r, i) in c.rows.slice(0, 3)" :key="`${r.sellerId ?? 'x'}-${r.price}-${i}`" class="d-row" :class="{ dim: r.stale || r.sold || r.clicked }">
               <span class="rank">{{ i + 1 }}</span>
               <a class="seller seller-link" :href="bazaarUrl(r)" target="_blank" rel="noopener"
                 :title="`打开 ${r.sellerName} 的 bazaar，同时复制物品名「${c.itemName}」（由你自己下单）`"
-                @click="copyItemNameOnOpen(c.itemName)">{{ r.sellerName }}</a>
+                @click="copyItemNameOnOpen(c.itemName, r.sellerId)">{{ r.sellerName }}</a>
               <span class="qty" :title="`全买合计 ${r.qty} 件 / ${r.rowCount} 条挂单 · 合计成本 ${money(r.cost)}`">×{{ r.qty }}<span v-if="r.rowCount > 1" class="mini"> · {{ r.rowCount }}条</span></span>
               <span class="prc" :title="`该卖家 ${r.rowCount} 条挂单里的最低单价`">{{ money(r.price) }}</span>
               <span class="pft up" title="全买该卖家该物品的总利润"><span>+{{ r.pct.toFixed(1) }}%</span><span class="pv">+{{ money(r.profit) }}</span></span>
               <span class="ago" :title="`首次扫到 ${hhmm(r.firstSeenAt)} · 本轮核实于 ${hhmm(r.checkedAt)}（重复扫描不刷新时点）`">{{ agoText(r.firstSeenAt) }}</span>
+              <span v-if="r.clicked" class="badge b-gray" title="1 分钟内点过该卖家 bazaar；满 1 分钟且扫到他的新物品后解除置灰">已点过</span>
               <span v-if="r.sold" class="badge b-gray">已售</span>
               <span v-else-if="r.stale" class="badge b-yellow">过期</span>
               <span v-else-if="r.notifyLevel" class="badge b-green" title="达到通知门槛">通知级</span>
@@ -135,7 +136,7 @@
           </thead>
           <tbody>
             <tr v-for="(r, i) in store.listRows" :key="`${r.card.itemId}-${r.sellerId}-${r.price}-${i}`"
-              :class="{ 'd-li-stale': r.stale, 'd-li-sold': r.sold }">
+              :class="{ 'd-li-stale': r.stale, 'd-li-sold': r.sold, 'd-li-clicked': r.clicked }">
               <td><b>{{ r.card.itemName }}</b> <span class="mini">[{{ r.card.itemId }}]</span></td>
               <td><span class="badge" :class="r.card.profileId === 'A' ? 'cfgA' : 'cfgB'">配置 {{ r.card.profileId }}</span></td>
               <td class="num" :title="`该卖家 ${r.rowCount} 条挂单里的最低单价`">{{ money(r.price) }}</td>
@@ -144,9 +145,10 @@
               <td class="num c-green" title="全买该卖家该物品的总利润">+{{ r.pct.toFixed(1) }}% / +{{ money(r.profit) }}</td>
               <td><a class="seller-link" :href="bazaarUrl(r)" target="_blank" rel="noopener"
                 :title="`打开 ${r.sellerName} 的 bazaar，同时复制物品名「${r.card.itemName}」`"
-                @click="copyItemNameOnOpen(r.card.itemName)">{{ r.sellerName }}</a></td>
+                @click="copyItemNameOnOpen(r.card.itemName, r.sellerId)">{{ r.sellerName }}</a></td>
               <td class="num" :title="`合计 ${r.qty} 件 / ${r.rowCount} 条挂单`">×{{ r.qty }}</td>
               <td>
+                <span v-if="r.clicked" class="badge b-gray" title="1 分钟内点过该卖家 bazaar；满 1 分钟且扫到他的新物品后解除置灰">已点过</span>
                 <span v-if="r.sold" class="badge b-gray">已售</span>
                 <span v-else-if="isNewRow(r)" class="badge b-green">新卖家</span>
                 <span v-else-if="r.notifyLevel" class="badge b-green">通知级</span>
@@ -335,10 +337,11 @@
           <table class="d-pool">
             <thead><tr><th>卖家（全买合计）</th><th>合计数量</th><th>挂单条数</th><th>最低单价</th><th>合计成本</th><th>总利润</th><th>数据时点</th><th></th></tr></thead>
             <tbody>
-              <tr v-for="(r, i) in drawerCard.rows" :key="`${r.sellerId ?? 'x'}-${r.price}-${i}`" :class="{ 'd-li-stale': r.stale }">
+              <tr v-for="(r, i) in drawerCard.rows" :key="`${r.sellerId ?? 'x'}-${r.price}-${i}`" :class="{ 'd-li-stale': r.stale, 'd-li-clicked': r.clicked }">
                 <td><a class="seller-link" :href="bazaarUrl(r)" target="_blank" rel="noopener"
                   :title="`打开 ${r.sellerName} 的 bazaar，同时复制物品名「${drawerCard.itemName}」`"
-                  @click="copyItemNameOnOpen(drawerCard.itemName)">{{ r.sellerName }}</a></td>
+                  @click="copyItemNameOnOpen(drawerCard.itemName, r.sellerId)">{{ r.sellerName }}</a>
+                  <span v-if="r.clicked" class="badge b-gray" style="margin-left:4px" title="1 分钟内点过该卖家 bazaar；满 1 分钟且扫到他的新物品后解除置灰">已点过</span></td>
                 <td>×{{ r.qty }}</td>
                 <td>{{ r.rowCount }}</td>
                 <td>{{ money(r.price) }}</td>
@@ -473,8 +476,9 @@ function thresholdsOf(c: DealCard) {
 function bazaarUrl(r: DealRow): string {
   return r.sellerId != null ? `https://www.torn.com/bazaar.php?userID=${r.sellerId}` : '#';
 }
-/** 点卖家名跳 bazaar 时顺手把该行命中的物品名放进剪贴板，到站后直接搜索定位 */
-function copyItemNameOnOpen(name: string): void {
+/** 点卖家名跳 bazaar 时顺手把该行命中的物品名放进剪贴板，并记下「点过该卖家」（1 分钟内该卖家行置灰，D26） */
+function copyItemNameOnOpen(name: string, sellerId?: number | null): void {
+  if (sellerId != null) store.markSellerClicked(sellerId);
   const text = (name ?? '').trim();
   if (!text) return;
   void writeClipboard(text);
@@ -606,5 +610,6 @@ void mobileTdClass;
 <style scoped>
 .d-li-stale { opacity: .5; }
 .d-li-sold { opacity: .35; }
+.d-li-clicked { opacity: .4; }
 .thumb.placeholder { width: 44px; height: 44px; flex: none; background: #2a2f36; border-radius: 8px; }
 </style>

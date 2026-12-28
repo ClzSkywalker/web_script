@@ -2,6 +2,8 @@
 // 规则：源码中仅允许 api.torn.com（官方只读请求）、ffscouter.com（BS 估算/FF 数据源，
 //       第三方公开 API，用户明确决策采用并在 docs/帮派战目标看板/需求文档.md 记录）、
 //       weav3r.dev（扫货只读其官方公开 API，docs/weav3r/需求文档-扫货.md §0.1 红线评估已过）、
+//       tornsy.com（股票模块只读公开日线，docs/股票/需求文档.md §0.1 / 技术文档 §3.2）、
+//       api.lzpt.io（NPC Loot 排期公开只读，无 key、CORS *，docs/npc-loot/需求文档.md §0.1 / 技术文档 §3.1）、
 //       www.torn.com（profiles.php / page.php?sid=attack 展示链接，用户手点非请求）、
 //       factiontags.torn.com（Torn 官方帮派徽章图片 CDN，<img> 展示资源）
 import { readFileSync, readdirSync, statSync } from 'node:fs';
@@ -10,7 +12,7 @@ import { join, dirname } from 'node:path';
 import { describe, it, expect } from 'vitest';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const ALLOWED_HOSTS = new Set(['api.torn.com', 'ffscouter.com', 'torn-oracle.duckdns.org', 'weav3r.dev']);
+const ALLOWED_HOSTS = new Set(['api.torn.com', 'ffscouter.com', 'torn-oracle.duckdns.org', 'weav3r.dev', 'tornsy.com', 'api.lzpt.io']);
 // www.torn.com 前缀整体放行：展示链接（profiles/attack，用户手点非请求）+ tabs.query 匹配模式
 // （https://www.torn.com/*，chatClient 定位 torn.com 标签页）——均为游戏站自身，非第三方
 // discord.gg：weav3r 支持渠道的展示链接（设置页引导文案），非请求面——白名单精确到这一条，不放行整个域
@@ -59,6 +61,8 @@ describe('合规：请求面收口', () => {
       join(ROOT, 'lib/core/ffscouter.ts'),        // 同上：战力/FF 客户端下沉到公共层（帮派战 + 悬赏看板共用）
       join(ROOT, 'lib/travel/api.ts'),            // 同上：飞花（Torn Oracle 只读接口，用户提供的 token）
       join(ROOT, 'lib/deals/client.ts'),          // 同上：weav3r 官方公开 API（扫货，docs/weav3r/技术文档-扫货.md §3）
+      join(ROOT, 'lib/stocks/tornsy.ts'),         // 同上：Tornsy 公开日线（股票研究页，docs/股票/技术文档.md §3.2）
+      join(ROOT, 'lib/npc-loot/lzpt.ts'),          // 同上：LZPT 公开排期（NPC Loot，docs/npc-loot/技术文档.md §3.1）
       join(ROOT, 'lib/catalog/loader.ts'),        // 扩展包内静态 JSON（本地资源，不是网络面）
       join(ROOT, 'lib/industry/catalog.ts'),      // 同上
       join(ROOT, 'lib/economy/logCatalogLoader.ts'), // 日志索引表（扩展包内静态 JSON）
@@ -89,7 +93,7 @@ describe('合规：manifest 权限面', () => {
     // clipboardWrite + offscreen（v0.17.6）：点扫货通知跳 bazaar 时把命中物品名写进本地剪贴板；
     // SW 无 DOM，必须借 CLIPBOARD offscreen document。无网络请求、无游戏操作，只影响用户剪贴板。
     expect(grab('permissions')).toEqual(['storage', 'alarms', 'downloads', 'notifications', 'clipboardWrite', 'offscreen']);
-    expect(grab('host_permissions')).toEqual(['https://api.torn.com/*', 'https://www.torn.com/*', 'https://weav3r.dev/*']);
+    expect(grab('host_permissions')).toEqual(['https://api.torn.com/*', 'https://www.torn.com/*', 'https://weav3r.dev/*', 'https://tornsy.com/*', 'https://api.lzpt.io/*']);
     expect(grab('optional_host_permissions')).toEqual(['https://ffscouter.com/*', 'https://torn-oracle.duckdns.org/*', 'https://*/*', 'http://*/*']);
   });
 });

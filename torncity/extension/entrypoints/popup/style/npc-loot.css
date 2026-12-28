@@ -1,0 +1,214 @@
+/* NPC Loot 页（#/npc-loot）专属样式 —— 契约：docs/npc-loot/需求文档.md §4 / §4.6、技术文档.md §6
+   色值只用 tokens（--c-*），控件复用 ui.css 的 .btn / .badge / .card；类前缀 nl-。
+   移动档 ≤719px：表格隐藏、卡片列表显示；排期卡上下堆叠。 */
+
+.nl-page { gap: 0; }
+.nl-page-title { font-size: 15px; font-weight: 700; color: #fff; line-height: 1.35; }
+.nl-page-sub { font-size: 11.5px; color: var(--c-dim); margin-top: 2px; }
+.nl-b-orange { background: #7c2d12; color: #fdba74; }
+.nl-grow { flex: 1 1 auto; min-width: 0; }
+.nl-dim { color: var(--c-dim); }
+
+/* ── 状态条 ── */
+.nl-statusbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 11.5px; color: var(--c-dim);
+  background: var(--c-surface); border: 1px solid var(--c-border); border-radius: 7px; padding: 6px 10px; margin-bottom: 10px; }
+.nl-statusbar b { color: var(--c-text); font-weight: 600; }
+.nl-sep { color: #3d444d; }
+.nl-sp { flex: 1 1 8px; }
+.nl-autopill { display: inline-flex; align-items: center; gap: 5px; }
+.nl-autopill::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--c-green); display: inline-block; }
+
+/* ── 横幅 ── */
+.nl-banner { border-radius: 6px; padding: 7px 10px; font-size: 12px; margin-bottom: 10px; line-height: 1.55; }
+.nl-banner.warn { border: 1px solid #a16207; background: #3a2c08; color: #fde68a; }
+.nl-banner.info { border: 1px solid #0369a1; background: #082f49; color: #bae6fd; }
+
+/* ── 排期卡 ── */
+.nl-sched { display: flex; gap: 14px; flex-wrap: wrap; align-items: stretch; background: var(--c-card); border: 1px solid var(--c-border);
+  border-radius: 10px; padding: 14px 16px; margin-bottom: 10px; position: relative; overflow: hidden; }
+.nl-sched::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: #4b5563; }
+.nl-sched--calm::before { background: var(--c-blue); }
+.nl-sched--sched::before { background: var(--c-orange); }
+.nl-sched--urgent::before { background: var(--c-red); }
+.nl-sched--attack { background: linear-gradient(180deg, #261a1d 0%, var(--c-card) 70%); border-color: #5c2530; }
+.nl-sched--attack::before { background: var(--c-red); }
+.nl-sched--idle::before, .nl-sched--paused::before { background: #4b5563; }
+.nl-sched--fallback::before { background: var(--c-yellow); }
+.nl-sched-main { flex: 1 1 340px; min-width: 0; }
+.nl-sched-side { flex: 1 1 300px; min-width: 0; border-left: 1px solid #262b31; padding-left: 14px; display: flex; flex-direction: column; gap: 6px; }
+.nl-sched-eyebrow { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--c-dim); font-weight: 600; flex-wrap: wrap; }
+.nl-dot-live { width: 8px; height: 8px; border-radius: 50%; background: var(--c-red); display: inline-block; animation: nl-pulse 1.4s infinite; }
+@keyframes nl-pulse { 0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, .55); } 70% { box-shadow: 0 0 0 7px rgba(239, 68, 68, 0); } 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); } }
+.nl-sched-big { font-size: 38px; font-weight: 800; line-height: 1.15; color: #fff; letter-spacing: .01em; margin: 4px 0 2px;
+  font-variant-numeric: tabular-nums; }
+.nl-sched-big .nl-rlabel { font-size: 12px; font-weight: 600; color: var(--c-dim); margin-right: 4px; letter-spacing: 0; }
+.nl-sched-big.live { font-size: 30px; color: #fecaca; display: flex; align-items: center; gap: 10px; padding: 6px 0 4px; flex-wrap: wrap; }
+.nl-sched-big.muted { color: #c6ccd4; }
+.nl-sched-big.sm { font-size: 30px; color: #e5e7eb; }
+.nl-sched-sub { font-size: 12px; color: var(--c-dim); line-height: 1.6; }
+.nl-sched-sub b { color: #e8ecf0; }
+.nl-sched-times { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+.nl-tchip { font-size: 11px; border: 1px solid #3d444d; border-radius: 10px; padding: 1px 8px; color: #c6ccd4; background: #171a1e;
+  font-variant-numeric: tabular-nums; white-space: nowrap; }
+.nl-sched-next { margin-top: 8px; padding: 6px 9px; border: 1px solid #1d4e6b; background: #082f49; border-radius: 6px; font-size: 12px; color: #bae6fd; line-height: 1.6; }
+.nl-sched-next b { color: #fff; }
+.nl-sched-next-note { display: block; font-size: 10.5px; color: #7fb4cc; }
+.nl-sched-warn { margin-top: 8px; font-size: 11.5px; color: #fde68a; background: #3a2c08; border: 1px solid #a16207; border-radius: 6px;
+  padding: 5px 8px; line-height: 1.55; }
+.nl-side-t { font-size: 11.5px; color: var(--c-dim); font-weight: 600; }
+.nl-side-note { font-size: 11px; color: #6c747e; line-height: 1.55; margin-top: auto; }
+.nl-order-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.nl-ochip { display: inline-flex; align-items: center; gap: 5px; border: 1px solid #343b43; background: #171a1e; border-radius: 12px;
+  padding: 2px 8px; font-size: 11.5px; color: #c6ccd4; white-space: nowrap; }
+.nl-ochip i { width: 6px; height: 6px; border-radius: 50%; background: #6b7280; flex-shrink: 0; }
+.nl-ochip em { font-style: normal; color: var(--c-dim); font-size: 10.5px; margin-left: 1px; }
+.nl-ochip.is-low i { background: var(--c-blue); }
+.nl-ochip.is-ok i { background: var(--c-green); }
+.nl-ochip.is-hosp i { background: #9ca3af; }
+.nl-ochip.is-hot { border-color: #b45309; background: #2c210c; color: #fde68a; font-weight: 600; }
+.nl-ochip.is-hot i { background: var(--c-orange); }
+.nl-ochip.is-live { border-color: #b91c1c; background: #2b1b1f; color: #fecaca; font-weight: 600; }
+.nl-ochip.is-live i { background: var(--c-red); }
+.nl-ochip.is-off { opacity: .5; text-decoration: line-through; }
+
+/* ── 行动提示条 ── */
+.nl-hintbar { display: flex; align-items: center; gap: 10px; background: var(--c-surface); border: 1px solid var(--c-border);
+  border-left: 3px solid #4b5563; border-radius: 8px; padding: 8px 12px; margin-bottom: 10px; font-size: 12.5px; }
+.nl-hint-label { font-weight: 700; font-size: 11px; letter-spacing: .06em; color: var(--c-dim); white-space: nowrap; }
+.nl-hint-text { color: #eef1f4; line-height: 1.55; }
+.nl-hintbar.tone-prep { border-left-color: var(--c-blue); }
+.nl-hintbar.tone-prep .nl-hint-label { color: var(--c-blue); }
+.nl-hintbar.tone-go { border-left-color: var(--c-orange); background: #211c12; }
+.nl-hintbar.tone-go .nl-hint-label { color: var(--c-orange); }
+.nl-hintbar.tone-live { border-left-color: var(--c-red); background: #241619; }
+.nl-hintbar.tone-live .nl-hint-label { color: #fca5a5; }
+.nl-hintbar.tone-off .nl-hint-text { color: var(--c-dim); }
+
+/* ── NPC 表（桌面） ── */
+.nl-tbl-card { padding-bottom: 12px; }
+.nl-card-h { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+.nl-card-t { font-weight: 700; color: #fff; font-size: 13px; }
+.nl-card-s { font-size: 11.5px; color: var(--c-dim); font-weight: 400; }
+.nl-legend { font-size: 11px; color: #6c747e; display: flex; gap: 10px; flex-wrap: wrap; }
+.nl-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+/* 表格本体走 ShellTable（table.emp + .tbl-wrap；契约见 docs/common/UI布局规范.md §1 / §7）：
+   列宽 = tableShell 定宽（Σw 即表宽下界），首列冻结，窄视口由 .tbl-wrap 横滚。
+   这里只留页面自有的行底色 / 行状态 / 内距。 */
+.nl-tbl-card table.emp td { padding: 8px 9px; vertical-align: middle; }
+.nl-tbl-card table.emp tr.nl-row--hot td { background: rgba(233, 69, 96, .065); }
+.nl-tbl-card table.emp tr.nl-row--hot td:first-child { box-shadow: inset 3px 0 0 var(--c-accent); }
+.nl-tbl-card table.emp tr.nl-row--live td { background: rgba(239, 68, 68, .08); }
+.nl-tbl-card table.emp tr.nl-row--live td:first-child { box-shadow: inset 3px 0 0 var(--c-red); }
+.nl-tbl-card table.emp tr.nl-row--dim td { opacity: .48; }
+@media (hover: hover) { .nl-tbl-card table.emp tr.nl-row--dim:hover td { opacity: .72; } }
+/* 冻结列不透明：行底色是半透明 tint，冻结列直接铺 tint 会让下层横滚内容透出 */
+.nl-tbl-card table.emp tr.nl-row--hot td.sticky-col { background-color: var(--c-card);
+  background-image: linear-gradient(rgba(233, 69, 96, .065), rgba(233, 69, 96, .065)); }
+.nl-tbl-card table.emp tr.nl-row--live td.sticky-col { background-color: var(--c-card);
+  background-image: linear-gradient(rgba(239, 68, 68, .08), rgba(239, 68, 68, .08)); }
+.nl-ord { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%;
+  background: #262b31; color: #aeb6bf; font-size: 11px; font-weight: 700; }
+.nl-ord.hot { background: #3b1c25; color: #ff9db0; border: 1px solid #7f2638; }
+.nl-npc-cell { display: flex; flex-direction: column; gap: 1px; min-width: 140px; line-height: 1.35; }
+.nl-npc-name { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-weight: 700; color: #fff; font-size: 12.5px; }
+.nl-season { font-size: 10px; padding: 0 5px; border-radius: 8px; background: #4c1d95; color: #e9d5ff; font-weight: 600; }
+.nl-npc-hint { font-size: 10.5px; color: var(--c-dim); white-space: normal; line-height: 1.4; max-width: 200px; }
+.nl-npc-hint.warn { color: #fde68a; }
+.nl-tcell { display: flex; flex-direction: column; line-height: 1.35; }
+.nl-tcell b { font-weight: 600; color: #e8ecf0; }
+.nl-tcell span { font-size: 10.5px; color: var(--c-dim); }
+.nl-num { font-variant-numeric: tabular-nums; }
+.nl-c-green { color: var(--c-green); }
+.nl-c-yellow { color: var(--c-yellow); }
+.nl-life { display: flex; flex-direction: column; gap: 3px; min-width: 108px; }
+.nl-lb { height: 5px; border-radius: 3px; background: #2c3239; overflow: hidden; width: 110px; }
+.nl-lb i { display: block; height: 100%; background: var(--c-green); border-radius: 3px; }
+.nl-lb i.mid { background: var(--c-yellow); }
+.nl-lb i.low { background: var(--c-red); }
+.nl-lb i.ok { background: var(--c-green); }
+.nl-lb i.zero { background: #4b5563; }
+.nl-life-v { font-size: 10.5px; color: var(--c-dim); font-variant-numeric: tabular-nums; }
+.nl-ops { display: flex; flex-direction: column; gap: 2px; align-items: flex-start; }
+.nl-ops a { color: var(--c-blue); text-decoration: none; font-size: 11.5px; }
+@media (hover: hover) { .nl-ops a:hover { text-decoration: underline; } }
+.nl-off { color: #5f6772; font-size: 11.5px; cursor: default; }
+
+/* ── 移动卡片（桌面隐藏） ── */
+.nl-cards { display: none; }
+.nl-mcard { border: 1px solid var(--c-border); border-radius: 9px; background: #1b1f24; padding: 9px 10px; }
+.nl-mcard.hot { border-color: #5c2530; background: linear-gradient(180deg, rgba(233, 69, 96, .08), #1b1f24); }
+.nl-mcard.live { border-color: #b91c1c; background: linear-gradient(180deg, rgba(239, 68, 68, .1), #1b1f24); }
+.nl-mcard.dimmed { opacity: .55; }
+.nl-mc-top { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.nl-mc-top .nl-npc-name { font-size: 13px; }
+.nl-mc-links { margin-left: auto; display: flex; gap: 8px; font-size: 11.5px; }
+.nl-mc-links a { color: var(--c-blue); text-decoration: none; }
+.nl-mc-badges { display: flex; flex-wrap: wrap; gap: 5px; margin: 6px 0 7px; }
+.nl-mc-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; padding: 6px 0; border-top: 1px dashed #2c3239;
+  border-bottom: 1px dashed #2c3239; }
+.nl-mc-grid label { display: block; font-size: 10px; color: var(--c-dim); margin-bottom: 1px; }
+.nl-mc-grid b { display: block; font-size: 11.5px; color: #e8ecf0; font-weight: 600; line-height: 1.35; }
+.nl-mc-grid em { font-style: normal; font-size: 10px; color: var(--c-dim); }
+.nl-mc-life { display: flex; align-items: center; gap: 7px; margin-top: 7px; font-size: 10.5px; color: var(--c-dim); }
+.nl-mc-life .nl-lb { flex: 1; width: auto; }
+.nl-mc-hint { font-size: 11px; color: var(--c-dim); margin-top: 6px; line-height: 1.5; }
+.nl-mc-hint.warn { color: #fde68a; }
+
+/* ── 规则与参与指南（折叠块） ── */
+.nl-guide { margin-top: 4px; }
+.nl-guide-head { display: flex; align-items: center; gap: 8px; margin: 14px 0 6px; flex-wrap: wrap; }
+.nl-guide-head h2 { font-size: 13.5px; margin: 0; color: #fff; }
+.nl-linkbtn { background: transparent; border: 0; color: var(--c-blue); padding: 0; font-size: 11.5px; cursor: pointer; font-family: inherit; }
+@media (hover: hover) { .nl-linkbtn:hover { text-decoration: underline; } }
+.nl-acc { display: flex; flex-direction: column; gap: 6px; }
+.nl-acc-item { border: 1px solid var(--c-border); border-radius: 8px; background: var(--c-card); overflow: hidden; }
+.nl-acc-btn { width: 100%; display: flex; align-items: center; gap: 8px; background: transparent; border: 0; color: var(--c-text);
+  padding: 9px 11px; cursor: pointer; font-family: inherit; text-align: left; }
+@media (hover: hover) { .nl-acc-btn:hover { background: #23282e; } }
+.nl-acc-chev { color: #7b8490; font-size: 11px; transition: transform .15s ease; flex-shrink: 0; }
+.nl-acc-item.open .nl-acc-chev { transform: rotate(90deg); }
+.nl-acc-t { font-weight: 700; color: #fff; font-size: 12.5px; white-space: nowrap; }
+.nl-acc-s { font-size: 11px; color: var(--c-dim); flex: 1; min-width: 0; }
+.nl-acc-body { padding: 2px 12px 11px; border-top: 1px solid #262b31; font-size: 12px; line-height: 1.65; color: #c9cfd6; }
+.nl-acc-p { margin: 6px 0; }
+.nl-acc-ul, .nl-acc-ol { margin: 6px 0 6px 18px; padding: 0; }
+.nl-acc-ul li, .nl-acc-ol li { margin: 3px 0; }
+.nl-acc-ol { list-style: none; margin-left: 4px; counter-reset: nl-step; }
+.nl-acc-ol li { position: relative; padding-left: 24px; margin: 5px 0; counter-increment: nl-step; }
+.nl-acc-ol li::before { content: counter(nl-step); position: absolute; left: 0; top: 2px; width: 17px; height: 17px; border-radius: 50%;
+  background: #2c1f25; color: #ff9fa8; font-size: 10px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+.nl-tchips { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
+/* 指南表走 ShellTable（table.emp）：列宽 = tableShell 定宽（Σw = 560）；
+   下面保留原 .nl-gtable 的紧凑排版与换行（table.emp 的 nowrap 兜底会把说明列截断） */
+.nl-guide .tbl-wrap { margin: 6px 0; }
+.nl-guide table.emp { font-size: 11.5px; }
+.nl-guide table.emp th { padding: 4px 7px; }
+.nl-guide table.emp td { padding: 4px 7px; vertical-align: top; line-height: 1.55;
+  white-space: normal; overflow: visible; text-overflow: clip; }
+.nl-guide table.emp td:first-child { white-space: nowrap; }
+
+/* ── 错误 / 骨架 / 页脚 ── */
+.nl-errorcard { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 14px; }
+.nl-error-t { font-weight: 700; color: #fff; font-size: 13px; }
+.nl-error-d { font-size: 12px; color: var(--c-dim); line-height: 1.6; }
+.nl-skeleton { padding: 14px; }
+.nl-skel-line { height: 12px; border-radius: 4px; background: #262b31; margin-bottom: 8px; }
+.nl-skel-line.w40 { width: 40%; }
+.nl-skel-line.w70 { width: 70%; }
+.nl-foot { margin-top: 14px; font-size: 11px; color: #6c747e; line-height: 1.65; }
+
+/* ── 移动档（≤719px）：双 DOM 断点切换 ── */
+@media (max-width: 719px) {
+  .nl-sched { padding: 12px; }
+  .nl-sched-side { border-left: 0; padding-left: 0; border-top: 1px solid #262b31; padding-top: 8px; }
+  .nl-sched-big { font-size: 32px; }
+  .nl-sched-big.live { font-size: 24px; }
+  .nl-hintbar { align-items: flex-start; flex-direction: column; gap: 3px; }
+  .nl-tbl-card .tbl-wrap { display: none; }
+  .nl-cards { display: flex; flex-direction: column; gap: 8px; }
+  .nl-acc-s { display: none; }
+  .nl-acc-btn { min-height: 40px; }
+  .nl-acc-t { white-space: normal; }
+  .nl-linkbtn { min-height: 32px; }
+  .nl-ops a, .nl-mc-links a { display: inline-block; padding: 4px 2px; }
+}

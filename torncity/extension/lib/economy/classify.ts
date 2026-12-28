@@ -4,7 +4,7 @@
 // 依据 lib/economy/logCatalog.ts（生成自官方 /torn/logcategories 与 /torn/{id}/logtypes）。
 import { LOG_FLAG, getLogCatalog } from './logCatalog';
 import { sumNumeric } from './amount';
-import { extractItems, type RuleOutput } from './rules';
+import type { RuleOutput } from './rules';
 import type { CashCategory, FlowDir, ItemReason, LedgerPost, RawLogEntry } from './types';
 
 /**
@@ -40,18 +40,74 @@ function extractAmount(data: Record<string, unknown>): number {
   return 0;
 }
 
-/** data 里的物品：items[] / item[] 走通用提取，item + quantity 走单件形态 */
-function extractFlowItems(data: Record<string, unknown>): { itemId: number; qty: number }[] {
-  if (Array.isArray(data.items)) return extractItems(data.items);
-  if (data.item != null) {
-    const id = Number(data.item);
-    if (Number.isFinite(id) && id > 0) {
-      const qty = Number(data.quantity);
-      return [{ itemId: id, qty: Number.isFinite(qty) && qty > 0 ? qty : 1 }];
+/**
+ * 兜底层的宽松物品提取：不但认 items[] / item 对象，也认对象字典（{id: qty}）、
+ * 纯 id 列表（[123, 456]）与嵌套形态——部分活动 / 容器日志的 data 只有 id，没有标准 items 数组。
+ */
+function looseItems(v: unknown): { itemId: number; qty: number }[] {
+  const out: { itemId: number; qty: number }[] = [];
+  const push = (itemId: unknown, qty: unknown = 1) => {
+    const id = Number(itemId);
+    if (!Number.isFinite(id) || id <= 0) return;
+    const q = Number(qty);
+    out.push({ itemId: id, qty: Number.isFinite(q) && q > 0 ? q : 1 });
+  };
+  const visit = (x: unknown, depth: number) => {
+    if (x == null || depth > 4) return;
+    if (typeof x === 'number' || typeof x === 'string') {
+      if (/^\d+$/.test(String(x).trim())) push(x);
+      return;
     }
-    return extractItems(data.item);
+    if (Array.isArray(x)) {
+      for (const it of x) visit(it, depth + 1);
+      return;
+    }
+    if (typeof x !== 'object') return;
+    const o = x as Record<string, unknown>;
+    const id = Number(o.id ?? o.item ?? o.item_id ?? o.itemId);
+    if (Number.isFinite(id) && id > 0) {
+      push(id, o.qty ?? o.quantity ?? o.amount ?? o.count ?? 1);
+      return;
+    }
+    for (const [k, val] of Object.entries(o)) {
+      if (/^\d+$/.test(k)) {
+        const q = val && typeof val === 'object'
+          ? (val as Record<string, unknown>).qty ?? (val as Record<string, unknown>).quantity ?? (val as Record<string, unknown>).amount ?? 1
+          : val;
+        push(k, q);
+        continue;
+      }
+      if (val && typeof val === 'object') visit(val, depth + 1);
+    }
+  };
+  visit(v, 0);
+  return out;
+}
+
+/**
+ * data 里的物品：data.items / data.item 优先（不限数组），其他带 item 的字段兜底。
+ * 兜底只认**容器型**字段（对象 / 数组）：裸数字更可能是计数或阈值（如 item_count=5、item_threshold=80），
+ * 当成 item id 会凭空记一笔物品、污染收支账本（需求口径见 docs/经济收益/技术文档.md §物品提取）。
+ */
+function extractFlowItems(data: Record<string, unknown>): { itemId: number; qty: number }[] {
+  const single = Number(data.item);
+  if (data.item != null && Number.isFinite(single) && single > 0) {
+    const qty = Number(data.quantity ?? data.qty);
+    return [{ itemId: single, qty: Number.isFinite(qty) && qty > 0 ? qty : 1 }];
   }
-  return [];
+  for (const key of ['items', 'item']) {
+    const v = data[key];
+    if (v == null || typeof v !== 'object') continue;
+    const got = looseItems(v);
+    if (got.length) return got;
+  }
+  const out: { itemId: number; qty: number }[] = [];
+  for (const [k, v] of Object.entries(data)) {
+    if (k === 'items' || k === 'item' || !/item/i.test(k)) continue;
+    if (v == null || typeof v !== 'object') continue;
+    out.push(...looseItems(v));
+  }
+  return out;
 }
 
 /**

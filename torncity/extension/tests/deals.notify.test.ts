@@ -61,6 +61,57 @@ describe('deliverAlerts · 聚合与保险丝', () => {
   });
 });
 
+describe('卖家通知冷却 · D26', () => {
+  beforeEach(async () => { await DB.init(); await DB.clearAll(); });
+
+  const ctxOf = () => ({
+    settings: settings(), itemNotifyOn: true, profileLabel: 'A', baseText: 'NPC $50', ageText: '刚刚',
+  });
+
+  it('同卖家 1 分钟内已通知过 → 跳过并标 seller-cooldown，不弹通知', async () => {
+    await DB.put('deals_events', { ...events(1)[0], sellerId: 7, at: NOW - 30_000, notified: 'sent' });
+    const r = await deliverAlerts([{ ...events(1)[0], sellerId: 7, at: NOW }], ctxOf, NOW, 0);
+    expect(create).not.toHaveBeenCalled();
+    expect(r.sent).toBe(0);
+    expect(r.marked[0].notified).toBe('seller-cooldown');
+  });
+
+  it('超过 1 分钟即可再次通知', async () => {
+    await DB.put('deals_events', { ...events(1)[0], sellerId: 7, at: NOW - 60_001, notified: 'sent' });
+    const r = await deliverAlerts([{ ...events(1)[0], sellerId: 7, at: NOW }], ctxOf, NOW, 0);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(r.marked[0].notified).toBe('sent');
+  });
+
+  it('摘要（summary）也计入冷却：1 分钟内被摘要通知过的卖家不重复通知', async () => {
+    await DB.putMany('deals_events', events(4).map((e, i) => ({
+      ...e, sellerId: i + 1, at: NOW - 20_000, notified: 'summary' as const,
+    })));
+    const r = await deliverAlerts([{ ...events(1)[0], sellerId: 1, at: NOW }], ctxOf, NOW, 0);
+    expect(create).not.toHaveBeenCalled();
+    expect(r.marked[0].notified).toBe('seller-cooldown');
+  });
+
+  it('同批同卖家多条事件只通知第一条，其余标 seller-cooldown', async () => {
+    const evs = [0, 1, 2].map((i) => ({
+      ...events(1)[0], sellerId: 7, itemId: 206 + i, price: 100 - i, at: NOW,
+    }));
+    const r = await deliverAlerts(evs, ctxOf, NOW, 0);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(r.sent).toBe(1);
+    expect(r.marked.filter((e) => e.notified === 'sent')).toHaveLength(1);
+    expect(r.marked.filter((e) => e.notified === 'seller-cooldown')).toHaveLength(2);
+  });
+
+  it('不同卖家互不影响', async () => {
+    await DB.put('deals_events', { ...events(1)[0], sellerId: 7, at: NOW - 10_000, notified: 'sent' });
+    const evs = [7, 8].map((sid) => ({ ...events(1)[0], sellerId: sid, at: NOW }));
+    const r = await deliverAlerts(evs, ctxOf, NOW, 0);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(r.marked.map((e) => [e.sellerId, e.notified])).toEqual([[7, 'seller-cooldown'], [8, 'sent']]);
+  });
+});
+
 describe('sentInLastMinute · 跨上下文口径', () => {
   beforeEach(async () => { await DB.init(); await DB.clearAll(); });
 

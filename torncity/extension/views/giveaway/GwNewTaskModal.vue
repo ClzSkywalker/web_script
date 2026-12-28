@@ -2,32 +2,32 @@
   <AppModal :open="open" width="480px" @close="emit('close')">
     <div class="panel-title">新建任务</div>
     <div v-if="error" class="gw-form-err">{{ error }}</div>
-    <label class="field">
+    <label class="gw-field">
       <span>任务名称</span>
       <input v-model="form.name" class="in" maxlength="40" placeholder="如：12 月帮派活动奖品" aria-label="任务名称">
     </label>
-    <div class="field">
+    <div class="gw-field">
       <span>形式（创建后不可改）</span>
       <div class="gw-seg gw-seg-full" role="tablist" aria-label="任务形式">
         <button type="button" role="tab" :aria-selected="form.form === 'cash'" :class="{ on: form.form === 'cash' }" @click="form.form = 'cash'">现金 · 档案页 Send Money</button>
         <button type="button" role="tab" :aria-selected="form.form === 'item'" :class="{ on: form.form === 'item' }" @click="form.form = 'item'">物品 · 物品页 Send</button>
       </div>
     </div>
-    <div v-if="form.form === 'cash'" class="field">
+    <div v-if="form.form === 'cash'" class="gw-field">
       <span>默认奖励（每人金额）</span>
       <div class="gw-money"><i>$</i><input v-model="form.money" class="in" inputmode="numeric" autocomplete="off" placeholder="如 1000000" aria-label="默认金额"></div>
     </div>
     <div v-else class="gw-grid2">
-      <div class="field">
+      <div class="gw-field">
         <span>默认物品</span>
         <GwItemPicker v-model="form.itemId" />
       </div>
-      <label class="field">
+      <label class="gw-field">
         <span>默认数量</span>
         <input v-model="form.qty" class="in" inputmode="numeric" autocomplete="off" placeholder="如 2" aria-label="默认数量">
       </label>
     </div>
-    <label class="field">
+    <label class="gw-field">
       <span>默认留言</span>
       <input v-model="form.message" class="in" placeholder="可空" aria-label="默认留言">
     </label>

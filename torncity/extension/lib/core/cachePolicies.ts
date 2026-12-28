@@ -85,4 +85,22 @@ export const CACHE_POLICIES = {
   /** 荣誉奖项 · 逐类别进度合并结果（key = 'honor' | 'medal' 两行；24h 持久化，
    *  手动「刷新进度」走 force 绕过；逐类别失败的类别名单随 value 一并存放，重试只补失败档） */
   'awards:progress': { ttl: DAY, persist: true, maxStale: 7 * DAY } satisfies CachePolicy<unknown>,
+
+  // ── 股票域（docs/股票/技术文档.md §7.1）：行情/六窗口/银行走缓存，个人数据只放内存，日线 24h ──
+  /** 股票 · 全市场行情快照（/v2/torn/stocks，35 条；60s 新鲜，1h 内旧值可顶） */
+  'stocks:market': { ttl: MIN, persist: true, maxStale: HOUR, storeIf: (v: unknown) => Array.isArray(v) && v.length > 0 } satisfies CachePolicy<unknown>,
+  /** 股票 · 单股六窗口 + 1 小时分钟线（key = stockId；按需拉、60s 新鲜） */
+  'stocks:stock': { ttl: MIN, persist: true, maxStale: HOUR, storeIf: (v: unknown) => !!v && typeof v === 'object' } satisfies CachePolicy<unknown>,
+  /** 股票 · 银行利率（/v2/torn/bank；10 分钟，旧值 6h 兜底） */
+  'stocks:bank': { ttl: 10 * MIN, persist: true, maxStale: 6 * HOUR, storeIf: (v: unknown) => Array.isArray(v) && v.length > 0 } satisfies CachePolicy<unknown>,
+  /** 股票 · 我的持仓（/v2/user/stocks；只放内存，不入备份，60s 新鲜） */
+  'stocks:userStocks': { ttl: MIN, storeIf: (v: unknown) => Array.isArray(v) } satisfies CachePolicy<unknown>,
+  /** 股票 · 我的 merits（/v2/user/merits；只放内存，10 分钟） */
+  'stocks:userMerits': { ttl: 10 * MIN, storeIf: (v: unknown) => v != null } satisfies CachePolicy<unknown>,
+  /** 股票 · 我的钱包/定存（/v2/user/money；只放内存，5 分钟） */
+  'stocks:userMoney': { ttl: 5 * MIN, storeIf: (v: unknown) => v != null } satisfies CachePolicy<unknown>,
+  /** 股票 · Tornsy 日线（key = 代码；24h 新鲜，7 天内旧值兜底；<30 根不落盘；每天约 35 次请求）
+   *  阈值 30 与 lib/stocks/tornsy.ts 的 MIN_DAILY_BARS 对齐：低于 30 根视为坏数据，两边必须同值，
+   *  否则「30–99 根的新股」每次都要重拉（既浪费请求又永远存不进缓存）。 */
+  'stocks:tornsyD1': { ttl: DAY, persist: true, maxStale: 7 * DAY, storeIf: (v: unknown) => Array.isArray(v) && v.length >= 30 } satisfies CachePolicy<unknown>,
 } as const;

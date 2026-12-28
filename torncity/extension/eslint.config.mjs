@@ -24,7 +24,7 @@ const PURE_LAYER_FILES = [
   'lib/headhunt/filters.ts',               // 挖人域 · 条件层（纯函数，零 I/O）
   'lib/bounty/{parse,filters,engine,sort,merge,chips}.ts',  // 悬赏域 · 解析 / 过滤谓词 / 阈值与倒计时 / 排序 / 同目标合并 / 移动档 chips（纯函数，零 I/O）
   'lib/watch/{parse,diff,budget,format}.ts',
-  'lib/deals/{threshold,dedup,budget,bazaarAssist,firstSeen,prices}.ts',  // 扫货域 · 阈值判定 / 去重状态机 / 额度与周期 / bazaar 侧栏判定 / 首次命中时点 / 价格体系内核（纯函数，docs/weav3r/技术文档-*.md）
+  'lib/deals/{threshold,dedup,budget,bazaarAssist,firstSeen,clicked,prices}.ts',  // 扫货域 · 阈值判定 / 去重状态机 / 额度与周期 / bazaar 侧栏判定 / 首次命中时点 / 卖家点击置灰 / 价格体系内核（纯函数，docs/weav3r/技术文档-*.md）
   'lib/deals/countryFilter.ts',            // 扫货域 · 回收国家白名单（准入 + 多国取高基准，纯函数，需求 D23）
   'lib/awards/{types,model,translate,parse}.ts', // 荣誉奖项域：类型/视图模型/翻译查询/响应解析（docs/荣誉奖项/技术文档.md §4；v0.16.17 起无图标层）
   'lib/core/backup/{registry,davError}.ts', // 备份域注册表（纯函数）与 WebDAV 错误分类
@@ -33,6 +33,9 @@ const PURE_LAYER_FILES = [
   'lib/core/configSync/model.ts',         // 配置同步内核：包格式 / 编解码 / 导入计划（docs/common/配置同步-需求文档.md）
   'lib/catalog/{types,build,store}.ts',
   'lib/catalog/regions.ts',                 // 固定信息 · Torn 12 国表（单一真相源，纯常量，docs/weav3r/需求文档-扫货.md D23）
+  'lib/catalog/stockBonus.ts',              // 固定信息 · 股票分红文案解析（纯函数；经济收益与股票域共用，docs/股票/技术文档.md §4.1）
+  'lib/stocks/{types,effects,valuation,holdings,market,bank,tci,priceStats,backtest,view}.ts', // 股票域 · 纯函数层（docs/股票/技术文档.md §4）
+  'lib/npc-loot/{types,catalog,format,model,guide}.ts', // NPC Loot 域 · 纯函数层（解析/派生/格式化/静态目录/指南；docs/npc-loot/技术文档.md §4）
   'lib/itemprices/model.ts',               // 物品价格池 · 官方响应解析与三级回收价派生（纯函数，Node 可测；docs/物品价格/需求文档.md §4）
   'lib/recycle/{model,protocol,inventory,sellHint}.ts', // 海外回收域 · 国家×物品矩阵 / 利润与排序 / 消息契约 / 我的库存带货 / 卖货页海外更贵提示（纯函数，docs/海外回收/需求文档.md、卖货页提示.md）
   'lib/locked/{protocol,parse,detailCache,render}.ts', // 锁定物品域 · 消息守卫 / HTML 载荷解析 / 详情 LRU / 详情卡视图模型（纯函数，Node 可测）
@@ -51,7 +54,7 @@ const PURE_LAYER_FILES = [
 // ISOLATED_DOMAINS 只开后两条：这几个域的 store 与测试长期按深路径取内部函数、barrel 只导出了一部分，
 // 强推「只走 barrel」得为测试大量补导出，收益低；真正要防的是「域互相 import」与「公共层反向依赖域」。
 // torn-site 按技术设计文档 §14.2.1 是例外（内容脚本侧 + 扩展页侧，依赖 #imports），不参与域隔离。
-const DOMAINS = ['employees', 'finance', 'training', 'faction-war', 'industry', 'travel', 'giveaway'];
+const DOMAINS = ['employees', 'finance', 'training', 'faction-war', 'industry', 'travel', 'giveaway', 'stocks', 'npc-loot'];
 const ISOLATED_DOMAINS = ['economy', 'watch', 'headhunt', 'awards'];
 const ALL_DOMAINS = [...DOMAINS, ...ISOLATED_DOMAINS];
 
@@ -227,7 +230,7 @@ export default tseslint.config(
     // catalog/loader.ts 与 economy/logCatalogLoader.ts：读扩展包内 public/data/*.json（本地资源，非网络请求面，无外部 host）
     // lib/awards/{catalog,dict}.ts：同款——奖项目录与翻译词典快照（D7/D4，docs/荣誉奖项/技术文档.md §2）
     // lib/core/ffscouter.ts：战力/FF 客户端下沉到公共层（帮派战与悬赏看板共用，域间禁止互相 import）
-    files: ['lib/core/api.ts', 'lib/core/ffscouter.ts', 'lib/faction-war/ffscouter.ts', 'lib/travel/api.ts', 'lib/catalog/loader.ts', 'lib/industry/catalog.ts', 'lib/economy/logCatalogLoader.ts', 'lib/awards/catalog.ts', 'lib/awards/dict.ts', 'lib/deals/client.ts'],
+    files: ['lib/core/api.ts', 'lib/core/ffscouter.ts', 'lib/faction-war/ffscouter.ts', 'lib/travel/api.ts', 'lib/catalog/loader.ts', 'lib/industry/catalog.ts', 'lib/economy/logCatalogLoader.ts', 'lib/awards/catalog.ts', 'lib/awards/dict.ts', 'lib/deals/client.ts', 'lib/stocks/tornsy.ts', 'lib/npc-loot/lzpt.ts'],
     rules: {
       'no-restricted-globals': ['error',
         { name: 'chrome', message: GLOBAL_BANS.chrome },

@@ -155,8 +155,9 @@ export interface DealsEvent {
   checkedAt?: number;
   /** 事件时刻（ms） */
   at: number;
-  /** 通知链结果：DND 拦下保留 24h 重提资格（D18）/ 保险丝拦下只入流水（F7 #5） */
-  notified?: 'sent' | 'summary' | 'suppressed' | 'suppressed-seen' | 'fused' | 'off';
+  /** 通知链结果：DND 拦下保留 24h 重提资格（D18）/ 保险丝拦下只入流水（F7 #5）/
+   *  同一卖家 1 分钟内已通知过（D26 冷却，只入流水） */
+  notified?: 'sent' | 'summary' | 'suppressed' | 'suppressed-seen' | 'fused' | 'off' | 'seller-cooldown';
   read?: boolean;
 }
 
