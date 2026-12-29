@@ -1,7 +1,8 @@
 // bazaar 捡漏侧栏 · 隔离世界内容脚本（无 MAIN world 脚本，遵守审核 C1）
 //
 // 职责：被动监听 Torn bazaar 页自身 dispatch 的 window 'tt-fetch' CustomEvent →
-//   读出商品 JSON（itemID/name/price/amount/sell，零请求）→ 交 SW 评定 →
+//   读出商品 JSON（itemID/name/price/amount/sell）与店主人 UID → 交 SW 评定 + 读取卖家档案
+//   （1 次官方只读 profile+personalstats + 1 次 ffscouter 可选权限，60s 缓存，需求 F4）→
 //   在页面右侧注入 Shadow DOM 侧栏 → 点商品名填入页面搜索框并复制到剪贴板；底部「清空搜索框」按钮清空页面搜索框。
 // 红线：只读页面自有事件、只读本地扩展数据、只写页面搜索框输入值（不提交/不点击/不发请求）、
 //   只写本地剪贴板；不爬接口、不模拟点击、不自动搜索、不代买。
@@ -10,13 +11,18 @@
 import { defineContentScript, browser } from '#imports';
 import {
   MSG_BAZAAR_EVAL,
+  MSG_BAZAAR_OWNER,
   accumulateRows,
   countBlocked,
   fmtMoney,
+  onlineZh,
+  ownerIdFromBazaarUrl,
   parseBazaarDetail,
   storeSwitched,
   type BazaarDeal,
   type BazaarInfo,
+  type BazaarOwnerInfo,
+  type BazaarOwnerResponse,
   type BazaarRow,
 } from '../lib/deals';
 import { escapeAttr, escapeHtml, FloatPanel } from '../lib/ui/floatPanel';
@@ -43,12 +49,37 @@ const BIZ_CSS = `
 .tci-foot-btn.ok { color:#4ade80; border-color:#2f5d45; }
 .tci-empty { padding:16px 11px; color:#9aa3b2; text-align:center; }
 .tci-warn { color:#fbbf24; }
+.tci-owner { padding:7px 11px; border-bottom:1px solid #242935; background:#171b24; }
+.tci-owner-top { display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:4px; }
+.tci-owner-name { font-weight:600; color:#e5e7eb; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:170px; }
+.tci-owner-loading { padding:7px 11px; border-bottom:1px solid #242935; font-size:10px; color:#8b93a1; }
+.tci-owner-note { margin-top:3px; font-size:10px; color:#8b93a1; }
+.tci-kv { display:flex; gap:10px; flex-wrap:wrap; font-size:10px; color:#9aa3b2; }
+.tci-kv b { color:#d5dae3; font-weight:600; }
+.tci-ob { font-size:10px; padding:1px 6px; border-radius:8px; background:#26303f; color:#9aa3b2; white-space:nowrap; }
+.tci-ob.on { background:#1f3a2c; color:#4ade80; }
+.tci-ob.idle { background:#3a3220; color:#fbbf24; }
+.tci-ob.off, .tci-ob.unk { background:#2a2d36; color:#8b93a1; }
+.tci-tier { font-size:10px; padding:1px 6px; border-radius:8px; font-weight:600; white-space:nowrap; }
+.tci-tier.good { background:#1f3a2c; color:#4ade80; }
+.tci-tier.bad { background:#3a3220; color:#fbbf24; }
+.tci-tier.evil { background:#3f2020; color:#f87171; }
 `;
+
+type OwnerView =
+  | { status: 'idle' }
+  | { status: 'loading' }
+  | { status: 'ready'; info: BazaarOwnerInfo }
+  | { status: 'error'; message: string };
 
 class BazaarPanel {
   private fp: FloatPanel;
   /** 原始挂单 JSON 样本（诊断导出用，不参与判定） */
   private rawSamples: unknown[] = [];
+  private owner: OwnerView = { status: 'idle' };
+  private hasDealsRender = false;
+  private lastDeals: BazaarDeal[] = [];
+  private lastBlocked = 0;
 
   constructor() {
     this.fp = new FloatPanel({
@@ -113,12 +144,31 @@ class BazaarPanel {
 
   render(deals: BazaarDeal[], info: BazaarInfo | null, count: number, events: number, blocked = 0): void {
     this.setMeta(info, count, events, blocked);
-    if (deals.length === 0) {
-      const hint = blocked > 0 ? `未发现可买的便宜货（${blocked} 件为锁定抽奖商品，已排除）` : '未发现便宜货（池内物品需先在扫货页配置）';
-      this.fp.setBody(`<div class="tci-empty">${hint}</div>`);
+    this.lastDeals = deals;
+    this.lastBlocked = blocked;
+    this.hasDealsRender = true;
+    this.paint();
+  }
+
+  setOwner(view: OwnerView): void {
+    this.owner = view;
+    this.paint();
+  }
+
+  private paint(): void {
+    const ownerHtml = this.ownerHtml();
+    if (!this.hasDealsRender) {
+      this.fp.setBody(ownerHtml);
       return;
     }
-    this.fp.setBody(deals.map((d) => {
+    const deals = this.lastDeals;
+    const blocked = this.lastBlocked;
+    if (deals.length === 0) {
+      const hint = blocked > 0 ? `未发现可买的便宜货（${blocked} 件为锁定抽奖商品，已排除）` : '未发现便宜货（池内物品需先在扫货页配置）';
+      this.fp.setBody(`${ownerHtml}<div class="tci-empty">${hint}</div>`);
+      return;
+    }
+    const rowsHtml = deals.map((d) => {
       const label = d.reason === 'pool' ? (d.profileId === 'A' ? '配置A' : '配置B') : 'NPC回收';
       const src = d.baseSource === 'sellPrice' ? '官方回收价' : '市场价';
       // 「最高价在哪卖」：官方回收口径显示 中文国名 · 店名 + 基准价；市场价（配置 B）无地点，只标基准
@@ -134,7 +184,46 @@ class BazaarPanel {
         <span class="tci-badge ${d.reason === 'npc' ? 'npc' : ''}" title="${escapeAttr(tip)}">${label}</span>
         <span class="tci-sub" title="${escapeAttr(tip)}">${escapeHtml(bestLine)}</span>
       </div>`;
-    }).join(''));
+    }).join('');
+    this.fp.setBody(ownerHtml + rowsHtml);
+  }
+
+  private ownerHtml(): string {
+    const o = this.owner;
+    if (o.status === 'idle') return '';
+    if (o.status === 'loading') return '<div class="tci-owner-loading">卖家信息读取中…</div>';
+    if (o.status === 'error') {
+      return `<div class="tci-owner"><div class="tci-owner-note tci-warn">卖家信息不可用：${escapeHtml(o.message)}</div></div>`;
+    }
+    const i = o.info;
+    const onlineCls = i.online === 'Online' ? 'on' : i.online === 'Idle' ? 'idle' : i.online === 'Offline' ? 'off' : 'unk';
+    const tierCls = i.tier === '大恶人' ? 'evil' : i.tier === '坏人' ? 'bad' : 'good';
+    const ffTxt = i.ff != null ? i.ff.toFixed(2) : '—';
+    const bsTxt = i.bsHuman ?? (i.bs != null ? String(i.bs) : '');
+    const ffTip = i.ffNote ? `FF 不可用：${i.ffNote}` : (bsTxt ? `BS 估算 ${bsTxt}` : 'BS 估算暂无');
+    const actionTip = `最后动作 ${i.online || '未知'}${i.onlineTs ? `（${new Date(i.onlineTs * 1000).toLocaleString()}）` : ''} · 状态 ${i.state || '未知'}`;
+    const scoreTxt = i.score != null ? String(i.score) : '—';
+    const scoreTip = '坏比指数 = parseInt(敌人/10 - 好友/20 + mug额/2e8 + 收到悬赏/50)'
+      + ` · 敌人 ${i.enemies ?? '—'} / 好友 ${i.friends ?? '—'} / mug 额 ${i.mugged ?? '—'} / 收到悬赏 ${i.bountiesReceived ?? '—'}`
+      + ' · 0及以下 大善人 / 1-10 好人 / 11-100 坏人 / >100 大恶人';
+    const tierTip = `坏比指数 ${scoreTxt} · 0及以下 大善人 / 1-10 好人 / 11-100 坏人 / >100 大恶人`;
+    const tierHtml = i.tier
+      ? `<span class="tci-tier ${tierCls}" title="${escapeAttr(tierTip)}">${i.tier}</span>`
+      : '<span class="tci-tier bad" title="缺少敌人/好友数量，无法计算坏比指数">分级不可用</span>';
+    return `<div class="tci-owner">
+      <div class="tci-owner-top">
+        <span class="tci-owner-name" title="${escapeAttr(i.name || `UID ${i.ownerId}`)}">${escapeHtml(i.name || `UID ${i.ownerId}`)}</span>
+        <span class="tci-ob ${onlineCls}" title="${escapeAttr(actionTip)}">${onlineZh(i.online)}</span>
+        ${tierHtml}
+      </div>
+      <div class="tci-kv">
+        <span>等级 <b>${i.level ?? '—'}</b></span>
+        <span title="${escapeAttr(ffTip)}">FF <b>${ffTxt}</b></span>
+        <span title="${escapeAttr(`敌人 ${i.enemies ?? '—'} · 好友 ${i.friends ?? '—'}`)}">敌人 <b>${i.enemies ?? '—'}</b></span>
+        <span title="${escapeAttr(scoreTip)}">坏比 <b>${scoreTxt}</b></span>
+      </div>
+      ${i.ffNote ? `<div class="tci-owner-note">FF 不可用：${escapeHtml(i.ffNote)}</div>` : ''}
+    </div>`;
   }
 
   warn(msg: string): void {
@@ -261,6 +350,8 @@ export default defineContentScript({
     let rows: BazaarRow[] = [];
     let info: BazaarInfo | null = null;
     let ownerId: number | null = null; // 换店判定用：ownerId 变化才清空累积（start=0 不再清空——搜索/翻页也是 start=0）
+    let ownerLoadedId: number | null = null; // 已发起档案读取的卖家（换店才重拉；同页不重复请求）
+    let ownerReqSeq = 0;
     let events = 0;
     let panel: BazaarPanel | null = null;
     let timer: number | null = null;
@@ -271,6 +362,30 @@ export default defineContentScript({
     const ensurePanel = (): BazaarPanel => {
       if (!panel) panel = new BazaarPanel();
       return panel;
+    };
+
+    const loadOwner = async (id: number): Promise<void> => {
+      ownerLoadedId = id;   // 请求发出即占位：同店后续事件不重复发请求
+      const seq = ++ownerReqSeq;
+      ensurePanel().setOwner({ status: 'loading' });
+      // 失败释放占位：限速 / 网络抖动后同一家店的后续 tt-fetch（翻页 / 搜索）可重试，
+      // 不把卖家信息永久钉在错误态（切店或刷新同样会重拉）
+      const fail = (message: string): void => {
+        ownerLoadedId = null;
+        ensurePanel().setOwner({ status: 'error', message });
+      };
+      try {
+        const raw: unknown = await browser.runtime.sendMessage({ type: MSG_BAZAAR_OWNER, ownerId: id });
+        if (seq !== ownerReqSeq) return;   // 已切店，丢弃旧卖家的迟到响应
+        const resp = raw && typeof raw === 'object' ? raw as BazaarOwnerResponse : null;
+        if (resp?.error) { fail(resp.error); return; }
+        if (!resp?.info) { fail('卖家信息为空'); return; }
+        ensurePanel().setOwner({ status: 'ready', info: resp.info });
+      } catch (e) {
+        if (seq !== ownerReqSeq) return;
+        log.warn('卖家信息消息失败', e);
+        fail('卖家信息通道不可用');
+      }
     };
 
     const evaluate = async (): Promise<void> => {
@@ -309,7 +424,10 @@ export default defineContentScript({
       if (feed.info) {
         const next = feed.info.ownerId;
         if (storeSwitched(ownerId, next)) { rows = []; events = 0; }
-        if (next !== null) ownerId = next;
+        if (next !== null) {
+          ownerId = next;
+          if (next !== ownerLoadedId) void loadOwner(next);
+        }
         info = feed.info;
       }
       events++;
@@ -322,10 +440,16 @@ export default defineContentScript({
 
     window.addEventListener('tt-fetch', onTtFetch);
     document.addEventListener('tt-fetch', onTtFetch);
+    // 卖空的 bazaar 不会触发 tt-fetch：URL 带 userId 时直接拉卖家档案，不依赖商品事件
+    const initialOwner = ownerIdFromBazaarUrl(window.location.href);
+    if (initialOwner !== null) {
+      ownerId = initialOwner;
+      void loadOwner(initialOwner);
+    }
     log.info('bazaar 侧栏已注入（等待 tt-fetch 事件）');
-    // 诊断：若事件通道变更（Torn 改版），明确提示而不是静默空白
+    // 诊断：若事件通道变更（Torn 改版）或本店已售空，明确提示而不是静默空白
     window.setTimeout(() => {
-      if (events === 0) ensurePanel().warn('未捕获页面数据事件，请刷新 bazaar 页；若持续如此可能是页面事件通道变更');
+      if (events === 0) ensurePanel().warn('未捕获商品数据（本店可能已售空，或页面事件通道变更）；可刷新 bazaar 页重试');
     }, 4000);
   },
 });

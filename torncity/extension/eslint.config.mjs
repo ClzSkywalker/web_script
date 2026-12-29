@@ -24,7 +24,7 @@ const PURE_LAYER_FILES = [
   'lib/headhunt/filters.ts',               // 挖人域 · 条件层（纯函数，零 I/O）
   'lib/bounty/{parse,filters,engine,sort,merge,chips}.ts',  // 悬赏域 · 解析 / 过滤谓词 / 阈值与倒计时 / 排序 / 同目标合并 / 移动档 chips（纯函数，零 I/O）
   'lib/watch/{parse,diff,budget,format}.ts',
-  'lib/deals/{threshold,dedup,budget,bazaarAssist,firstSeen,clicked,prices}.ts',  // 扫货域 · 阈值判定 / 去重状态机 / 额度与周期 / bazaar 侧栏判定 / 首次命中时点 / 卖家点击置灰 / 价格体系内核（纯函数，docs/weav3r/技术文档-*.md）
+  'lib/deals/{threshold,dedup,budget,bazaarAssist,bazaarOwner,firstSeen,clicked,prices}.ts',  // 扫货域 · 阈值判定 / 去重状态机 / 额度与周期 / bazaar 侧栏判定 / 卖家档案与坏比指数 / 首次命中时点 / 卖家点击置灰 / 价格体系内核（纯函数，docs/weav3r/技术文档-*.md）
   'lib/deals/countryFilter.ts',            // 扫货域 · 回收国家白名单（准入 + 多国取高基准，纯函数，需求 D23）
   'lib/awards/{types,model,translate,parse}.ts', // 荣誉奖项域：类型/视图模型/翻译查询/响应解析（docs/荣誉奖项/技术文档.md §4；v0.16.17 起无图标层）
   'lib/core/backup/{registry,davError}.ts', // 备份域注册表（纯函数）与 WebDAV 错误分类

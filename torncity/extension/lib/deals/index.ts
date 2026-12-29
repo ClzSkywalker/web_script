@@ -11,4 +11,5 @@ export * from './client';
 export * from './notify';
 export * from './poller';
 export * from './bazaarAssist';
+export * from './bazaarOwner';
 export * from './bazaarEval';

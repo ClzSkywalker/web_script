@@ -12,6 +12,9 @@ export const FF_KEY_HINT =
   'ffscouter 拒绝访问（401）：该 key 未在 ffscouter.com 注册或已失效。'
   + '请到 ffscouter.com 用同一把 Torn API key 注册，或在设置页「FF Scouter Key」填写已注册的 key。';
 
+/** ffscouter optional host 权限模式（公共层单一真相源：帮派战/悬赏授权 + 扫货侧栏检查复用） */
+export const FF_ORIGIN_PATTERN = 'https://ffscouter.com/*';
+
 export interface FfFetchResult {
   stats: Map<number, FfStat>;
   /** 失败原因（成功 = null）；调用方降级为「未收录」展示，不抛异常 */

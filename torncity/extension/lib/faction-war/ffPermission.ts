@@ -3,8 +3,10 @@
 // 因此调用方必须在按钮处理函数的**第一个 await 之前**调用本函数。
 // 非扩展环境（localhost 预览）没有权限模型 → 直接放行，交给 fetch 自然失败。
 
-/** 只申请 ffscouter 这一个域，而不是成全网的 https 权限（授权范围收到最小） */
-export const FF_ORIGIN_PATTERN = 'https://ffscouter.com/*';
+// 授权范围常量（只申请 ffscouter 这一个域）已下沉 lib/core/ffscouter.ts 作单一真相源，此处重导出保持兼容
+import { FF_ORIGIN_PATTERN } from '../core/ffscouter';
+
+export { FF_ORIGIN_PATTERN };
 
 interface ChromePermissionsLike {
   permissions?: {

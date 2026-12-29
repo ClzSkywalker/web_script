@@ -8,7 +8,7 @@ import { sweepCaches } from '../lib/core/cache';
 import { logger } from '../lib/core/log';
 import { collectFinance } from '../lib/finance';
 import { bindNotificationClick, pruneEvents, runTick as runWatchTick } from '../lib/watch';
-import { bindDealsNotificationClick, dealsPageAlive, DEALS_SCAN_ALARM, DEALS_SCAN_KICK, evaluateBazaar, MSG_BAZAAR_EVAL, pruneEvents as pruneDealsEvents, type BazaarRow } from '../lib/deals';
+import { bindDealsNotificationClick, dealsPageAlive, DEALS_SCAN_ALARM, DEALS_SCAN_KICK, evaluateBazaar, evaluateBazaarOwner, MSG_BAZAAR_EVAL, MSG_BAZAAR_OWNER, pruneEvents as pruneDealsEvents, type BazaarRow } from '../lib/deals';
 import { canSync, ensureDay } from '../lib/loghub';
 import { LOGHUB_POLICY } from '../lib/loghub/policy';
 import { MSG_RECYCLE_DATA, MSG_SELL_HINT_DATA } from '../lib/recycle';
@@ -368,7 +368,7 @@ export default defineBackground(() => {
   // 回应一律走 sendResponse + 同步 return true：Chrome 148 之前的 onMessage 不认「监听器返回 Promise」，
   // 那时页面侧收到的是 undefined，备份按钮会误报「失败」、私聊桥会误判「桥未就绪」。
   browser.runtime.onMessage.addListener((msg: unknown, _sender, sendResponse) => {
-    const m = msg as { type?: string; kind?: string; channel?: string; rows?: BazaarRow[]; force?: unknown; taskId?: string; event?: unknown };
+    const m = msg as { type?: string; kind?: string; channel?: string; rows?: BazaarRow[]; ownerId?: unknown; force?: unknown; taskId?: string; event?: unknown };
     // 普照助手：快照 / 事件 / 变更转发 / 打开配置页明细。
     if (m?.type === MSG_GW_SNAPSHOT_GET) {
       void loadActiveGiveaway().then(
@@ -444,12 +444,23 @@ export default defineBackground(() => {
       );
       return true;
     }
-    // bazaar 侧栏：只读评定，内容脚本在 torn.com 源读不到扩展 IndexedDB，交给 SW 查表。零网络请求。
+    // bazaar 侧栏：只读评定，内容脚本在 torn.com 源读不到扩展 IndexedDB，交给 SW 查表。
     if (m?.type === MSG_BAZAAR_EVAL) {
       void evaluateBazaar(Array.isArray(m.rows) ? m.rows : []).then(
         (deals) => sendResponse({ deals }),
         (e: unknown) => {
           log.warn('bazaar 侧栏评定失败', e);
+          sendResponse({ error: (e as Error)?.message ?? String(e) });
+        },
+      );
+      return true;
+    }
+    // bazaar 侧栏卖家信息：SW 调官方 v1（profile,personalstats）+ ffscouter（可选权限，未授权降级）
+    if (m?.type === MSG_BAZAAR_OWNER) {
+      void evaluateBazaarOwner(Number(m.ownerId)).then(
+        (r) => sendResponse(r),
+        (e: unknown) => {
+          log.warn('bazaar 侧栏卖家信息失败', e);
           sendResponse({ error: (e as Error)?.message ?? String(e) });
         },
       );

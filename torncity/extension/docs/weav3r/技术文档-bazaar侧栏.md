@@ -1,17 +1,19 @@
 # bazaar 捡漏侧栏 · 技术文档
 
-> 版本 v0.11 · 2026-12-08 起 · 状态：**P0 已实现（v0.17.8）**，v0.10 点商品名预填页面搜索框、v0.11 新增「清空搜索框」按钮（SD-5）
+> 版本 v0.12 · 2026-12-28 起 · 状态：**P0 已实现（v0.17.8）**，v0.10 点商品名预填页面搜索框、v0.11 新增「清空搜索框」按钮（SD-5）、v0.12 新增卖家信息（等级 / FF / 在线 / 敌人 / 坏比指数，F4 / A14）
 > 需求：[需求文档-bazaar侧栏](需求文档-bazaar侧栏.md) · 复用：[扫货技术文档](技术文档-扫货.md) 的 `threshold.ts` / `deals_items` / catalog
 
 ## 1. 文件清单
 
 ```
-entrypoints/bazaar-assist.content.ts   隔离世界内容脚本：监听 tt-fetch → 累积 → 请求评定 → Shadow DOM 侧栏 → 点名字预填页面搜索框 + 复制
-lib/deals/bazaarAssist.ts              纯函数：parseBazaarDetail / accumulateRows / poolBase / evaluateBazaarRows（登记 PURE_LAYER_FILES）
-lib/deals/bazaarEval.ts                IO 层：SW 内读 IndexedDB settings + deals_items + catalog，调纯函数评定
-lib/deals/index.ts                     barrel 导出以上两个模块
-background.ts                          onMessage 增 MSG_BAZAAR_EVAL 分支（与 backup 消息共用监听器）
+entrypoints/bazaar-assist.content.ts   隔离世界内容脚本：监听 tt-fetch → 累积 → 请求评定 + 请求卖家档案 → Shadow DOM 侧栏 → 点名字预填页面搜索框 + 复制
+lib/deals/bazaarAssist.ts              纯函数：parseBazaarDetail / accumulateRows / poolBase / evaluateBazaarRows / storeSwitched（登记 PURE_LAYER_FILES）
+lib/deals/bazaarOwner.ts               纯函数：evilScore / evilTier / onlineZh / parseOwnerProfile / ownerIdFromBazaarUrl（坏比指数与 v1 档案归一化，登记 PURE_LAYER_FILES）
+lib/deals/bazaarEval.ts                IO 层：SW 内读 IndexedDB settings + deals_items + catalog 评定；evaluateBazaarOwner 调官方 v1 profile+personalstats + ffscouter（60s 内存缓存）
+lib/deals/index.ts                     barrel 导出以上模块
+background.ts                          onMessage 增 MSG_BAZAAR_EVAL / MSG_BAZAAR_OWNER 分支（与 backup 消息共用监听器）
 tests/deals.bazaar-assist.test.ts      纯函数单测（解析 / 分页 / 两类判定）
+tests/deals.bazaar-owner.test.ts       纯函数单测（坏比指数公式 / 分级边界 / v1 响应归一化 / 在线状态中文）
 ```
 
 ## 2. 数据流
@@ -30,9 +32,20 @@ Torn bazaar 页（main world）
                               evaluateBazaarRows(rows, poolMap, settings, A.minProfit)
                                           ↓ BazaarDeal[]（按总利润降序）
   侧栏 render：点商品名预填页面搜索框 + 复制剪贴板（Clipboard API → textarea execCommand 回退）；底部「清空搜索框」按钮写空值
+
+  getBazaarContent 的 ownerId 变化（首次进店 / 换店）或启动时 URL 的 userId（空店无事件兜底）
+       ↓ runtime.sendMessage(MSG_BAZAAR_OWNER, ownerId)
+  SW evaluateBazaarOwner：
+    ownerCache（'bazaar:owner'，60s 内存）未命中 →
+    API.raw('user', 'profile,personalstats', ownerId) → parseOwnerProfile → evilScore/evilTier
+    → chrome.permissions.contains(FF_ORIGIN_PATTERN) ?
+        是：fetchFfStats([ownerId]) → ff / bs / bsHuman（noData / error 降级 ffNote）
+        否：ffNote = 未授权提示（不发请求）
+       ↓ BazaarOwnerResponse{info?, error?}
+  侧栏 owner 信息条（加载 / 就绪 / 错误；迟到响应按请求序号与当前卖家丢弃）
 ```
 
-**为什么走 SW**：内容脚本运行在 torn.com 源，IndexedDB 属扩展源，读不到；评定统一在 SW 做，顺便保持「内容脚本零网络请求」。
+**为什么走 SW**：内容脚本运行在 torn.com 源，IndexedDB 属扩展源，读不到；评定统一在 SW 做，顺便保持「内容脚本零网络请求」（卖家档案请求由 SW 发出，见 A14）。
 
 ## 3. 关键决策
 
@@ -49,8 +62,9 @@ Torn bazaar 页（main world）
 | A12 | **合并覆盖累积，换店按 ownerId 清空**（2026-12-09 用户实机反馈） | 进店扫到 3~4 个便宜货后，搜索其中一个并买完，列表只剩当前搜索命中——根因是搜索请求同样以 `start=0` 开批，旧逻辑把「start=0」当换店信号清空了全店累积。而 `tt-fetch` detail 只有响应 JSON，**无法区分搜索与进店/翻页**。修法：`start=0` 不再清空，`accumulateRows` 改为合并累积（同 `bazaarID` 后到覆盖=卖家改价/重上以最新为准，其余旧行保留）；换店清空改按 `getBazaarContent` 的 `ownerId` 变化判定（纯函数 `storeSwitched`）。买完/撤单的旧行在下次搜到该商品前不会消失，属快照类工具固有局限，脚注已明示 |
 | A5 | 池外下限取配置 A 的 `minProfit` | 与用户已配置的「最低收益额」联动，避免大额百分比门槛刷屏；无需新增设置项 |
 | A6 | Shadow DOM + 内联 CSS | 不依赖 Torn 类名（本轮探针未抓到 bazaar DOM，也不需要），避免样式互相污染 |
-| A7 | 零新增权限 / 零新增网络 | `host_permissions` 已含 `www.torn.com`，`clipboardWrite` 已有；不新增 weav3r / Torn 请求 |
+| A7 | 零新增权限 / 列表判定零网络（v0.12 由 A14 修正：卖家档案新增 2 类只读请求） | `host_permissions` 已含 `www.torn.com`，`clipboardWrite` 已有；不新增 weav3r / Torn 请求。v0.12 起商品列表判定本身仍零网络，仅卖家信息按 F4 由 SW 发官方只读 v1 + ffscouter（可选权限），不新增任何 manifest 权限 |
 | A13 | **点商品名预填 / 清空页面搜索框（SD-5，2026-12-27 用户要求）** | 共用 `findBazaarSearchInput` + `setBazaarSearchValue`：仅写 bazaar 搜索框的 value（`HTMLInputElement.prototype.value` 原生 setter + 派发 `input` / `change`，React 受控输入可感知），读回校验后 `focus({preventScroll:true})` 光标置尾/置 0；**不按回车、不点放大镜、不提交表单、不发请求**，搜索与购买仍由用户手动完成。侧栏底部常驻「清空搜索框」按钮（`clearBazaarSearchInput` 写空值，反馈「✓ 已清空 / 未找到搜索框」）。搜索框定位不锁单一 Torn 类名：收集可见 text/search 输入框（placeholder/aria/name/class 含 search 或 bazaar），按「精确 `search...` 占位 + bazaar 语义 + 位于 bazaar 容器」打分，站点 header/nav 内扣分排除，取最高分；找不到则降级（填名时仅复制、清空时提示未找到）。风险与边界登记 SD-5 |
+| A14 | **新增卖家信息条（2026-12-28 用户确认，F4）** | 用户确认：① 坏比指数公式照搬 `torncity/scripts/online/冰蛙宝鉴.js`：`parseInt(enemies/10 − friends/20 + moneymugged/2e8 + bountiesreceived/50)`，分级 `≤0 大善人 / ≤10 好人 / ≤100 坏人 / >100 大恶人`；② `enemies` 取卖家本人档案统计，不判断是否为我的敌人；③ ffscouter 未授权时降级提示不弹窗；④ 接受每换卖家新增 1 次官方只读请求 + 1 次 ffscouter 请求。实现：`bazaarOwner.ts` 纯函数（公式 / 分级 / v1 归一化 / 在线中文），`bazaarEval.ts` `evaluateBazaarOwner`（60s 内存缓存 `bazaar:owner` + 官方 v1 `profile,personalstats` + `fetchFfStats` 及 `chromeApi()?.permissions?.contains(FF_ORIGIN_PATTERN)` 权限检查），`FF_ORIGIN_PATTERN` 下沉 `lib/core/ffscouter.ts` 作为单一真相源（faction-war 重导出保持兼容），SW 新消息 `deals:bazaar-owner`，内容脚本信息条（加载 / 好 / 错误 + 迟到响应丢弃） |
 
 ## 4. 事件契约（实测，2026-12-08）
 
@@ -71,11 +85,28 @@ Torn bazaar 页（main world）
 
 解析归一化为 `BazaarRow{bazaarId, itemId, name, price, qty, sell, timestamp}`；`sell <= 0` → `null`。detail 为字符串 JSON 时也兼容（探针 `safe()` 会把 detail 序列化）。
 
+### 4.1 卖家档案契约（F4 / A14）
+
+官方 v1 `GET https://api.torn.com/user/{id}?selections=profile,personalstats`（只读公开字段，经 `API.raw` 共享限速闸门；与冰蛙宝鉴同源）：
+
+```ts
+{ player_id, name, level: number,
+  status: { state: 'Okay' | 'Hospital' | 'Jail' | 'Traveling' | 'Abroad' | … },
+  last_action: { status: 'Online' | 'Idle' | 'Offline', timestamp: number (Unix 秒) },
+  enemies: number, friends: number,
+  personalstats: { moneymugged: number, bountiesreceived: number } }
+// 错误体：{ error: { code, error } } → parseOwnerProfile 返回 null → SW 返回 error 文案
+```
+
+- 缺 `enemies` 或 `friends` → `score = null / tier = null`（UI 显示「分级不可用」）；缺 `moneymugged` / `bountiesreceived` 按 0 参与计算。
+- FF：`fetchFfStats([ownerId])`（`lib/core/ffscouter.ts`，与帮派战/悬赏同源，需 `https://ffscouter.com/*` 可选权限）；成功取 `fairFight / bsEstimate / bsHuman`，失败 / `noData` / 未授权都只写 `ffNote`，不影响档案其余字段。
+- 缓存：`defineCache<BazaarOwnerInfo>('bazaar:owner', CACHE_POLICIES['bazaar:owner'])`，`ttl = 60s`、**不 persist**（纯 SW 内存，在线/等级变化快，不进 IndexedDB / 备份 / 配置同步）。
+
 ## 5. 存储与权限
 
-- **不新增任何表 / 索引 / 权限**：只读 `settings.deals.settings`、`deals_items`、`public/data/catalog/*.json`。
-- **不写任何扩展数据**：本功能不落库、不进备份、不进云同步。
-- `manifest` 不变；WXT 按 `*.content.ts` 约定自动注册内容脚本（与 `torn-chat-bridge.content.ts` 同机制，matches 收窄到 `bazaar.php*`）。
+- **不新增任何表 / 索引 / 权限**：只读 `settings.deals.settings`、`deals_items`、`public/data/catalog/*.json`、价格池缓存。
+- **不写任何扩展数据**：商品判定不落库、不进备份、不进云同步；卖家档案只进 60s 内存缓存（`bazaar:owner`，非持久化）。
+- `manifest` 不变（`optional_host_permissions` 已含 `https://ffscouter.com/*`）；ffscouter 权限由 SW 用 `chrome.permissions.contains` 只检查不申请（SW 无用户手势无法弹窗），未授权降级提示，用户可在设置页校验 FF Key 或帮派战页授权后重开本页；WXT 按 `*.content.ts` 约定自动注册内容脚本。
 
 ## 6. 测试
 
@@ -84,8 +115,9 @@ Torn bazaar 页（main world）
 | 解析 | `parseBazaarDetail`：getBazaarItems / getBazaarContent / 非 bazaar 页 / 字符串 detail / 脏行过滤 / sell=0→null |
 | 分页 | `accumulateRows`：start=0 合并不清空（搜索场景锚点）/ 同 bazaarID 后到覆盖 / 去重 / 无 ID 行保留；`storeSwitched`：换店判定 + ownerId 未知不动 |
 | 判定 | `evaluateBazaarRows`：池内 A（页面 sell）/ 池内 B（缓存 source 匹配）/ 基准缺失 / 池外 NPC / 利润下限 / 降序 / 失效物品落回池外；**不可堆叠合计** ×5（单条不达标合计达标 / 池外合计 / 合计含亏本行 / 分组 lowest+timestamp / 不同物品不合并）；**锁定商品** ×3（字段解析 / 截图锚点 Cannabis +$9,999 不进列表 / 混合挂单只算可买部分） |
-| 全量 | `npm run check`（compile + lint + 1219 测试）全绿；价格体系专项护栏 `tests/deals.prices.test.ts` ×11（跨体系零兜底 + 源码扫描 + 回收价来源核对） |
-| 实机 | 待在真实 bazaar 页核对：侧栏出现、分页累积、点名复制、Network 零新增请求；`ui-check.mjs` 不适用（它测扩展构建产物页面，不测第三方页注入） |
+| 卖家档案 | `evilScore`：截断取整 / 负分向零截断 / 四分量组合；`evilTier`：边界 -5/0/1/10/11/100/101；`parseOwnerProfile`：完整样本 / error 体 / 非对象 / 缺敌人数据 → 不可算分 / 缺 personalstats 按 0；`onlineZh`：Online/Idle/Offline/未知 |
+| 全量 | `npm run check`（compile + lint + check:scroll + 123 文件 1788 测试）全绿；价格体系专项护栏 `tests/deals.prices.test.ts` ×11（跨体系零兜底 + 源码扫描 + 回收价来源核对） |
+| 实机 | 待在真实 bazaar 页核对：侧栏出现、分页累积、点名复制、卖家信息条（等级 / FF / 在线 / 敌人 / 坏比指数）、换卖家仅 1 次官方 profile 请求（+ 已授权时 1 次 ffscouter）；`ui-check.mjs` 不适用（它测扩展构建产物页面，不测第三方页注入） |
 
 ## 7. 已知限制
 
@@ -95,6 +127,9 @@ Torn bazaar 页（main world）
 4. 页面 `sell` 是单件 NPC 回收价，与 catalog 的「各店收购价最高者」口径可能有细微差异；已明示来源。
 5. 本次构建验证受沙箱批量删除保护拦截（WXT 清理旧 `.output` 目录触发，非代码问题）；内容脚本入口由 WXT 的 `*.content.ts` 约定保证，本地运行 `npm run build` 可确认 manifest 新增条目。
 6. **累积为快照语义（A12）**：买完 / 卖家撤单的挂单行在下次搜到该商品前不会从列表消失（响应里没有它的行就无法覆盖），脚注已明示「下单前以页面实际为准」；换店（ownerId 变化）时才整体清空。
+7. **卖家档案只在换卖家 / 页面刷新时拉取（F4）**：同一卖家 60s 内命中 SW 内存缓存不发请求；页面停留期间卖家等级、在线状态、坏比指数不会自动刷新。
+8. **FF 依赖 ffscouter 可选权限与 key 注册**：未授权时不发请求、FF 显示 `—` 并给提示；未收录玩家或 ffscouter 故障同样降级为 `ffNote` 文案；FF 是服务端按 key 持有者 BS 估算，跨账号口径可能有差异。
+9. **坏比指数为社区经验公式**：照搬冰蛙宝鉴，仅作参考；`100` 整归「坏人」（源码 `<=100`），悬停已列公式与阈值。
 
 ## 8. 修订记录
 
@@ -111,3 +146,5 @@ Torn bazaar 页（main world）
 | v0.9 | 2026-12-23 | **侧栏行内展示利润率**（用户「bazaar捡漏 这里需要展示利润点」）：利润列由仅显示绝对利润 `+$X` 改为 `+$X · Y.Y%`（`BazaarDeal.pct`，此前只在悬停 title 里可见），title 同步标注「全买利润与利润率」；利润列 `min-width` 76→104px 适配新宽度。判定逻辑与数据结构不变 |
 | v0.10 | 2026-12-27 | **点商品名预填页面搜索框**（用户「点击的时候自动把我点击的物品名称输入到搜索框」）：`entrypoints/bazaar-assist.content.ts` 新增 `findBazaarSearchInput` / `fillBazaarSearchInput`（SD-5：原生 setter + input/change，只写值并聚焦，不提交/不点击/不发请求），点击行按钮时同时填搜索框 + 复制剪贴板，按钮反馈 `✓ 已填入 / ✓ 已复制 / 填入/复制失败`，foot 与 title 文案同步。文档登记 SD-5（`AGENTS.md` + `docs/common/安全设计决策基线.md`） |
 | v0.11 | 2026-12-27 | **新增「清空搜索框」按钮**（用户「还需要增加一个按钮，清理搜索框，把里面的搜索词删掉」）：抽出 `setBazaarSearchValue` / `focusSearchInput`，新增 `clearBazaarSearchInput`（写空值 + input/change + 聚焦光标置 0，不提交搜索）；侧栏底部常驻 `.tci-foot-btn` 按钮，反馈 `✓ 已清空 / 未找到搜索框`。需求 F3.7 / 验收 #4、SD-5 边界同步 |
+| v0.12 | 2026-12-28 | **新增卖家信息条（F4 / A14，用户确认公式、enemies 口径、降级与新增请求）**：新增纯函数 `lib/deals/bazaarOwner.ts`（`evilScore` / `evilTier` / `onlineZh` / `parseOwnerProfile`，登记 `PURE_LAYER_FILES` 与 barrel）；`lib/core/ffscouter.ts` 导出 `FF_ORIGIN_PATTERN` 作单一真相源（`faction-war/ffPermission.ts` 重导出）；`cachePolicies.ts` 新增 `bazaar:owner`（60s 内存）；`bazaarEval.ts` 新增 `evaluateBazaarOwner`（官方 v1 `profile,personalstats` + `fetchFfStats` + `chrome.permissions.contains` 检查，失败/未收录/未授权降级 `ffNote`，SW 60s 缓存）；`background.ts` 新增 `MSG_BAZAAR_OWNER` 分支；`bazaar-assist.content.ts` 换卖家时请求档案（迟到响应按序号丢弃）并渲染信息条（卖家名 / 在线徽章 / 分级徽章 / 等级 / FF / 敌人 / 坏比指数 + 悬停公式与阈值 + FF 降级注记）；新增 `tests/deals.bazaar-owner.test.ts`；需求文档 v0.4 / 技术文档 §4.1 同步 |
+| v0.13 | 2026-12-28 | **空店兜底：卖家信息不再依赖 `tt-fetch`**（用户实机反馈：飞行中打开已卖空的 bazaar「货物卖光了」，页面不触发 `tt-fetch`，侧栏空白且无个人信息）：`bazaarOwner.ts` 新增纯函数 `ownerIdFromBazaarUrl`（解析 URL `userId`）；内容脚本启动即从 `window.location.href` 取店主并发 `MSG_BAZAAR_OWNER`，`BazaarPanel.setOwner` 改为总是 `paint()`（未收到商品事件也渲染卖家信息条）；4s 诊断文案改为「未捕获商品数据（本店可能已售空，或页面事件通道变更）；可刷新 bazaar 页重试」。回归用例 `ownerIdFromBazaarUrl` ×1 |
