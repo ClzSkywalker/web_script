@@ -29,6 +29,8 @@ export interface BazaarRow {
    * null / 缺省 = 无数据（回落到 catalogSell，地点显示 Torn 且无店名）。
    */
   bestRecycle?: { value: number; country: string; shop: string | null } | null;
+  /** 特殊折价（discountVsBase）专用基准 = 全地点最高回收价（含 vendor），后台注入；其余 null */
+  specialBase?: number | null;
   /** 上架 Unix 秒 */
   timestamp: number;
   /** Torn 字段 isBlockedForBuying：true = 带锁的 $1 抽奖商品，当前无法直接购买，不算机会 */
@@ -151,6 +153,8 @@ export interface BazaarGroup {
   catalogSell: number | null;
   /** 组内首个非空的官方回收最优卖点（后台注入；null = 无） */
   bestRecycle: { value: number; country: string; shop: string | null } | null;
+  /** 组内首个非空的特殊折价基准（后台注入；null = 无） */
+  specialBase: number | null;
   /** 组内最新上架时刻 */
   timestamp: number;
 }
@@ -167,15 +171,17 @@ export function groupBazaarRows(rows: readonly BazaarRow[]): BazaarGroup[] {
   for (const [itemId, list] of byItem) {
     let catalogSell: number | null = null;
     let bestRecycle: BazaarGroup['bestRecycle'] = null;
+    let specialBase: number | null = null;
     let timestamp = 0;
     for (const r of list) {
       if (catalogSell == null && r.catalogSell != null) catalogSell = r.catalogSell;
       if (bestRecycle == null && r.bestRecycle != null) bestRecycle = r.bestRecycle;
+      if (specialBase == null && r.specialBase != null) specialBase = r.specialBase;
       if (r.timestamp > timestamp) timestamp = r.timestamp;
     }
     out.push({
       itemId, name: list[0].name, rows: list,
-      metrics: aggregateRows(list), catalogSell, bestRecycle, timestamp,
+      metrics: aggregateRows(list), catalogSell, bestRecycle, specialBase, timestamp,
     });
   }
   return out;
@@ -190,9 +196,10 @@ export interface BazaarDeal {
   qty: number;
   /** 挂单条数（不可堆叠物品 = 件数） */
   rows: number;
-  /** 卖出基准价 */
-  base: number;
-  baseSource: SubBase;
+  /** 卖出基准价；null = 基准待补（特殊命中但配置基准缺失，不拿 0 冒充价格） */
+  base: number | null;
+  /** 基准来源；base 为 null 时为 null（UI 显示「基准待补」） */
+  baseSource: SubBase | null;
   /** 官方回收口径的卖点：胜出国家与店名（配置 B 市场价 / 未知 → null） */
   baseCountry: string | null;
   baseShop: string | null;
@@ -203,6 +210,10 @@ export interface BazaarDeal {
   inPool: boolean;
   /** 归属配置（池外 NPC 判定固定 A） */
   profileId: 'A' | 'B';
+  /** 特殊价值过滤命中（价格/折价，独立于利润门槛） */
+  specialHit?: boolean;
+  specialMode?: 'priceBelow' | 'discountVsBase';
+  specialValue?: number;
 }
 
 /** 锁定（$1 抽奖）商品件数：侧栏提示「已跳过 N 件不可买」用 */
@@ -258,17 +269,23 @@ export function evaluateBazaarRows(
     if (item && !item.invalid) {
       const t = effectiveThresholds(item, settings);
       const base = poolBase(recycleVal, t, item);
-      if (base) {
-        const r = evaluateGroup(m, base.value, t);
+      const special = t.special ?? null;
+      const specialBase = special?.mode === 'discountVsBase' ? (g.specialBase ?? null) : null;
+      const canSpecial = !!special && (special.mode === 'priceBelow' || specialBase != null);
+      const baseVal = base?.value ?? null;
+      if (base || canSpecial) {
+        const r = evaluateGroup(m, baseVal, t, specialBase);
         if (r.shown) {
-          const official = base.source === 'sellPrice' && place;
+          const official = base?.source === 'sellPrice' && place;
           out.push({
             itemId: g.itemId, name: g.name,
             price: m.minPrice, qty: m.qty, rows: m.rows,
-            base: base.value, baseSource: base.source,
+            base: baseVal ?? specialBase ?? null,
+            baseSource: base?.source ?? null,
             baseCountry: official ? place.country : null,
             baseShop: official ? place.shop : null,
             profit: r.profit, pct: r.pct, reason: 'pool', inPool: true, profileId: t.profileId,
+            specialHit: r.specialHit, specialMode: special?.mode, specialValue: special?.value,
           });
         }
       }

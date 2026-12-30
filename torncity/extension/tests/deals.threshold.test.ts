@@ -135,6 +135,49 @@ describe('卖家合计判定（D21 全买口径）', () => {
   });
 });
 
+describe('特殊价值过滤（special · 方案 §3）', () => {
+  /** 把利润门槛抬到不可能命中，隔离出「只有特殊规则能触发」 */
+  const isolate = (sp: NonNullable<DealsItem['special']>) => {
+    const base = effectiveThresholds(item({ special: sp }), S());
+    return { ...base, showAmt: 9e9, showPct: 99, notifyAmt: 9e9, notifyPct: 99, minProfit: 9e9 };
+  };
+
+  it('priceBelow：严格小于目标价才命中', () => {
+    const t = isolate({ mode: 'priceBelow', value: 7000, notify: true });
+    expect(evaluate(6999, 1, 7000, t).shown).toBe(true);
+    expect(evaluate(7000, 1, 7000, t).shown).toBe(false);   // 等于不算「低于」
+    expect(evaluate(7001, 1, 7000, t).shown).toBe(false);
+    expect(evaluate(6999, 1, 7000, t).specialHit).toBe(true);
+  });
+
+  it('priceBelow 无基准也命中，且绕过 minProfit / qtyMin', () => {
+    const t = { ...isolate({ mode: 'priceBelow', value: 7000, notify: true }), qtyMin: 5 };
+    // 基准 null（配置 A 待补）仍应命中；数量 1 < qtyMin 5 也应命中（特殊规则不受门槛约束）
+    expect(evaluateGroup(aggregateRows([{ price: 6000, qty: 1 }]), null, t).shown).toBe(true);
+  });
+
+  it('discountVsBase：差额含等号；只认回收价基准 specialBase（不退回配置基准）；基准缺失不命中', () => {
+    const t = isolate({ mode: 'discountVsBase', value: 40000, notify: true });
+    expect(evaluate(785_000, 1, 825_000, t, 825_000).shown).toBe(true);     // 825000-785000 = 40000（含等号）
+    expect(evaluate(785_001, 1, 825_000, t, 825_000).shown).toBe(false);    // 差 39999
+    expect(evaluate(780_000, 1, null, t, null).shown).toBe(false);          // 无基准不命中
+    // 配置基准（配置 B 市场价）不能冒充回收价基准：只传 base、不传 specialBase → 不命中
+    expect(evaluate(785_000, 1, 825_000, t).shown).toBe(false);
+    // 配置基准缺失，但 specialBase（回收价含 vendor）有值 → 命中
+    expect(evaluate(785_000, 1, null, t, 825_000).shown).toBe(true);
+  });
+
+  it('特殊命中与利润门槛 OR 合并；notify 跟随 special.notify', () => {
+    const tOff = isolate({ mode: 'priceBelow', value: 7000, notify: false });
+    const ev = evaluate(6000, 1, 6100, tOff);
+    expect(ev.specialHit).toBe(true);
+    expect(ev.shown).toBe(true);
+    expect(ev.notify).toBe(false);          // special.notify=false
+    const tOn = isolate({ mode: 'priceBelow', value: 7000, notify: true });
+    expect(evaluate(6000, 1, 6100, tOn).notify).toBe(true);
+  });
+});
+
 describe('effectiveThresholds（A7 覆盖合并）', () => {
   it('默认跟随配置；覆盖只作用于所属配置', () => {
     const s = S();

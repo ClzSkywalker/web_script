@@ -215,6 +215,64 @@
     </div>
 
     <div class="page-section card">
+      <div class="panel-title">提醒闹钟</div>
+      <div class="dim" style="font-size:12px;line-height:1.8">
+        后台常驻（浏览器运行期间每 60 秒扫描一次，一次请求合并全部 selection，约占官方 API 额度 1%）：
+        航班<b>落地前 N 秒</b>提醒；药品 / 医疗 / 增强剂 <b>CD 结束</b>提醒；能量 / 神经 <b>回满</b>提醒——都弹系统通知并循环响铃，<b>只提醒、不代替任何游戏操作</b>。
+        CD 与资源满类到点即响（无提前量），点通知直达对应 Torn 页面。<b>浏览器关闭 / 电脑睡眠时不响</b>，系统静音或勿扰会吞掉声音 / 横幅。
+        扫描结果同时写入<b>实时快照</b>：总仪表盘与飞花页打开即显示最新状态（起飞 / CD / 能量神经），不用等页面自己拉取。
+        点<b>测试闹钟</b>立即真实触发一次完整效果，无需等真实航班；响铃后在本页点<b>停止响铃</b>即可停（不用去找通知）。
+      </div>
+      <label style="display:flex;align-items:center;gap:6px;margin-top:8px;cursor:pointer">
+        <input type="checkbox" v-model="al.travelEnabled"> 航班落地提醒（提前量见下）
+      </label>
+      <div class="form-row" style="gap:16px;margin-top:8px;flex-wrap:wrap">
+        <label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" v-model="al.drugEnabled"> 药品 CD</label>
+        <label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" v-model="al.medicalEnabled"> 医疗 CD</label>
+        <label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" v-model="al.boosterEnabled"> 增强剂 CD</label>
+        <label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" v-model="al.energyEnabled"> 能量满</label>
+        <label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" v-model="al.nerveEnabled"> 神经满</label>
+      </div>
+      <div class="form-row" style="gap:12px;align-items:center;margin-top:8px;flex-wrap:wrap">
+        <label>提前量（秒）</label>
+        <input v-model.number="al.leadSeconds" class="in" type="number" min="0" max="3600" style="width:90px">
+        <label style="display:flex;align-items:center;gap:6px">
+          <input type="checkbox" v-model="al.soundEnabled"> 响铃（循环）
+        </label>
+        <label>自动停止（秒，0=手动）</label>
+        <input v-model.number="al.autoStopSec" class="in" type="number" min="0" max="3600" style="width:90px">
+      </div>
+      <div class="form-row" style="gap:12px;align-items:center;margin-top:8px;flex-wrap:wrap">
+        <label>铃声</label>
+        <select class="in" v-model="al.ringFile" style="width:190px">
+          <option :value="al.builtinRingFile">内置鸟鸣（CC0 录音）</option>
+          <option v-for="r in al.userRings" :key="r.name" :value="'user:' + r.name">{{ r.name }}</option>
+        </select>
+        <button class="btn" :disabled="al.uploading" @click="ringFileInput?.click()">{{ al.uploading ? '上传中…' : '上传铃声' }}</button>
+        <button class="btn" v-if="al.ringFile.startsWith('user:')" @click="al.deleteCurrentRing()">删除所选</button>
+        <label>音量</label>
+        <input v-model.number="al.volume" class="in" type="number" min="0" max="1" step="0.1" style="width:70px">
+        <span class="dim" style="font-size:12px">上传的铃声存在本机（≤3MB，不随备份走，换设备需重新上传）</span>
+      </div>
+      <div class="form-row" style="gap:12px;align-items:center;margin-top:8px;flex-wrap:wrap">
+        <label>航班落地铃声</label>
+        <select class="in" v-model="al.travelRingFile" style="width:190px">
+          <option value="">跟随全局</option>
+          <option :value="al.builtinRingFile">内置鸟鸣（CC0 录音）</option>
+          <option v-for="r in al.userRings" :key="r.name" :value="'user:' + r.name">{{ r.name }}</option>
+        </select>
+        <span class="dim" style="font-size:12px">想区分「落地」与「CD / 资源满」的声音时单独设置</span>
+      </div>
+      <input type="file" accept="audio/*" ref="ringFileInput" style="display:none" @change="onRingFile">
+      <div class="form-row" style="gap:8px;margin-top:8px">
+        <button class="btn" @click="al.test()">试听铃声</button>
+        <button class="btn" :disabled="al.testing" @click="al.testFull()">{{ al.testing ? '触发中…' : '测试闹钟（完整效果）' }}</button>
+        <button class="btn" @click="al.stop()">停止响铃</button>
+        <button class="btn btn-pri" :disabled="al.saving" @click="al.save()">{{ al.saving ? '保存中…' : '保存提醒设置' }}</button>
+      </div>
+    </div>
+
+    <div class="page-section card">
       <div class="panel-title">备份与恢复</div>
       <div class="dim" style="font-size:12px;margin-bottom:8px;line-height:1.8">
         自动备份 = 云端备份（只在下方 WebDAV 启用时运行，只存网盘、不写下载目录）；<b>未配置 WebDAV → 自动备份不运行</b>，数据保留在本机扩展存储（无网盘即无异地备份）。
@@ -452,13 +510,24 @@ import { fmtDateTimeAuto } from '../lib/utils/format';
 import { toast } from '../components/toast';
 import AppModal from '../components/AppModal.vue';
 import ConfigSyncPanel from './settings/ConfigSyncPanel.vue';
+import { useAlarmStore } from '../lib/stores/alarm';
 
 const st = useSettingsStore();
 const router = useRouter();
 const route = useRoute();
 const bk = useBackupStore();
 const ind = useIndustryStore();
+const al = useAlarmStore();
 const showIndWipe = ref(false);
+
+/** 铃声上传：隐藏 file input 的引用与 change 处理 */
+const ringFileInput = ref<HTMLInputElement | null>(null);
+function onRingFile(e: Event): void {
+  const input = e.target as HTMLInputElement;
+  const f = input.files?.[0];
+  if (f) void al.uploadRing(f);
+  input.value = ''; // 允许连续上传同名文件
+}
 
 async function onWipeIndustry(): Promise<void> {
   await ind.clearAll();
@@ -651,6 +720,7 @@ onMounted(async () => {
     setTimeout(() => document.getElementById('oracle')?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 50);
   }
   await st.init();
+  await al.init();
   tzInput.value = st.displayTz;
   await bk.refresh();
   await bk.loadWebdavForm();

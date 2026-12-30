@@ -6,6 +6,8 @@ import { DB, setSetting } from '../lib/core/db';
 import { installDownloadNameListener, sweepDownloadNames } from '../lib/core/downloadName';
 import { sweepCaches } from '../lib/core/cache';
 import { logger } from '../lib/core/log';
+import { ALARM_PREFIX, bindAlarmNotificationClick, fireAlarm, stopActiveAlarm } from '../lib/core/alarm';
+import { configureAlarmScan, fireTestAlarm, reconcileAlarmRegistry, scanAlarms, testAlarmRing, ALARM_SCAN_ALARM } from '../lib/app/alarm';
 import { collectFinance } from '../lib/finance';
 import { bindNotificationClick, pruneEvents, runTick as runWatchTick } from '../lib/watch';
 import { bindDealsNotificationClick, dealsPageAlive, DEALS_SCAN_ALARM, DEALS_SCAN_KICK, evaluateBazaar, evaluateBazaarOwner, MSG_BAZAAR_EVAL, MSG_BAZAAR_OWNER, pruneEvents as pruneDealsEvents, type BazaarRow } from '../lib/deals';
@@ -27,6 +29,10 @@ import {
 } from '../lib/locked';
 
 const log = logger('background');
+
+/** alarm:scan-now 节流：每次开弹窗都会发；5s 内重复请求直接应答（scanAlarms 自身另有单飞） */
+let lastAlarmScanNowAt = 0;
+const ALARM_SCAN_NOW_MIN_MS = 5_000;
 
 // 经营数据每日采集（需求 docs/经营数据/需求文档.md §4）：
 // B1/B2 闹钟 18:25 / 19:30 UTC（TCT，日报 ~18:03 生成后）→ 闸门采集，每日至多 1 条先到先得；
@@ -124,9 +130,16 @@ export default defineBackground(() => {
   void sweepDownloadNames();
   bindNotificationClick();
   bindDealsNotificationClick();
-  browser.runtime.onInstalled.addListener(ensureAlarms);
+  bindAlarmNotificationClick();
+  browser.runtime.onInstalled.addListener(() => {
+    ensureAlarms();
+    void configureAlarmScan();
+    void reconcileAlarmRegistry();
+  });
   browser.runtime.onStartup.addListener(async () => {
     ensureAlarms();
+    void configureAlarmScan();
+    await reconcileAlarmRegistry();
     await runCollect('启动补采');
     await maybeAutoBackup('startup');
     await runSweep();
@@ -144,6 +157,10 @@ export default defineBackground(() => {
       } catch (e) { log.warn('扫货闹钟唤醒异常', e); }
     } else if (alarm.name === LOG_ALARM) {
       await runLogSync('log-sync-bg');
+    } else if (alarm.name.startsWith(ALARM_PREFIX)) {
+      await fireAlarm(alarm.name.slice(ALARM_PREFIX.length));
+    } else if (alarm.name === ALARM_SCAN_ALARM) {
+      try { await scanAlarms(); } catch (e) { log.warn('提醒扫描异常', e); }
     } else if (alarm.name === BACKUP_ALARM) {
       await maybeAutoBackup('alarm');
       await runSweep();                            // 周兜底：顺手清过期缓存行
@@ -473,6 +490,51 @@ export default defineBackground(() => {
           log.warn('锁定物品消息处理失败', e);
           sendResponse({ ok: false, error: (e as Error)?.message ?? String(e) });
         },
+      );
+      return true;
+    }
+    // 提醒闹钟：设置页「试听 / 停止」与设置变更后的重排（后台扫描闹钟）都经 SW。
+    if (m?.type === 'alarm:test') {
+      void testAlarmRing().then(
+        (ok) => sendResponse({ ok }),
+        (e: unknown) => sendResponse({ ok: false, error: (e as Error)?.message ?? String(e) }),
+      );
+      return true;
+    }
+    // 测试闹钟（完整效果预演）：必须在 SW 执行——fireAlarm 把通知 id 记进本上下文的 activeNotifications，
+    // 通知点击/按钮的清理逻辑也绑在 SW；若在页面侧触发，SW 清不掉那张通知卡片。
+    if (m?.type === 'alarm:preview') {
+      void fireTestAlarm().then(
+        (r) => sendResponse({ ok: true, ...r }),
+        (e: unknown) => sendResponse({ ok: false, error: (e as Error)?.message ?? String(e) }),
+      );
+      return true;
+    }
+    if (m?.type === 'alarm:stop') {
+      void stopActiveAlarm().then(
+        () => sendResponse({ ok: true }),
+        () => sendResponse({ ok: false }),
+      );
+      return true;
+    }
+    if (m?.type === 'alarm:reconfigure') {
+      void configureAlarmScan().then(
+        (on) => sendResponse({ ok: true, on }),
+        (e: unknown) => sendResponse({ ok: false, error: (e as Error)?.message ?? String(e) }),
+      );
+      return true;
+    }
+    // 弹出窗打开时请后台立刻扫一次提醒数据：刷新 alarm.live 实时快照（弹出窗秒上屏靠它），顺带唤醒 SW
+    if (m?.type === 'alarm:scan-now') {
+      const now = Date.now();
+      if (now - lastAlarmScanNowAt < ALARM_SCAN_NOW_MIN_MS) {
+        sendResponse({ ok: true, throttled: true });
+        return false;
+      }
+      lastAlarmScanNowAt = now;
+      void scanAlarms().then(
+        () => sendResponse({ ok: true }),
+        (e: unknown) => sendResponse({ ok: false, error: (e as Error)?.message ?? String(e) }),
       );
       return true;
     }

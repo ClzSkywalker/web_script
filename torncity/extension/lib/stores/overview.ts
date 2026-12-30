@@ -15,8 +15,11 @@ import { ensureDay, isStale as isLogHubStale, readRange } from '../loghub';
 import { getPointsUnitPrice } from '../economy/items';
 import { loadCatalog } from '../catalog';
 import { cachedCompanyData } from '../employees';
-import { buildOverviewLocal, type OverviewLocal } from '../app/overview';
+import { buildOverviewLocal, cdCycleLearn, type OverviewLocal } from '../app/overview';
 import { isLivePrefillable, readSnapshot, reconcilePrefillLive, writeSnapshot } from '../app/firstPaint';
+import { ALARM_LIVE_KEY, readAlarmLive } from '../app/alarm';
+import { chromeApi } from '../core/chrome';
+import type { AlarmLiveSnapshot } from '../core/alarm';
 import { buildRows, type FinanceRecord } from '../finance';
 
 const log = logger('overview');
@@ -92,6 +95,62 @@ function parseLive(j: Record<string, unknown> | null, at: number): LiveState | n
       nerve: bar(j.nerve as Record<string, unknown> | undefined),
       happy: bar(j.happy as Record<string, unknown> | undefined),
     },
+  };
+}
+
+// ── 后台扫描实时快照（alarm.live）→ 实时条 ──
+
+/** alarm.live 预填最大时效：提醒全关后快照停更，隔天打开不能拿几天前的 CD/能量预填（全显就绪/已满） */
+const ALARM_LIVE_MAX_AGE_MS = 5 * 60_000;
+
+/** 后台扫描实时快照 → 实时条（部分域：快照无 profile/status，state 只在「扫到在飞」时能给 Traveling）。
+ *  at = 快照抓取时刻：bars/CD 剩余秒以它为基准由视图本地推演（与 loadLive 口径一致，不二次换算）；
+ *  飞行用 arrivalSec 绝对时刻，不受基准影响。
+ *  cds / bars 为 null = 该域从未扫过（对应提醒关闭）：不能拿零值冒充（0 会被显示成「就绪 / 已满」）。 */
+function liveFromAlarmSnapshot(s: AlarmLiveSnapshot): Omit<LiveState, 'cds' | 'bars'> & {
+  cds: LiveState['cds'] | null;
+  bars: LiveState['bars'] | null;
+} {
+  const arrival = s.travel?.arrivalAt ?? null;
+  const flying = !!(arrival && arrival > Date.now());
+  const b = (x: { cur: number; max: number; fullSec: number }): LiveBar => ({ cur: x.cur, max: x.max, fullSec: x.fullSec });
+  return {
+    at: s.fetchedAt,
+    state: flying ? 'Traveling' : '',
+    stateUntilSec: null,
+    color: null,
+    description: null,
+    travel: s.travel && arrival && arrival > Date.now()
+      ? {
+          destination: s.travel.destination,
+          timeLeftSec: Math.max(0, Math.round((arrival - Date.now()) / 1000)),
+          arrivalSec: Math.round(arrival / 1000),
+          departedSec: null,
+        }
+      : null,
+    cds: s.cds ? { medical: s.cds.medical, drug: s.cds.drug, booster: s.cds.booster } : null,
+    serverTimeSec: s.serverTimeSec ?? 0,
+    bars: s.bars ? { energy: b(s.bars.energy), nerve: b(s.bars.nerve), happy: b(s.bars.happy) } : null,
+  };
+}
+
+/** 快照盖到 live：扫描快照不含 profile/status —— 状态文案/颜色保留旧值（真实 loadLive 到达后整体覆盖）。
+ *  按域合并：快照只含最近扫到的域（对应提醒关闭的域为 null），缺域保留 prev 对应字段；
+ *  没有 prev 且缺域 → 返回 null（不预填，等真实 loadLive）。 */
+function mergeScanLive(prev: LiveState | null, s: AlarmLiveSnapshot): LiveState | null {
+  const next = liveFromAlarmSnapshot(s);
+  const cds = next.cds ?? prev?.cds ?? null;
+  const bars = next.bars ?? prev?.bars ?? null;
+  if (!cds || !bars) return null;
+  if (!prev) return { ...next, cds, bars };
+  return {
+    ...next,
+    cds,
+    bars,
+    state: next.state || prev.state,
+    stateUntilSec: prev.stateUntilSec,
+    color: prev.color,
+    description: prev.description,
   };
 }
 
@@ -171,9 +230,49 @@ export const useOverviewStore = defineStore('overview', () => {
   );
   const liveError = ref<string | null>(null);
   const liveLoading = ref(false);
-  /** CD 观测最大剩余（D15：周期非固定——F2 实测 drug 4.7h、booster 19.5h 随用量变，
-   *  查表不成立；进度条分母 = 本地观测到的最大剩余，观测更新、无观测不画条） */
+  /** CD 进度条分母（D15）：「本周期内观测到的最大剩余秒」。
+   *  周期非固定（drug 随叠药变、medical 随药品种类变），官方接口只给剩余秒不给周期总长 → 分母只能本地观测学习。
+   *  v0.23.22 修订（用户反馈「分母疑似 24h」）：旧实现是**历史单调最大**——历史上叠药冲到过 24h 级 CD 后，
+   *  分母永远顶着 24h，之后正常的 6h 级周期进度条只爬到 ~27%，完全失真。改为**按周期学习**：
+   *  剩余秒在同一周期内只会下降，一旦观测到回升（叠药 / 新周期开始）峰值从该观测值重新起算，
+   *  分母永远不超过当前周期的真实量级；无观测（max=0）不画条。 */
   const cdMaxSeen = ref<Record<string, number>>({ medical: 0, drug: 0, booster: 0 });
+  /** 上次观测的剩余秒（回升检测基准；null = 该 CD 还没有观测） */
+  const cdLastRemain = ref<Record<string, number | null>>({ medical: null, drug: null, booster: null });
+
+  // ── 后台扫描实时快照预填（alarm.live，SW 每 60s 刷新）──
+  // 打开插件先吃后台扫描的最新快照（≤60s 旧），不再先闪上一次会话的旧首屏快照（用户 2026-12-30 报
+  // 「打开后要拉数据才更新」）。比首屏快照旧（如提醒全关后快照停更）就不用；真实 loadLive 到达后转正。
+  void (async () => {
+    try {
+      const snap = await readAlarmLive();
+      const fresh = !!snap && Date.now() - snap.fetchedAt <= ALARM_LIVE_MAX_AGE_MS;
+      if (snap && fresh && (!boot?.at || snap.fetchedAt > boot.at)) {
+        const merged = mergeScanLive(live.value, snap);
+        if (merged) {
+          live.value = merged;
+          livePrefilled.value = true;
+        }
+      }
+    } catch { /* 非扩展环境：跳过 */ }
+  })();
+
+  // 驻留期间跟着后台扫描自动刷新实时条（D9「驻留不轮询」的补集：0 条弹出窗请求——SW 的扫描预算本来就在付）。
+  // chromeApi 在 Node 单测环境返回 null，监听不挂，测试不受影响。
+  {
+    const storage = chromeApi()?.storage;
+    if (storage?.onChanged) {
+      storage.onChanged.addListener((changes, area) => {
+        if (area !== 'local') return;
+        const nv = (changes[ALARM_LIVE_KEY]?.newValue ?? null) as AlarmLiveSnapshot | null;
+        if (!nv || typeof nv.fetchedAt !== 'number') return;
+        const merged = mergeScanLive(live.value, nv);
+        if (!merged) return;           // 缺域且无旧值：不拿零值冒充，等真实 loadLive
+        live.value = merged;
+        livePrefilled.value = false;   // 后台真数据：转正（顶栏「同步中」消失）
+      });
+    }
+  }
 
   const loading = ref(false);
   const refreshing = ref(false);
@@ -310,10 +409,17 @@ export const useOverviewStore = defineStore('overview', () => {
     };
   }
 
-  /** CD 观测值恢复（D15 maxSeen 持久化） */
+  /** CD 观测值恢复（D15 本周期峰值持久化，v0.23.24 起仅医疗使用——药品/增强剂分母 = 固定上限）。
+   *  旧键 overview:cdMaxSeen 是历史单调最大（含 24h 级污染），弃用不迁移。 */
   async function loadCdMaxSeen(): Promise<void> {
-    const saved = await getSetting<Record<string, number>>('overview:cdMaxSeen');
-    if (saved && typeof saved === 'object') cdMaxSeen.value = { ...cdMaxSeen.value, ...saved };
+    const saved = await getSetting<Record<string, { max: number; last: number | null }>>('overview:cdCycle');
+    if (!saved || typeof saved !== 'object') return;
+    const s = saved.medical;
+    if (s && Number.isFinite(s.max)) {
+      cdMaxSeen.value = { ...cdMaxSeen.value, medical: s.max };
+      const lv = s.last;
+      cdLastRemain.value = { ...cdLastRemain.value, medical: lv != null && Number.isFinite(lv) ? lv : null };
+    }
   }
 
   // ── 闸门（当日已命中则 0 条） ──
@@ -359,13 +465,15 @@ export const useOverviewStore = defineStore('overview', () => {
       livePrefilled.value = false;
       live.value = parsed;
       liveError.value = null;
-      // CD 观测更新（D15：maxSeen 单调上移，持久化供下次画比例条）
+      // CD 观测更新（D15 v0.23.24：药品/增强剂分母 = 固定上限 CD_CAP_SEC，无需本地学习；
+      // 医疗上限随药品种类变化 → 仍按本周期峰值学习，规则在 lib/app/overview.ts cdCycleLearn——纯函数可测）
       if (parsed) {
-        let changed = false;
-        for (const k of ['medical', 'drug', 'booster'] as const) {
-          if (parsed.cds[k] > (cdMaxSeen.value[k] ?? 0)) { cdMaxSeen.value = { ...cdMaxSeen.value, [k]: parsed.cds[k] }; changed = true; }
+        const next = cdCycleLearn({ max: cdMaxSeen.value.medical ?? 0, last: cdLastRemain.value.medical }, parsed.cds.medical);
+        if (next.max !== cdMaxSeen.value.medical || next.last !== cdLastRemain.value.medical) {
+          cdMaxSeen.value = { ...cdMaxSeen.value, medical: next.max };
+          cdLastRemain.value = { ...cdLastRemain.value, medical: next.last };
+          await setSetting('overview:cdCycle', { medical: { max: next.max, last: next.last } });
         }
-        if (changed) await setSetting('overview:cdMaxSeen', { ...cdMaxSeen.value });
       }
     } catch (e) {
       liveError.value = (e as Error).message;

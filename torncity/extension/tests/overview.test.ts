@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { aggregateDay } from '../lib/economy';
 import { todayKey } from '../lib/utils/date';
 import { snapshotDeltas, type TrainingSnapshot } from '../lib/training';
-import { buildOverviewLocal } from '../lib/app/overview';
+import { buildOverviewLocal, cdCycleLearn } from '../lib/app/overview';
 import type { ItemQuote, RawLogEntry } from '../lib/economy';
 
 const FROM = Math.floor(Date.UTC(2026, 11, 6) / 1000);   // 2026-12-06 00:00 UTC（秒）
@@ -194,6 +194,8 @@ describe('buildOverviewLocal —— 应用层编排与降级', () => {
     expect(v.gym?.stats).toEqual({ strength: 120, defense: 40, speed: 800, dexterity: 0 });
     expect(v.gym?.at).toBe(NOW);
     expect(v.gymStale).toBe(false);
+    // 当日能量总消耗 = 当日窗口内所有带 energy_used 的日志求和（50+75+50；defense/addict 无该字段、窗口外不计）
+    expect(v.energyUsed).toBe(175);
   });
 
   it('当天无 Gym train 日志 → 四维 +0（日志通道确定值，不再因缺快照显示「—」）', () => {
@@ -285,5 +287,27 @@ describe('buildOverviewLocal —— 应用层编排与降级', () => {
     expect(v.income.coveredAt).toBe(T(130));
     // 账本构成里应有 company_profit 分成行（buildReport 注入）
     expect(v.income.categories.some((r) => r.category === 'company_profit' && r.amount === 280_000)).toBe(true);
+  });
+});
+
+// ── CD 进度条分母 · 本周期峰值学习（D15 v0.23.22，用户反馈「分母疑似 24h」后修订） ──
+describe('cdCycleLearn', () => {
+  it('首次观测即峰值：进度条从满格开始排空', () => {
+    expect(cdCycleLearn({ max: 0, last: null }, 23_608)).toEqual({ max: 23_608, last: 23_608 });
+  });
+  it('同周期内剩余下降：峰值保持首观测值', () => {
+    expect(cdCycleLearn({ max: 23_608, last: 23_608 }, 12_000)).toEqual({ max: 23_608, last: 12_000 });
+    expect(cdCycleLearn({ max: 23_608, last: 12_000 }, 300)).toEqual({ max: 23_608, last: 300 });
+  });
+  it('剩余回升 > 60s = 叠药 / 新周期：峰值从该观测重新起算', () => {
+    // 历史 24h 级叠药污染的场景：新周期 6h 级首次观测，峰值归位到当前周期量级
+    expect(cdCycleLearn({ max: 86_400, last: 0 }, 23_608)).toEqual({ max: 23_608, last: 23_608 });
+    expect(cdCycleLearn({ max: 23_608, last: 300 }, 20_000)).toEqual({ max: 20_000, last: 20_000 });
+  });
+  it('回升 ≤ 60s 视为时钟微漂：不重置', () => {
+    expect(cdCycleLearn({ max: 23_608, last: 12_000 }, 12_040)).toEqual({ max: 23_608, last: 12_040 });
+  });
+  it('归零后再次观测：从零回升按新周期重置', () => {
+    expect(cdCycleLearn({ max: 23_608, last: 5 }, 16_920)).toEqual({ max: 16_920, last: 16_920 });
   });
 });

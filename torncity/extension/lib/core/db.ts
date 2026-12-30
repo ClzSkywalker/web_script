@@ -1,4 +1,5 @@
 // IndexedDB 封装（库名 torn-company-helper）—— 与旧 js/core/db.js 等价
+// v16：新增 rings（提醒闹钟用户上传铃声，keyPath name，值 {name, blob, addedAt}；不进备份域 / 配置同步——音频体积大且属装饰性数据，换设备需重新上传；docs/common/提醒闹钟模块-调研与方案.md §12.5）
 // v15：新增 giveaway_task / giveaway_entry（普照助手；不进备份域 / 配置同步，docs/普照助手/技术文档.md §3）
 // v14：新增 locked_items（锁定物品；key = 'u:<armoryid>' | 't:<itemId>'，需求 docs/锁定物品/方案.md §1）
 // v1 表：settings / snapshots / xan_cache / positions_cache / employee_notes
@@ -30,12 +31,13 @@ export type StoreName = 'settings' | 'snapshots' | 'xan_cache' | 'positions_cach
   | 'watch_target' | 'watch_event'
   | 'deals_items' | 'deals_seen' | 'deals_events' | 'deals_meta'
   | 'locked_items'
-  | 'giveaway_task' | 'giveaway_entry';
+  | 'giveaway_task' | 'giveaway_entry'
+  | 'rings';
 
 export const DB = {
   db: null as IDBDatabase | null,
   NAME: 'torn-company-helper',
-  VERSION: 15,
+  VERSION: 16,
 
   init(): Promise<IDBDatabase> {
     if (this.db) return Promise.resolve(this.db);
@@ -157,6 +159,12 @@ export const DB = {
         if (!db.objectStoreNames.contains('giveaway_entry')) {
           const ge = db.createObjectStore('giveaway_entry', { keyPath: 'id' });
           ge.createIndex('by_task', 'taskId');
+        }
+        // v16：提醒闹钟用户上传铃声（不进备份域 / 配置同步）。
+        // 必须与 giveaway_entry 分支同级：存量库（v15 起已有 giveaway_entry）升级时会整块跳过上层 if，
+        // 嵌进去会导致 rings 永不创建（2026-12-30 检视 P0，fake-indexeddb v15→v16 实证）。
+        if (!db.objectStoreNames.contains('rings')) {
+          db.createObjectStore('rings', { keyPath: 'name' }); // {name, blob, addedAt}
         }
         // v7 迁移：旧版把缓存写在 settings（prices:cache / econ:items / econ:quotes），还进过备份域；
         // 缓存可再生，直接删掉不迁移，避免陈旧报价残留

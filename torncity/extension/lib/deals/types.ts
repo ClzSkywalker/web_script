@@ -100,6 +100,17 @@ export interface DealsItem {
   /** 物品级覆盖开关（F5 #3：只能覆盖所属配置的展示/通知两层与数量门槛） */
   ovOn: boolean;
   ov?: { showAmt: number; showPct: number; notifyAmt: number; notifyPct: number; qtyMin: number };
+  /**
+   * 特殊价值过滤（可选）：命中即视为展示/通知机会，独立于利润门槛，OR 合并。
+   * docs/weav3r/特殊价值过滤-方案.md（S1/S2）。
+   *  · priceBelow：卖家最低单价 < value（绝对价位，严格小于）
+   *  · discountVsBase：基准 − 卖家最低单价 ≥ value（按单价折价，含等号；基准 = 全地点最高回收价含 vendor）
+   */
+  special?: {
+    mode: 'priceBelow' | 'discountVsBase';
+    value: number;
+    notify: boolean;
+  } | null;
   /** 持久屏蔽该物品 × 卖家（D19）——状态机之前过滤 */
   ignoredSellers: number[];
   /** 两套价格体系并列存放（A8：filler 粗筛用；完整查询后各自回写自己的体系，互不填充） */
@@ -158,6 +169,8 @@ export interface DealsEvent {
   /** 通知链结果：DND 拦下保留 24h 重提资格（D18）/ 保险丝拦下只入流水（F7 #5）/
    *  同一卖家 1 分钟内已通知过（D26 冷却，只入流水） */
   notified?: 'sent' | 'summary' | 'suppressed' | 'suppressed-seen' | 'fused' | 'off' | 'seller-cooldown';
+  /** 特殊价值过滤命中（用于文案/徽章区分「利润命中」与「价格命中」） */
+  specialHit?: boolean;
   read?: boolean;
 }
 
@@ -182,6 +195,13 @@ export interface ListingsSnapshot {
   baseCountry?: string | null;
   /** 配置 A 基准的出处店名（胜出国家里给最高价的那家店，如 General Store / Recycling Center）；未知 / 配置 B → null */
   baseShop?: string | null;
+  /**
+   * 特殊折价规则（discountVsBase）专用基准 = 全地点最高回收价（含 vendor 兜底，物品价格页同口径）。
+   * 仅当该物品配了 discountVsBase 特殊规则时写入；其余为 null。UI/通知据此展示特殊目标。
+   */
+  specialBase?: number | null;
+  specialBaseCountry?: string | null;
+  specialBaseShop?: string | null;
   marketPrice?: number | null;
   bazaarAverage?: number | null;
   totalCount?: number | null;

@@ -69,6 +69,7 @@ export const SETTINGS_KEYS: Readonly<Record<string, SettingsSyncClass>> = {
 
   'watch.settings': 'sync',
   'watch.stats': 'local',                    // 侧栏徽标用的命中计数，每拍由本机重算
+  'alarm.settings': 'sync',                  // 提醒闹钟设置（提前量/声音/自动停止；docs/common/提醒闹钟模块-调研与方案.md §5）
   'deals.settings': 'sync',                  // 扫货配置（docs/weav3r/需求文档-扫货.md F4/F5；随 settings 域走）
   'deals.stats': 'local',                    // 扫货状态行数据（配额/轮次/灯态）：每轮由本机重算
   'deals.runState': 'local',                 // 扫货运行态（暂停/启动）：本机操作，不跨设备搬（2026-12-19 D24）
@@ -77,7 +78,7 @@ export const SETTINGS_KEYS: Readonly<Record<string, SettingsSyncClass>> = {
   'training:params': 'sync',
   'training:focus': 'local',                 // 训练页当前聚焦的属性：界面记忆（需求 v0.4 补记）
   'training:lastGymId': 'local',
-  'overview:cdMaxSeen': 'local',             // 总仪表盘 CD 进度条的本地观测最大剩余（D15）：每台设备各观测各的
+  'overview:cdCycle': 'local',               // 总仪表盘 CD 进度条的本周期观测峰值（D15 v0.23.22，max+last）：每台设备各观测各的
   'loghub:pokeAt': 'local',                  // 日志公共模块 poke 节流戳（D2）：本机导航节奏，不跨设备搬
   'loghub:pokePages': 'local',               // poke 日累计页数软预算计数：本机配额口径
   'factionWar.autoRefresh': 'sync',

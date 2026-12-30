@@ -27,14 +27,15 @@ beforeEach(async () => {
 });
 
 describe('DB v15 建表（普照助手）', () => {
-  it('新增 giveaway_task / giveaway_entry（带 by_task 索引），版本 15', async () => {
+  it('新增 giveaway_task / giveaway_entry（带 by_task 索引），当前版本 v16（rings 同库建出；存量迁移见 db.migration-v16.test.ts）', async () => {
     await DB.init();
-    expect(DB.VERSION).toBe(15);
+    expect(DB.VERSION).toBe(16);
     const db = DB.db;
     expect(db).not.toBeNull();
     if (!db) return;
     expect(db.objectStoreNames.contains('giveaway_task')).toBe(true);
     expect(db.objectStoreNames.contains('giveaway_entry')).toBe(true);
+    expect(db.objectStoreNames.contains('rings')).toBe(true);
     const os = db.transaction('giveaway_entry', 'readonly').objectStore('giveaway_entry');
     expect(os.indexNames.contains('by_task')).toBe(true);
   });

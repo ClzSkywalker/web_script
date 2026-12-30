@@ -8,7 +8,7 @@ import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
 import {
   Oracle, TRIP_SORTS, MAX_TRIP_OPTIONS, MAX_TRIP_POOL, rankCandidates, roundTripMs, shopRows, tripOptions,
-  exportRows, groupByCountry, STALE_SHELF_MS, friendlyOracle, OracleError,
+  exportRows, groupByCountry, STALE_SHELF_MS, friendlyOracle, OracleError, parseTravelEta,
   type Country, type ExportComputed, type ExportRow, type ForecastBatch, type PoolItem, type PoolOpts,
   type Shop, type ShopRow, type ShopSort, type TravelConfig, type TripCfg, type TripOption, type TripSort,
 } from '../travel';
@@ -20,6 +20,7 @@ import { getSetting, setSetting } from '../core/db';
 import { logger } from '../core/log';
 import { mirrorCredentials } from '../app/credentialsBackup';
 import { buildPool, ensurePool, type PoolState } from '../app/travel';
+import { readAlarmLive } from '../app/alarm';
 
 const log = logger('travel');
 
@@ -83,6 +84,21 @@ export const useTravelStore = defineStore('travel', () => {
   const exportsRows = ref<ExportRow[]>([]);
   const leg = ref<TravelLeg | null>(null);
   const drugCooldownSecs = ref(0);
+
+  // 后台扫描实时快照先上屏（alarm.live，SW 每 60s 刷）：打开飞花页立即知道「在飞 + 落地倒计时 + 药品 CD」，
+  // 不用等 init 的网络往返。只认未来落地时刻（快照过期 = 已落地 → 不填走 init 正常路径）；init 的实时结果随后覆盖
+  void (async () => {
+    try {
+      const snap = await readAlarmLive();
+      const t = snap?.travel;
+      if (t?.arrivalAt && t.arrivalAt > Date.now() && !leg.value) {
+        leg.value = { destination: t.destination, method: t.method, arrivalAt: t.arrivalAt, timeLeft: t.timeLeft };
+      }
+      if (!drugCooldownSecs.value && snap?.cds?.drug) {
+        drugCooldownSecs.value = Math.max(0, snap.cds.drug - Math.floor((Date.now() - snap.fetchedAt) / 1000));
+      }
+    } catch { /* 非扩展环境 / 读失败：走 init 正常路径 */ }
+  })();
 
   // ── 界面 ──
   const country = ref<string>('');
@@ -343,13 +359,13 @@ export const useTravelStore = defineStore('travel', () => {
       const payload = (await API.raw('user', 'travel')) as Record<string, unknown>;
       if (payload && payload.error) return null;
       const t = (payload?.travel || {}) as Record<string, unknown>;
-      const arrival = Number(t.arrival_at);
-      const left = Number(t.time_left);
+      // 落地时刻统一走 parseTravelEta：v1 无 arrival_at，timestamp 才是落地时刻；只认未来时刻，防不在飞时上次的旧值透传
+      const eta = parseTravelEta(t);
       return {
-        destination: t.destination ? String(t.destination) : null,
+        destination: eta.destination,
         method: t.method ? String(t.method) : null,
-        arrivalAt: Number.isFinite(arrival) && arrival > 0 ? arrival * 1000 : null,
-        timeLeft: Number.isFinite(left) && left > 0 ? left : null,
+        arrivalAt: eta.arrivalMs != null && eta.arrivalMs > Date.now() ? eta.arrivalMs : null,
+        timeLeft: eta.timeLeftSec,
       };
     } catch (e) {
       log.debug('读旅行状态失败', (e as Error).message);

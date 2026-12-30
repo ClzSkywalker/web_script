@@ -21,6 +21,8 @@ export interface DedupCtx {
   itemId: number;
   /** 本轮实时基准价（A = 内置表 sellPrice；B = weav3r 返回的 market_price / bazaar_average） */
   base: number | null;
+  /** 特殊折价（discountVsBase）专用基准 = 全地点最高回收价（含 vendor）；其余为空 */
+  specialBase?: number | null;
   thresholds: ResolvedThresholds;
   ignoredSellers: number[];
   flickerMs: number;
@@ -41,6 +43,8 @@ export interface DedupDraft {
   /** 全买总利润 */
   profit?: number;
   pct?: number;
+  /** 特殊价值过滤命中（价格/折价规则，独立于利润门槛） */
+  specialHit?: boolean;
   /** 触发行的数据时点（Unix 秒） */
   checkedAt?: number;
 }
@@ -84,9 +88,10 @@ export function runDedup(ctx: DedupCtx, rows: DedupRow[], records: DealsSeen[], 
     const checkedAt = g.checkedAt;
     const stale = nowMs - g.oldestCheckedAt * 1000 > ctx.staleMs;
     const seen = byId.get(sellerId);
-    const ev = evaluateGroup(g.metrics, ctx.base, ctx.thresholds);
+    const ev = evaluateGroup(g.metrics, ctx.base, ctx.thresholds, ctx.specialBase ?? null);
     const draft = (type: DedupDraftType): DedupDraft => ({
-      type, sellerId, sellerName, price, qty: ev.qty, profit: ev.profit, pct: ev.pct, checkedAt,
+      type, sellerId, sellerName, price, qty: ev.qty, profit: ev.profit, pct: ev.pct,
+      specialHit: ev.specialHit, checkedAt,
     });
     const keep = (patch: Partial<DealsSeen>): DealsSeen => {
       const next: DealsSeen = {

@@ -146,7 +146,9 @@
 
 /* 复合卡（refill / gym）：微列数字用准主值字号（§7.3 复合卡节奏——不缩小数字迁就布局） */
 .gym-mini { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin: 7px 0 3px; align-items: end; }
+.gym-mini.ov-mini1 { grid-template-columns: 1fr; }              /* 单列全宽（能量卡「今日消耗」，2026-12-30） */
 .gym-mini.ov-mini2 { grid-template-columns: repeat(2, 1fr); }
+.gym-mini.ov-mini3 { grid-template-columns: repeat(3, 1fr); }   /* 药品 CD 卡并入的「今日吃药 / xan / ext」三微列（2026-12-30） */
 .gym-mini span { display: block; font-size: 10px; color: var(--c-dim); text-align: center; line-height: 1.5; }
 .gym-mini b { display: block; font-size: 18px; font-weight: 800; color: #fff; text-align: center;
   line-height: 1.25; font-variant-numeric: tabular-nums; }
@@ -188,3 +190,7 @@
 .ov-income .foot .lk:hover, .dk .sub .lk:hover { text-decoration: underline; }
 
 .ov-live-empty { text-align: center; padding: 18px 12px; }
+
+/* ── 卡片级快速跳转（2026-12-30）：带跳转目标的卡加 .clk（光标 + 语义）；hover 浮起沿用 .dk 既有规则。
+   顶部快速跳转条（.ov-quick）当天撤销：跳转改由卡片点击承载 ── */
+.dk.clk { cursor: pointer; }

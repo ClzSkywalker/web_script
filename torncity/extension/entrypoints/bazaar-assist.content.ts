@@ -42,6 +42,7 @@ const BIZ_CSS = `
 .tci-profit { color:#4ade80; font-weight:600; white-space:nowrap; min-width:104px; text-align:right; }
 .tci-badge { font-size:10px; padding:1px 5px; border-radius:8px; background:#26303f; color:#93c5fd; white-space:nowrap; }
 .tci-badge.npc { background:#3a2f22; color:#fcd34d; }
+.tci-badge.special { background:#3b2452; color:#d8b4fe; }
 .tci-sub { flex:0 0 100%; margin-top:-1px; font-size:10px; color:#c9a227; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .tci-foot { padding:7px 11px; color:#798294; font-size:10px; }
 .tci-foot-btn { display:inline-flex; align-items:center; gap:4px; margin-bottom:5px; padding:2px 8px; border:1px solid #3b4150; border-radius:6px; background:#1f2430; color:#c3c9d4; cursor:pointer; font:inherit; font-size:10px; }
@@ -170,19 +171,34 @@ class BazaarPanel {
     }
     const rowsHtml = deals.map((d) => {
       const label = d.reason === 'pool' ? (d.profileId === 'A' ? '配置A' : '配置B') : 'NPC回收';
-      const src = d.baseSource === 'sellPrice' ? '官方回收价' : '市场价';
+      const src = d.baseSource === 'sellPrice' ? '官方回收价' : (d.baseSource ? '市场价' : '');
       // 「最高价在哪卖」：官方回收口径显示 中文国名 · 店名 + 基准价；市场价（配置 B）无地点，只标基准
       const place = d.baseCountry ? `${regionZh(d.baseCountry)}${d.baseShop ? ` · ${d.baseShop}` : ''}` : '';
-      const bestLine = d.baseSource === 'sellPrice'
-        ? (place ? `最高价：${place} ${fmtMoney(d.base)}` : `最高价：${fmtMoney(d.base)}（${src}）`)
-        : `基准：${src} ${fmtMoney(d.base)}`;
-      const tip = `基准 ${fmtMoney(d.base)}（${src}${place ? ` · ${place}` : ''}）· 点位 ${d.pct.toFixed(1)}%`;
+      const baseText = d.base != null ? fmtMoney(d.base) : '待补';
+      const bestLine = d.base == null
+        ? '基准待补'
+        : d.baseSource === 'sellPrice'
+          ? (place ? `最高价：${place} ${baseText}` : `最高价：${baseText}（${src}）`)
+          : `基准：${src} ${baseText}`;
+      const tip = d.base == null
+        ? `基准待补 · 点位 ${d.pct.toFixed(1)}%`
+        : `基准 ${baseText}（${src}${place ? ` · ${place}` : ''}）· 点位 ${d.pct.toFixed(1)}%`;
+      // 特殊价值过滤命中：用价格/折价文案替代利润，徽章标「特殊」
+      const isSpecial = d.specialHit === true;
+      const profitHtml = isSpecial
+        ? (d.specialMode === 'priceBelow'
+          ? `价 ${fmtMoney(d.price)} &lt; ${fmtMoney(d.specialValue ?? 0)}`
+          : `低 ${fmtMoney(d.specialValue ?? 0)} · 基准 ${baseText}`)
+        : `+${fmtMoney(d.profit)} · ${d.pct.toFixed(1)}%`;
+      const badgeCls = isSpecial ? 'special' : (d.reason === 'npc' ? 'npc' : '');
+      const badgeLabel = isSpecial ? '特殊' : label;
+      const subLine = isSpecial ? '' : `<span class="tci-sub" title="${escapeAttr(tip)}">${escapeHtml(bestLine)}</span>`;
       return `<div class="tci-row">
         <button class="tci-name" data-name="${escapeAttr(d.name)}" title="点击填入搜索框并复制：${escapeAttr(d.name)}">${escapeHtml(d.name)}</button>
         <span class="tci-price" title="最低单价 × 合计数量 · ${d.rows} 条挂单">${fmtMoney(d.price)} ×${d.qty}${d.rows > 1 ? ` · ${d.rows}条` : ''}</span>
-        <span class="tci-profit" title="全买利润与利润率 · ${escapeAttr(tip)}">+${fmtMoney(d.profit)} · ${d.pct.toFixed(1)}%</span>
-        <span class="tci-badge ${d.reason === 'npc' ? 'npc' : ''}" title="${escapeAttr(tip)}">${label}</span>
-        <span class="tci-sub" title="${escapeAttr(tip)}">${escapeHtml(bestLine)}</span>
+        <span class="tci-profit" title="${escapeAttr(isSpecial ? `特殊价值过滤：${d.specialMode === 'priceBelow' ? `价格低于目标 ${fmtMoney(d.specialValue ?? 0)}` : `比基准 ${baseText} 低 ≥ ${fmtMoney(d.specialValue ?? 0)}`}` : tip)}">${profitHtml}</span>
+        <span class="tci-badge ${badgeCls}" title="${escapeAttr(tip)}">${badgeLabel}</span>
+        ${subLine}
       </div>`;
     }).join('');
     this.fp.setBody(ownerHtml + rowsHtml);

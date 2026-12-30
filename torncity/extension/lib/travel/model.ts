@@ -372,3 +372,39 @@ export const w3bItemUrl = (itemId: number): string =>
 export function isStale(age: number): boolean {
   return age > STALE_SHELF_MS;
 }
+
+// ── 自我航班 ETA（提醒闹钟模块用；纯函数，Node 可单测）──
+// 官方字段口径（2026-12-07 在飞抓包实测）：v1 user/travel = {destination, method, timestamp, departed, time_left}，
+// 落地时刻是 `timestamp`（= server_time + time_left）；**没有 arrival_at**（v2 才有 departed_at/arrival_at）。
+// 因此 arrival 取 timestamp → arrival_at → server_time+time_left 依次兜底；flying 以 time_left>0 且 arrival 在未来判定，
+// 避免「已落地海外（Abroad，time_left=0）」被误判成在飞。
+export interface TravelEta {
+  destination: string | null;
+  /** 落地时刻 ms；未知为 null */
+  arrivalMs: number | null;
+  timeLeftSec: number | null;
+  departedSec: number | null;
+  /** 是否正在飞行（time_left>0 且落地时刻在未来） */
+  flying: boolean;
+}
+
+export function parseTravelEta(
+  travel: Record<string, unknown> | null | undefined,
+  opts: { serverTimeSec?: number; now?: number } = {},
+): TravelEta {
+  const t: Record<string, unknown> = travel ?? {};
+  const pos = (v: unknown): number => {
+    const n = Number(v);
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  };
+  const destination = t.destination ? String(t.destination) : null;
+  const timeLeftSec = pos(t.time_left) || null;
+  const departedSec = pos(t.departed) || pos(t.departed_at) || null;
+  let arrivalSec = pos(t.timestamp) || pos(t.arrival_at);
+  if (!arrivalSec && timeLeftSec && opts.serverTimeSec) arrivalSec = opts.serverTimeSec + timeLeftSec;
+  const arrivalMs = arrivalSec ? arrivalSec * 1000 : null;
+  const now = opts.now ?? Date.now();
+  const flying = !!destination && destination.toLowerCase() !== 'torn'
+    && timeLeftSec != null && arrivalMs != null && arrivalMs > now;
+  return { destination, arrivalMs, timeLeftSec, departedSec, flying };
+}

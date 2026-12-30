@@ -9,7 +9,7 @@ import { chromeApi } from '../core/chrome';
 import { FF_ORIGIN_PATTERN, fetchFfStats } from '../core/ffscouter';
 import { DB, getSetting } from '../core/db';
 import { catalogItemSellPrice, catalogItemShopSell, loadCatalog } from '../catalog';
-import { loadFreshSellBasis } from '../app/dealsBasis';
+import { loadFreshSellBasis, loadRecycleBest } from '../app/dealsBasis';
 import { DEFAULT_SETTINGS, type DealsItem, type DealsSettings } from './types';
 import { basisHasData, basisIn, type SellBasis } from './countryFilter';
 import { buildCatalogBasis } from './poller';
@@ -49,6 +49,10 @@ export async function evaluateBazaar(rows: BazaarRow[]): Promise<BazaarDeal[]> {
   let basis: SellBasis | null = null;
   try { basis = await loadFreshSellBasis(); } catch { basis = null; }
   if (!basisHasData(basis)) basis = buildCatalogBasis(ids);
+  // 特殊折价专用基准（全地点最高回收价含 vendor）；仅对配了 discountVsBase 的池内物品注入
+  let recycleBest: Awaited<ReturnType<typeof loadRecycleBest>> = null;
+  try { recycleBest = await loadRecycleBest(); } catch { recycleBest = null; }
+  const poolMap = new Map(pool.map((i) => [i.itemId, i]));
   const whitelist = settings.recoveryCountries;
   const enriched = rows.map((r) => {
     const catalogSell = catalogItemSellPrice(r.itemId);
@@ -61,9 +65,10 @@ export async function evaluateBazaar(rows: BazaarRow[]): Promise<BazaarDeal[]> {
     const bestRecycle = hasItem
       ? (hit ? { value: hit.value, country: hit.country, shop: hit.shop } : null)
       : (catalogSell != null ? { value: catalogSell, country: 'Torn', shop: shopSell?.shop ?? null } : null);
-    return { ...r, catalogSell, bestRecycle };
+    const item = poolMap.get(r.itemId);
+    const specialBase = item?.special?.mode === 'discountVsBase' ? (recycleBest?.get(r.itemId)?.value ?? null) : null;
+    return { ...r, catalogSell, bestRecycle, specialBase };
   });
-  const poolMap = new Map(pool.map((i) => [i.itemId, i]));
   return evaluateBazaarRows(enriched, poolMap, settings, settings.profiles.A?.minProfit ?? 1_000);
 }
 

@@ -89,6 +89,37 @@
       <div v-if="st.researchLoading && !ind" class="sk-card" style="text-align:center;padding:20px"><span class="dim">正在读取该股数据…</span></div>
       <div v-if="st.detailErr && !st.detail" class="sk-warn">{{ st.detailErr }}</div>
 
+      <!-- 买入生效 · 股票效果（买够门槛股数后产生什么；与抽屉「效果」同口径） -->
+      <div v-if="stock" class="sk-card" style="padding:10px 12px;margin-bottom:10px">
+        <div class="sk-card-h" style="margin-bottom:6px">
+          <span class="sk-card-t">买入生效 · 股票效果
+            <span class="sk-card-s">买够门槛股数后，这只股票给你什么</span>
+          </span>
+          <span v-if="row" class="badge" :class="kindClassOf(row.parsed?.kind ?? 'perk', stock.passive)">{{ row.typeLabel }}</span>
+        </div>
+        <div class="sk-grid2" style="gap:10px;align-items:stretch">
+          <div class="sk-kpi" style="padding:9px 11px">
+            <div class="k">买入生效（第 1 块）</div>
+            <div class="v sk-num">{{ num(stock.requirement) }} 股</div>
+            <div class="d">总价 <b class="sk-num" style="color:#fff">{{ usd(blockCost1) }}</b>（现价 × 股数）
+              <template v-if="stock.passive"> · 连续持有 {{ stock.frequency }} 天激活加成</template>
+              <template v-else> · 之后每 {{ stock.frequency }} 天领一次</template>
+            </div>
+            <div v-if="holdingLine" class="d" style="margin-top:2px">{{ holdingLine }}</div>
+          </div>
+          <div class="sk-kpi" style="padding:9px 11px">
+            <div class="k">产生的效果</div>
+            <div class="v sm" style="font-size:14px;color:#e8edf2;font-weight:700">{{ effectText }}</div>
+            <div v-if="effectNote" class="d">{{ effectNote }}</div>
+            <div class="d">官方 description：<span class="sk-code">{{ stock.description || '—' }}</span></div>
+          </div>
+        </div>
+        <div class="sk-note" style="margin-top:6px">
+          <template v-if="stock.passive">这是被动加成，没有周期分红；成本 = 门槛股数 × 现价，价值因人而异（不参与跨股 ROI 排行）。</template>
+          <template v-else>主动分红需持股达门槛、周期走完后<b>手动领取</b>（成熟后 24h 窗口）；跌破门槛会断当前周期进度。</template>
+        </div>
+      </div>
+
       <!-- 判定两卡（TCI 走银行满额加成专项卡，不在右侧显示「功能股不排 ROI 榜」） -->
       <div :class="stock?.id === TCI_STOCK_ID ? '' : 'sk-grid2'" style="margin-bottom:10px">
         <div class="sk-kpi" style="padding:10px 12px">
@@ -255,7 +286,7 @@ import { useStocksStore } from '../../lib/stores/stocks';
 import type { BacktestRule, BacktestSignal, ResearchFilter, ResearchSortKey } from '../../lib/stocks';
 import { effectOf, TCI_STOCK_ID } from '../../lib/stocks';
 import { tableShell, type TableCol } from '../../lib/ui/tableShell';
-import { kindClassOf, pctS, usd, verdictClass } from './format';
+import { kindClassOf, num, pctS, usd, verdictClass } from './format';
 import CandleChart from './CandleChart.vue';
 import EquityChart from './EquityChart.vue';
 import StockLogo from './StockLogo.vue';
@@ -327,7 +358,21 @@ const ind = computed(() => rv.value?.indicators ?? null);
 const y = computed(() => rv.value?.yield ?? null);
 const windows = computed(() => rv.value?.windows ?? []);
 const blockCost1 = computed(() => (stock.value ? stock.value.requirement * stock.value.price : 0));
-const effectText = computed(() => (stock.value ? (effectOf(stock.value.id)?.cn ?? '') : ''));
+const effectText = computed(() => (stock.value ? (effectOf(stock.value.id)?.cn ?? stock.value.description ?? '—') : ''));
+const effectNote = computed(() => (stock.value ? (effectOf(stock.value.id)?.note ?? '') : ''));
+const holdingLine = computed(() => {
+  const s = stock.value;
+  if (!s) return '';
+  const h = st.holdingRows.find((x) => x.stock.id === s.id);
+  if (!h) return '';
+  if (h.stock.passive) {
+    return h.blocks > 0
+      ? `已持有 ${num(h.shares)} 股 · 加成已激活`
+      : `已持有 ${num(h.shares)} 股 · 还差 ${num(h.next?.needShares ?? 0)} 股激活`;
+  }
+  if (!h.next) return `已持有 ${h.blocks} 块（${num(h.shares)} 股）`;
+  return `已持有 ${h.blocks} 块 · 下一块需再买 ${num(h.next.needShares)} 股 / ${usd(h.next.cost)}`;
+});
 
 const verdictCls = computed(() => {
   const v = ind.value?.verdict;

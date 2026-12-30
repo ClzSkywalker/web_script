@@ -139,6 +139,14 @@ export function fmtClockSpan(from: unknown, to: unknown, count?: number, offsetM
   return `${fmtClock(from, offsetMin)} – ${fmtClock(to, offsetMin)}`;
 }
 
+/** 秒数 → 倒计时文字：`1:02:03`（≥1h）或 `2:03`（<1h）；负数钳 0（CD / 飞行剩余共用，2026-12-30 从 StatusStrip 与 travelStatus 合并） */
+export function fmtCountdown(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), ss = s % 60;
+  const p2 = (v: number) => (v < 10 ? '0' : '') + v;
+  return h > 0 ? `${h}:${p2(m)}:${p2(ss)}` : `${m}:${p2(ss)}`;
+}
+
 /** 秒数 → `1h 27m` / `39m` / `2d 3h`（日志里的时长字段） */
 export function fmtDuration(sec: unknown): string {
   const v = Math.max(0, Math.round(Number(sec)));

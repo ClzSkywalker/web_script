@@ -20,6 +20,8 @@ export interface ResolvedThresholds {
   notifyPct: number;
   minProfit: number;
   qtyMin: number;
+  /** 特殊价值过滤（可选）：命中即提示，独立于利润门槛，OR 合并 */
+  special?: DealsItem['special'] | null;
 }
 
 export function effectiveThresholds(item: DealsItem, settings: DealsSettings): ResolvedThresholds {
@@ -34,6 +36,7 @@ export function effectiveThresholds(item: DealsItem, settings: DealsSettings): R
     notifyPct: ov?.notifyPct ?? p.notifyPct,
     minProfit: p.minProfit,
     qtyMin: ov?.qtyMin ?? p.qtyMin,
+    special: item.special ?? null,
   };
 }
 
@@ -50,6 +53,8 @@ export interface EvaluateResult {
   notify: boolean;
   /** 数量门槛不满足（visible 但不算机会） */
   qtyShort: boolean;
+  /** 特殊价值过滤命中（价格/折价规则，独立于利润门槛） */
+  specialHit: boolean;
 }
 
 /** 参与合计的一行挂单 */
@@ -82,11 +87,41 @@ export function aggregateRows(rows: ReadonlyArray<GroupInput>): GroupMetrics {
   return { qty, cost, minPrice, rows: rows.length };
 }
 
-/** 一组挂单判定：base 为卖出基准价（参考价，不保证成交——口径注释见 F5 #7） */
-export function evaluateGroup(m: GroupMetrics, base: number | null, t: ResolvedThresholds): EvaluateResult {
+/**
+ * 特殊价值过滤命中判定（纯函数，docs/weav3r/特殊价值过滤-方案.md §3）：
+ *  · priceBelow：卖家最低单价 < value（严格小于，不需要基准）
+ *  · discountVsBase：回收价基准 − 卖家最低单价 ≥ value（按单价，含等号；基准缺失 → 不命中，保守不误报）
+ * @param specialBase discountVsBase 专用基准（全地点最高回收价含 vendor）；**不退回配置基准 base**
+ *   （配置 B 的市场价不能冒充回收价，否则折价口径失真；2026-12-30 检视 🟡）
+ */
+export function checkSpecial(
+  m: GroupMetrics,
+  base: number | null,
+  special: DealsItem['special'] | null | undefined,
+  specialBase?: number | null,
+): boolean {
+  if (!special || !(special.value > 0) || m.qty <= 0 || !(m.minPrice > 0)) return false;
+  if (special.mode === 'priceBelow') return m.minPrice < special.value;
+  if (specialBase == null || !(specialBase > 0)) return false;
+  return specialBase - m.minPrice >= special.value;
+}
+
+/**
+ * 一组挂单判定：base 为卖出基准价（参考价，不保证成交——口径注释见 F5 #7）。
+ * 特殊价值过滤命中（specialHit）与利润门槛 OR 合并，且绕过 minProfit / qtyMin（方案 S2/S3）。
+ */
+export function evaluateGroup(
+  m: GroupMetrics,
+  base: number | null,
+  t: ResolvedThresholds,
+  specialBase?: number | null,
+): EvaluateResult {
   const qtyShort = m.qty < t.qtyMin;
+  const specialHit = checkSpecial(m, base, t.special ?? null, specialBase);
+  const specialNotify = specialHit && (t.special?.notify ?? false);
   if (base == null || base <= 0 || m.qty <= 0) {
-    return { profit: 0, pct: 0, qty: m.qty, shown: false, notify: false, qtyShort };
+    // 基准待补：利润口径不产机会，但 priceBelow 一类特殊规则（无需基准）仍可命中
+    return { profit: 0, pct: 0, qty: m.qty, shown: specialHit, notify: specialNotify, qtyShort, specialHit };
   }
   const revenue = base * m.qty;
   const profit = revenue - m.cost;
@@ -105,15 +140,16 @@ export function evaluateGroup(m: GroupMetrics, base: number | null, t: ResolvedT
     profit,
     pct,
     qty: m.qty,
-    shown: shownLevel && floorOk && qtyOk,
-    notify: notifyLevel && floorOk && qtyOk,
+    shown: (shownLevel && floorOk && qtyOk) || specialHit,
+    notify: (notifyLevel && floorOk && qtyOk) || specialNotify,
     qtyShort: !qtyOk,
+    specialHit,
   };
 }
 
 /** 单行判定（= 只有一个卖家、且该卖家只有这一条挂单时的特例） */
-export function evaluate(price: number, qty: number, base: number | null, t: ResolvedThresholds): EvaluateResult {
-  return evaluateGroup(aggregateRows([{ price, qty }]), base, t);
+export function evaluate(price: number, qty: number, base: number | null, t: ResolvedThresholds, specialBase?: number | null): EvaluateResult {
+  return evaluateGroup(aggregateRows([{ price, qty }]), base, t, specialBase);
 }
 
 /** 可按卖家聚合的挂单行（完整查询归一化后的行） */

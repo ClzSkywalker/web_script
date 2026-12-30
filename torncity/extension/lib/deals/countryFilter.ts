@@ -101,3 +101,20 @@ export function sellableIn(
 ): boolean {
   return basisIn(basis, itemId, whitelist) != null;
 }
+
+/** 配置 A 准入（需求 D23 + 特殊价值过滤）：白名单内无国回收 → 跳过（不占额度）。
+ *  - 配置 B 不受影响；
+ *  - 带特殊价值过滤（special）的物品跳过准入：折价基准走 recycleBest，与白名单无关，
+ *    否则黑市类（如 Xanax 只有英国回收、默认白名单 Torn）会被误跳过；
+ *  - basis 缺失时不误杀（退回旧口径）。
+ *  单一实现：后台 poller 与页面 scanNow 共用，防两处口径漂移（2026-12-30 检视 🟠）。 */
+export function admitA(
+  item: { itemId: number; profileId: string; special?: unknown },
+  basis: SellBasis | null | undefined,
+  whitelist: readonly string[] | undefined,
+): boolean {
+  if (item.profileId !== 'A') return true;
+  if (item.special) return true;
+  if (!basis) return true;
+  return sellableIn(basis, item.itemId, whitelist);
+}

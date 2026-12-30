@@ -20,8 +20,9 @@ import { runDedup, type DedupRow } from './dedup';
 import { stampFirstSeen } from './firstSeen';
 import { deliverAlerts, notifyBroken, notifyInfo, sentInLastMinute, suppressedPending } from './notify';
 import { marketQuote, recycleQuote, type PriceBook } from './prices';
-import { basisHasData, basisIn, buildBasis, sellableIn, type SellBasis } from './countryFilter';
+import { admitA, basisHasData, basisIn, buildBasis, type SellBasis } from './countryFilter';
 import { effectiveThresholds, estimateBase, estimateBaseWithBasis, evaluate, evaluateGroup, aggregateRows, groupBySeller, fmtMoney, pickBase } from './threshold';
+import { specialRuleText } from './specialText';
 import {
   DEFAULT_SETTINGS, DEALS_UI_SYNC, EMPTY_META, type DealsEvent, type DealsItem, type DealsMeta, type DealsSeen,
   type DealsSettings, type LampState, type ListingsSnapshot, type QueueEntry,
@@ -271,7 +272,7 @@ export async function publishStats(): Promise<DealsStats> {
     if (!snap || item.invalid) continue;
     const t = effectiveThresholds(item, settings);
     for (const g of groupBySeller(snap.listings)) {
-      if (evaluateGroup(g.metrics, snap.base, t).shown) hits++;
+      if (evaluateGroup(g.metrics, snap.base, t, snap.specialBase ?? null).shown) hits++;
     }
   }
   const now = Date.now();
@@ -335,7 +336,14 @@ interface TickState {
  * 扫一批。targets 不传 = 全池（手动刷新/兼容旧调用）；传了就只扫这几件（到期分片）。
  * 到期判断由调用方用 dueItemIds() 做，本函数不再用全局 interval 卡整批——否则 15s 档会被旧逻辑挡掉。
  */
-export async function runDealsTick(opts: { fromPage?: boolean; manual?: boolean; targets?: number[]; basis?: SellBasis } = {}): Promise<TickResult> {
+export async function runDealsTick(opts: {
+  fromPage?: boolean;
+  manual?: boolean;
+  targets?: number[];
+  basis?: SellBasis;
+  /** 特殊折价（discountVsBase）专用基准：全地点最高回收价（含 vendor）。由 app 层注入，见 §4 */
+  recycleBest?: Map<number, { value: number; country: string; shop: string | null }> | null;
+} = {}): Promise<TickResult> {
   const settings = await loadSettings();
   if (!settings.enabled) return { scanned: 0, alerted: 0, queued: 0, skipped: 'disabled' };
   if (!opts.fromPage && await dealsPageLeaderActive()) return { scanned: 0, alerted: 0, queued: 0, skipped: 'page' };
@@ -347,9 +355,10 @@ export async function runDealsTick(opts: { fromPage?: boolean; manual?: boolean;
   // 两者都无有效数据（如裸环境里 catalog 加载成空壳）→ basis=null，退回旧口径（priceBook 缓存），绝不误杀全部 A 物品。
   const rawBasis = opts.basis ?? (isCatalogReady() ? buildCatalogBasis(validItems.map((i) => i.itemId)) : null);
   const basis: SellBasis | null = basisHasData(rawBasis) ? rawBasis : null;
-  // 配置 A 准入（需求 D23）：白名单内没有一国回收 → 静默跳过，不浪费 filler/full 请求；配置 B 不受影响
+  // 配置 A 准入（需求 D23）：白名单内没有一国回收 → 静默跳过，不浪费 filler/full 请求；配置 B 不受影响。
+  // 特殊价值过滤物品跳过准入（否则黑市类如 Xanax 只有英国、默认白名单 Torn 会被跳过；其折价基准走 recycleBest，与白名单无关）。
   const active = basis
-    ? validItems.filter((i) => i.profileId !== 'A' || sellableIn(basis, i.itemId, wl))
+    ? validItems.filter((i) => admitA(i, basis, wl))
     : validItems;
   const targetSet = opts.targets ? new Set(opts.targets) : null;
   const scanItems = targetSet ? active.filter((i) => targetSet.has(i.itemId)) : active;
@@ -460,6 +469,9 @@ export async function runDealsTick(opts: { fromPage?: boolean; manual?: boolean;
     };
     item.priceBook = book;
     const base = pickBase(t.subBase, book);
+    // 特殊折价规则基准：全地点最高回收价（含 vendor，物品价格页同口径），仅 discountVsBase 用
+    const specialBest = item.special?.mode === 'discountVsBase' ? (opts.recycleBest?.get(itemId) ?? null) : null;
+    const specialBase = specialBest?.value ?? null;
 
     // 首次命中时点：同一卖家连续在场时沿用首扫时刻，只有消失后重现才重置。
     // checkedAt 仍写本轮 last_checked，过期灰显 / 去重 / 事件照旧按它判。
@@ -476,6 +488,9 @@ export async function runDealsTick(opts: { fromPage?: boolean; manual?: boolean;
       baseSource: base?.source ?? null,
       baseCountry: base?.source === 'sellPrice' ? (rb?.country ?? null) : null,
       baseShop: base?.source === 'sellPrice' ? (rb?.shop ?? null) : null,
+      specialBase,
+      specialBaseCountry: specialBest?.country ?? null,
+      specialBaseShop: specialBest?.shop ?? null,
       marketPrice: full.marketPrice,
       bazaarAverage: full.bazaarAverage,
       totalCount: full.totalCount,
@@ -490,6 +505,7 @@ export async function runDealsTick(opts: { fromPage?: boolean; manual?: boolean;
     const dedup = runDedup({
       itemId,
       base: base?.value ?? null,
+      specialBase,
       thresholds: t,
       ignoredSellers: item.ignoredSellers,
       flickerMs: settings.flickerMs,
@@ -507,10 +523,10 @@ export async function runDealsTick(opts: { fromPage?: boolean; manual?: boolean;
       itemId, itemName, type: d.type,
       sellerId: d.sellerId, sellerName: d.sellerName,
       price: d.price, qty: d.qty, base: base?.value ?? null, baseSource: base?.source ?? null,
-      profileId: t.profileId, profit: d.profit, pct: d.pct, checkedAt: d.checkedAt, at: now,
+      profileId: t.profileId, profit: d.profit, pct: d.pct, specialHit: d.specialHit, checkedAt: d.checkedAt, at: now,
     }));
     const hasAlert = eventRows.some((e) => e.type === 'alert.new' || e.type === 'alert.drop');
-    const anyShownGroup = groupBySeller(full.listings).some((g) => evaluateGroup(g.metrics, base?.value ?? null, t).shown);
+    const anyShownGroup = groupBySeller(full.listings).some((g) => evaluateGroup(g.metrics, base?.value ?? null, t, specialBase).shown);
     if (state.coarseHitIds.has(itemId) && !hasAlert && !anyShownGroup && !dedup.baseline) {
       eventRows.push({ itemId, itemName, type: 'hit.sold', at: now });   // filler 命中但完整查询已消失（需求 §5）
     }
@@ -522,11 +538,18 @@ export async function runDealsTick(opts: { fromPage?: boolean; manual?: boolean;
       const baseText = base
         ? `${srcLabel(base.source)} ${fmtMoney(base.value)}${base.source === 'sellPrice' && basePlace ? `（${basePlace}）` : ''}`
         : '基准待补';
+      // 特殊命中文案（仅 e.specialHit 时由 notifyText 采用）：与扫货页共用 specialRuleText 单一实现
+      const specialText = specialRuleText(t.special, {
+        base: specialBase,
+        country: specialBest?.country ?? null,
+        shop: specialBest?.shop ?? null,
+      });
       const { marked, sent } = await deliverAlerts(alerts, (e) => ({
         settings,
         itemNotifyOn: item.notify === 'on' || (item.notify === 'inherit' && settings.notify),
         profileLabel: profileLabel(t.profileId),
         baseText,
+        specialText,
         ageText: ageText(e.checkedAt ?? 0, now),
       }), now, state.sentSoFar);
       state.sentSoFar += sent;
@@ -583,15 +606,17 @@ export async function runDealsTick(opts: { fromPage?: boolean; manual?: boolean;
       if (!filler.listings.length) continue;                // 无挂单：正常，不粗筛
       const t = effectiveThresholds(item, settings);
       const est = basis ? estimateBaseWithBasis(item, settings, basis) : estimateBase(item, settings);
+      // 折价特殊规则的基准独立于配置基准：粗筛也要用它，否则 Xanax 这类「配置 A 无基价」的物品建过基线后永不再入队
+      const specialBase = item.special?.mode === 'discountVsBase' ? (opts.recycleBest?.get(item.itemId)?.value ?? null) : null;
       // 粗筛：filler 不含卖家信息，只能把返回行整体合计（跨卖家，只会高估）用于入队，触发层再按卖家复核；
       //       单行也各判一次——合计点位是加权平均，可能低于最优单行，漏判就进不了触发层
       let hit = false;
       let estPct = 0;
       const estBase = est?.value ?? null;
-      const all = evaluateGroup(aggregateRows(filler.listings), estBase, t);
+      const all = evaluateGroup(aggregateRows(filler.listings), estBase, t, specialBase);
       if (all.shown) { hit = true; estPct = Math.max(estPct, all.pct); }
       for (const l of filler.listings) {
-        const ev = evaluate(l.price, l.qty, estBase, t);
+        const ev = evaluate(l.price, l.qty, estBase, t, specialBase);
         if (ev.shown) { hit = true; estPct = Math.max(estPct, ev.pct); }
       }
       const needsBaseline = (seenByItem.get(item.itemId)?.length ?? 0) === 0;
@@ -671,11 +696,6 @@ export async function runDealsTick(opts: { fromPage?: boolean; manual?: boolean;
   await pruneEvents();
   await publishStats();
   return { scanned, alerted, queued: meta.queue.length };
-}
-
-/** 手动「立即刷新」：60s 内有完整结果复用缓存（F2 #5），否则跑一轮 */
-export async function refreshNow(): Promise<TickResult> {
-  return runDealsTick({ fromPage: true, manual: true });
 }
 
 /** 快照落库后通知各扩展页立即重拉（无接收方 / SW 里静默忽略） */

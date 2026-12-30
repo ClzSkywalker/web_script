@@ -14,7 +14,7 @@ const SESSION_KEY = 'downloadNames';
 const MAX_AGE_MS = 10 * 60_000;
 
 function session(): ChromeStorageLocal | null {
-  return (chromeApi()?.storage?.session as ChromeStorageLocal | undefined) ?? null;
+  return chromeApi()?.storage?.session ?? null;
 }
 
 async function sessionAll(): Promise<Record<string, NameEntry>> {

@@ -32,6 +32,8 @@ export interface AlertContext {
   profileLabel: string;
   /** 基准描述（如 MRKT $828,875） */
   baseText: string;
+  /** 特殊价值过滤命中描述（如「价格 < $7,000」/「比回收价基准 $825,000（英国 · Black Market）低 ≥ $40,000」） */
+  specialText?: string;
   /** 数据时点文案（「3 分钟前」） */
   ageText: string;
 }
@@ -117,10 +119,13 @@ export async function deliverAlerts(
 
 function notifyText(e: DealsEvent, ctx: AlertContext): string {
   const head = `${e.itemName}  ${e.type === 'alert.drop' ? '降价' : '挂低价'} 最低 $${(e.price ?? 0).toLocaleString('en-US')} ×${e.qty ?? 1}`;
-  const profit = `+${(e.pct ?? 0).toFixed(1)}% / +$${Math.round(e.profit ?? 0).toLocaleString('en-US')}`;
+  // 特殊价值过滤命中：用价格/折价文案替代「全买总利润」（利润口径对 priceBelow 可能无意义）
+  const detail = e.specialHit && ctx.specialText
+    ? `特殊价值过滤：${ctx.specialText}（${ctx.profileLabel}）`
+    : `全买总利润 +${(e.pct ?? 0).toFixed(1)}% / +$${Math.round(e.profit ?? 0).toLocaleString('en-US')}（基准 ${ctx.baseText} · ${ctx.profileLabel}）`;
   return [
     head,
-    `全买总利润 ${profit}（基准 ${ctx.baseText} · ${ctx.profileLabel}）`,
+    detail,
     `卖家 ${e.sellerName ?? '—'} · 数据 ${ctx.ageText}`,
   ].join('\n');
 }

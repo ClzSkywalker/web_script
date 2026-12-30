@@ -13,16 +13,16 @@ import { logger } from '../core/log';
 import { webLocks } from '../core/locks';
 import { toast } from '../../components/toast';
 import { catalogItemImage, catalogItemName, catalogItemSellPrice, getCatalog, loadCatalog } from '../catalog';
-import { loadFreshSellBasis } from '../app/dealsBasis';
+import { loadFreshSellBasis, loadRecycleBest } from '../app/dealsBasis';
 import {
   addItems, basisHasData, bucketUsage, buildCatalogBasis, DEFAULT_SETTINGS, DEALS_ALIVE_LOCK, DEALS_SCAN_ALARM, DEALS_SCAN_KICK, DEALS_UI_SYNC,
   dueItemIds, effectiveThresholds, evaluateGroup, groupBySeller, listEvents, listItems, loadMeta, loadSettings,
-  liveStats, markSuppressedSeen, nextKickWaitMs, nextResumeWaitMs, planFillerRate, profileLabel, publishStats,
+  liveStats, markSuppressedSeen, nextKickWaitMs, nextResumeWaitMs, planFillerRate, profileLabel, publishStats, specialRuleText,
   removeItem, resetSeenForItem,
   clearItems,
   groupFirstSeen, isSellerGreyed, sellerBaseline, sellerNewStockAt,
   settleClickMarks, type SellerClickMarks,
-  sellableIn, type SellBasis,
+  admitA, type SellBasis,
   runDealsTick, saveItem, saveSettings, type DealsEvent, type DealsItem, type DealsSettings,
   type DealsStats, type DealListing, type ListingsSnapshot, type NotifyMode, type ProfileId,
 } from '../deals';
@@ -64,6 +64,10 @@ export interface DealRow {
   shown: boolean;
   notifyLevel: boolean;
   stale: boolean;
+  /** 特殊价值过滤命中（价格/折价，独立于利润门槛） */
+  specialHit: boolean;
+  /** 特殊规则描述（展示用：如「价格 < $7,000」/「比回收价基准 $825,000（英国 · Black Market）低 ≥ $40,000」） */
+  specialText: string;
   sold?: boolean;          // sold.out 后的灰显保留（O4：灰显 5 分钟，由事件 at 推算）
   /** 点过卖家 bazaar 的置灰态（需求 D26）：1 分钟内必灰；满 1 分钟扫到新挂单解除 */
   clicked?: boolean;
@@ -369,16 +373,18 @@ export const useDealsStore = defineStore('deals', () => {
       const fresh = await loadFreshSellBasis();
       const built = buildCatalogBasis(valid.map((i) => i.itemId));
       const basis: SellBasis | null = basisHasData(fresh) ? fresh : (basisHasData(built) ? built : null);
+      // 特殊折价专用基准（全地点最高回收价含 vendor）：只服务 discountVsBase 规则
+      const recycleBest = await loadRecycleBest();
       const wl = s.recoveryCountries;
-      // 配置 A 准入：白名单内无国回收 → 跳过（不占额度）；配置 B 不受影响（需求 D23）
-      const active = basis ? valid.filter((i) => i.profileId !== 'A' || sellableIn(basis, i.itemId, wl)) : valid;
+      // 配置 A 准入（admitA 单一实现：白名单无国回收跳过，特殊价值过滤物品放行；配置 B 不受影响）
+      const active = basis ? valid.filter((i) => admitA(i, basis, wl)) : valid;
       const plan = planFillerRate(active.length, s.targetInterval, usage.fillerCap, { hasKey: usage.hasKey });
       intervalMs = plan.effectiveInterval * 1000;
       const targets = force
         ? active.map((i) => i.itemId)
         : dueItemIds(active.map((i) => i.itemId), meta.lastScannedAt ?? {}, Date.now(), intervalMs);
       if (targets.length) {
-        await runDealsTick({ fromPage: true, targets, basis: basis ?? undefined });
+        await runDealsTick({ fromPage: true, targets, basis: basis ?? undefined, recycleBest });
         // v0.20：UI 刷新不阻塞调度。reload 遍历物品/事件写库约 1–3s，原来 await 它导致
         // finally 计算恢复点时挂起已被吃掉——倒计时归零后仍要等数秒的根因之一。
         // 不 await 安全：reload 内部先读 meta 固定 seenRound（v0.13），5s 心跳会补齐竞态；
@@ -442,6 +448,14 @@ export const useDealsStore = defineStore('deals', () => {
   const baseLabelOf = (profileId: ProfileId, subBase: string | null): string =>
     profileId === 'A' ? 'NPC' : subBase === 'bazaar_average' ? 'AVG' : 'MRKT';
 
+  /** 特殊规则描述（展示用）：与通知共用 specialRuleText 单一实现 */
+  const specialTextOf = (item: DealsItem, snap: ListingsSnapshot | undefined): string =>
+    specialRuleText(item.special, {
+      base: snap?.specialBase ?? null,
+      country: snap?.specialBaseCountry ?? null,
+      shop: snap?.specialBaseShop ?? null,
+    });
+
   const cards = computed<DealCard[]>(() => {
     const out: DealCard[] = [];
     const greyed = greyedSellers.value;
@@ -459,7 +473,7 @@ export const useDealsStore = defineStore('deals', () => {
       }
       if (snap) {
         for (const g of groupBySeller(snap.listings)) {
-          const ev = evaluateGroup(g.metrics, snap.base, t);
+          const ev = evaluateGroup(g.metrics, snap.base, t, snap.specialBase ?? null);
           if (!ev.shown) continue;
           const soldAt = g.sellerId != null ? soldRecently.get(g.sellerId) : undefined;
           rows.push({
@@ -468,6 +482,7 @@ export const useDealsStore = defineStore('deals', () => {
             checkedAt: g.checkedAt, firstSeenAt: groupFirstSeen(g.rows, g.checkedAt),
             profit: ev.profit, pct: ev.pct,
             shown: ev.shown, notifyLevel: ev.notify,
+            specialHit: ev.specialHit, specialText: specialTextOf(item, snap),
             stale: now.value - g.oldestCheckedAt * 1000 > staleMs.value,
             sold: soldAt != null,
             clicked: g.sellerId != null && greyed.has(g.sellerId),
@@ -626,6 +641,24 @@ export const useDealsStore = defineStore('deals', () => {
     await patchItem(itemId, (i) => (i.ov ? { ...i, ov: { ...i.ov, [key]: Math.max(0, value) } } : i));
   }
 
+  /** 特殊价值过滤：切换模式（off = 关闭）；模式变化保留数值，首次启用默认值 0 + 通知开 */
+  async function setSpecialMode(itemId: number, mode: 'off' | 'priceBelow' | 'discountVsBase'): Promise<void> {
+    await patchItem(itemId, (i) => {
+      if (mode === 'off') return { ...i, special: null };
+      if (i.special && i.special.mode === mode) return i;
+      return { ...i, special: { mode, value: i.special?.value ?? 0, notify: i.special?.notify ?? true } };
+    });
+  }
+
+  /** 特殊价值过滤：改数值 / 通知开关 */
+  async function patchSpecial(itemId: number, patch: Partial<NonNullable<DealsItem['special']>>): Promise<void> {
+    await patchItem(itemId, (i) => {
+      if (!i.special) return i;
+      const value = patch.value != null ? Math.max(0, patch.value) : i.special.value;
+      return { ...i, special: { ...i.special, ...patch, value } };
+    });
+  }
+
   async function del(itemId: number): Promise<void> {
     await removeItem(itemId);
     await reload();
@@ -708,7 +741,7 @@ export const useDealsStore = defineStore('deals', () => {
     viewMode, listFilter, listSort, cfgbarOpen, modalOpen, modalTab, drawerItemId,
     cards, hitCards, hitCount, listRows, recentEvents, suppressedBanner,
     init, dispose, reload, addItemFromCatalog, addBulkIds, addCategory, del, clearPool, setProfile, setNotifyMode,
-    setOverride, patchOverride, revive, ignoreSeller, updateSettings, updateProfile, setViewMode,
+    setOverride, patchOverride, setSpecialMode, patchSpecial, revive, ignoreSeller, updateSettings, updateProfile, setViewMode,
     refresh, dismissSuppressed, suggestProfile, setPaused, markSellerClicked,
   };
 });

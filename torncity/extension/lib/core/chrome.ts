@@ -24,7 +24,12 @@ export interface ChromePermissions {
 
 export interface ChromeNotifications {
   create(id: string, options: Record<string, unknown>): void;
+  update?(id: string, options: Record<string, unknown>): void;
+  clear?(id: string): void;
   onClicked: { addListener(cb: (id: string) => void): void };
+  onButtonClicked?: { addListener(cb: (id: string, buttonIndex: number) => void): void };
+  /** 用户手动关闭通知（× / 滑掉）——用于重置多闹钟合并的活动通知状态 */
+  onClosed?: { addListener(cb: (id: string) => void): void };
 }
 
 export interface ChromeTabs {
@@ -79,7 +84,7 @@ export interface ChromeWindows {
 
 export interface ChromeLike {
   runtime?: ChromeRuntime;
-  storage?: { local?: ChromeStorageLocal; session?: unknown; onChanged?: ChromeStorageOnChanged };
+  storage?: { local?: ChromeStorageLocal; session?: ChromeStorageLocal; onChanged?: ChromeStorageOnChanged };
   permissions?: ChromePermissions;
   notifications?: ChromeNotifications;
   alarms?: ChromeAlarms;

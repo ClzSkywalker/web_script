@@ -3,6 +3,7 @@ export * from './types';
 export * from './countryFilter';
 export * from './prices';
 export * from './threshold';
+export * from './specialText';
 export * from './firstSeen';
 export * from './clicked';
 export * from './budget';

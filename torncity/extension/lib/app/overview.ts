@@ -9,6 +9,32 @@ import { aggregateGymDays, snapshotDeltas, STAT_KEYS, type PsCross, type StatKey
 import { buildRows, type FinanceRecord } from '../finance';
 import type { ItemQuote, RawLogEntry } from '../economy';
 
+// ── CD 进度条分母 · 本周期峰值学习（D15 v0.23.22，纯函数 Node 可测） ──
+
+export interface CdCycleState {
+  /** 本周期内观测到的最大剩余秒（进度条分母；0 = 无观测不画条） */
+  max: number;
+  /** 上次观测的剩余秒（回升检测基准；null = 还没有观测） */
+  last: number | null;
+}
+
+/** 剩余回升判定阈值：同周期内剩余只会下降，回升超此值 = 叠药 / 新周期（容时钟微漂） */
+export const CD_CYCLE_RESET_SLACK_SEC = 60;
+
+/** CD 进度条分母上限（2026-12-30 用户提供）：药品 CD 上限 24h、增强剂 CD 上限 48h。
+ *  两类 CD 的分母直接用上限（剩余 ÷ 上限恒定可画，0~100% 单调排空，不依赖本地学习、无首观测歧义）；
+ *  医疗 CD 上限随药品种类变化（15min ~ 4h+）无固定值，分母仍按本周期峰值学习（cdCycleLearn）。 */
+export const CD_CAP_SEC: Partial<Record<'medical' | 'drug' | 'booster', number>> = { drug: 24 * 3600, booster: 48 * 3600 };
+
+/** 单键学习规则：剩余回升超过阈值 = 叠药 / 新周期开始，峰值从该观测值重新起算；
+ *  否则视为同周期，峰值随观测上移（首次观测即峰值 → 进度条从满格排空）。
+ *  背景：官方接口只给剩余秒不给周期总长，且周期随叠药 / 药品种类变化——旧「历史单调最大」分母
+ *  会被历史 24h 级叠药污染（用户实测反馈），本规则保证分母永不超过当前周期真实量级。 */
+export function cdCycleLearn(s: CdCycleState, remainSec: number): CdCycleState {
+  if (s.last != null && remainSec > s.last + CD_CYCLE_RESET_SLACK_SEC) return { max: remainSec, last: remainSec };
+  return { max: Math.max(s.max, remainSec), last: remainSec };
+}
+
 export interface OverviewLocalInput {
   /** 训练日快照（升序由本函数防御排序） */
   snaps: TrainingSnapshot[];
@@ -68,6 +94,9 @@ export interface OverviewLocal {
   attackEnergy: number;
   /** 当日 bust（越狱成功，D17 日志通道） */
   busts: number;
+  /** 当日能量总消耗（2026-12-30 用户需求）：所有带 data.energy_used 的官方日志逐条求和
+   *  （Gym train / Attack* / Hunting 等；与 nerve 消耗 D16「逐条求和」同口径） */
+  energyUsed: number;
   income: {
     /** 钱+物合并净额（口径 B，D14）= cashIn + itemIn − cashOut − itemConsume − itemTransfer */
     net: number;
@@ -137,6 +166,15 @@ export function buildOverviewLocal(input: OverviewLocalInput) {
   const p = input.profile;
   const num = (v: unknown): number | null => (Number.isFinite(Number(v)) && v !== null && v !== undefined && v !== '' ? Number(v) : null);
 
+  // 当日能量总消耗（2026-12-30 用户需求）：当日窗口内所有带 data.energy_used 的官方日志逐条求和。
+  // 官方无 energy 消耗累计字段（D6，214 键核对），但 Gym train / Attack* / Hunting 等单条日志自带
+  // energy_used（训练日志样本实测存在）——逐条求和即总量，与 nerve 消耗 D16 同口径；官方值非负，钳零防脏数据
+  let energyUsed = 0;
+  for (const e of input.entries || []) {
+    const v = Number((e?.data as Record<string, unknown> | null | undefined)?.energy_used);
+    if (Number.isFinite(v) && v > 0) energyUsed += v;
+  }
+
   return {
     gym: gymStats ? { stats: gymStats, at: input.now } : null,
     gymStale: false,
@@ -155,6 +193,7 @@ export function buildOverviewLocal(input: OverviewLocalInput) {
     nerve: { crime: day.nerveCrime, bust: day.nerveBust, total: day.nerveCrime + day.nerveBust },
     busts: day.busts,
     attackEnergy: day.attackEnergy,
+    energyUsed,
     income: {
       net: day.net,
       cashIn: day.cashIn,

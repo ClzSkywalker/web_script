@@ -88,6 +88,7 @@ import { useIndustryStore } from '../../lib/stores/industry';
 import { useBackupStore } from '../../lib/stores/backup';
 import { API } from '../../lib/core/api';
 import { adoptCredentials, mirrorCredentials } from '../../lib/app/credentialsBackup';
+import { triggerAlarmScanNow } from '../../lib/app/alarm';
 import { poke as logHubPoke, refresh as logHubRefresh, getLogHubStatus } from '../../lib/loghub';
 import { toast } from '../../components/toast';
 import { NAV_GROUPS, NAV_SETTINGS } from '../../lib/ui/nav';
@@ -128,6 +129,9 @@ const overview = useOverviewStore();
 const employees = useEmployeesStore();
 const finance = useFinanceStore();
 const factionWar = useFactionWarStore();
+// 打开插件即请后台立刻扫一次提醒数据：刷新 alarm.live 实时快照（overview 状态卡 / 飞花站位条秒上屏靠它），
+// 顺带唤醒 SW；提醒全关 / 无 key 时后台自行 no-op（非扩展环境 chromeApi 为 null 同样静默）
+void triggerAlarmScanNow();
 const training = useTrainingStore();
 const economy = useEconomyStore();
 const industry = useIndustryStore();

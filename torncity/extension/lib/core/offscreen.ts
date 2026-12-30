@@ -34,8 +34,8 @@ export async function ensureOffscreen(api: ChromeLike): Promise<void> {
   if (creating) { await creating; return; }
   creating = off.createDocument({
     url: OFFSCREEN_PATH,
-    reasons: ['CLIPBOARD', 'BLOBS'],
-    justification: '后台写剪贴板（扫货通知跳转）与生成备份文件的 blob URL（SW 无 DOM，data: URL 会丢下载文件名）',
+    reasons: ['CLIPBOARD', 'BLOBS', 'AUDIO_PLAYBACK'],
+    justification: '后台写剪贴板（扫货通知跳转）、生成备份 blob URL（SW 无 DOM，data: URL 会丢下载文件名），以及播放提醒闹钟铃声',
   });
   try { await creating; } finally { creating = null; }
 }

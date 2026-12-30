@@ -9,10 +9,10 @@
     </div>
 
     <template v-else>
-      <StatusStrip :live="o.live" :error="o.liveError" :tick="o.tickNow" :busy="o.liveLoading" :cd-max-seen="o.cdMaxSeen" :stale="o.stale" @retry="o.loadLive(true)" />
+      <StatusStrip :live="o.live" :local="o.local" :error="o.liveError" :tick="o.tickNow" :busy="o.liveLoading" :cd-max-seen="o.cdMaxSeen" :stale="o.stale" @retry="o.loadLive(true)" />
 
       <div v-if="o.local" class="page-section">
-        <KpiGrid :v="o.local" :stale="o.logStale" />
+        <KpiGrid :v="o.local" :stale="o.logStale" :live="o.live" :tick="o.tickNow" />
       </div>
 
       <div v-if="o.local" class="page-section">
@@ -23,7 +23,9 @@
 </template>
 
 <script setup lang="ts">
-// 总仪表盘（#/overview，默认落地页——docs/总仪表盘/需求文档.md §1/§8）：只读当日总览，不放操作入口。
+// 总仪表盘（#/overview，默认落地页——docs/总仪表盘/需求文档.md §1/§8）：只读当日总览，数据不放操作入口。
+// 2026-12-30 用户裁定：跳转入口从顶部快速跳转条改为「卡片点击」（跳转条当天撤销）——
+// 医疗/药品/增强剂 CD、能量、神经、refill、bust、gym、飞花卡各带目标页，纯导航（jumpTargets.ts 有红线评估）。
 // 数据流见 §12.1：本地先渲染 → 实时条（overview:live 60s 缓存）→ 闸门补采；驻留不轮询，tick 本地走。
 import { onBeforeUnmount, onMounted } from 'vue';
 import StatusStrip from './overview/StatusStrip.vue';
